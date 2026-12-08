@@ -19,9 +19,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, TypeVar
 
-from pandora import HOST_GIT, Error
+from pandora import HOST_GIT, Error, agents
 
-KNOWN_AGENTS = ()  # TODO add real agents
+KNOWN_AGENTS = agents.names()
 
 T = TypeVar("T")
 
