@@ -14,6 +14,7 @@ Run coding agents YOLO in a firewalled devcontainer
 git clone /path/to/remote /path/to/pandora # TODO placeholder remote
 cd /path/to/pandora # TODO placeholder
 ln -s "$PWD/pandora" ~/.local/bin/pandora
+ln -s "$PWD/git-remote-pandora" ~/.local/bin/git-remote-pandora  # git's helper for the `pandora` remote
 ```
 
 # The `.pandora` directory

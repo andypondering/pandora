@@ -1,0 +1,44 @@
+"""The docker CLI, as pandora calls it: inspecting objects and running commands in a container.
+
+Every docker call goes through here, so tests can stand a fake `docker` on PATH.
+"""
+
+import json
+import subprocess
+
+from pandora import Error
+
+PROJECT_LABEL = (
+    "pandora.project"  # the main worktree's path; decides which project owns it
+)
+
+
+def inspect_container(name: str) -> dict | None:
+    """The container's inspect data, or None when there is no such container."""
+    return _inspect(["inspect", "--type", "container", name])
+
+
+def inspect_volume(name: str) -> dict | None:
+    """The volume's inspect data, or None when there is no such volume."""
+    return _inspect(["volume", "inspect", name])
+
+
+def exec_in(container: str, argv: list[str]) -> str:
+    """Run argv as `agent` in the running container; return its stdout."""
+    r = subprocess.run(
+        ["docker", "exec", "-u", "agent", container, *argv],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode:
+        raise Error(f"in {container}: {' '.join(argv)} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+def _inspect(args: list[str]) -> dict | None:
+    # NOTE: "no such object" and "docker unreachable" both exit 1; both mean "not usable".
+    r = subprocess.run(["docker", *args], check=False, capture_output=True, text=True)
+    if r.returncode:
+        return None
+    return json.loads(r.stdout)[0]

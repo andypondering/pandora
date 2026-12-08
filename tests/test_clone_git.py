@@ -1,0 +1,267 @@
+"""Tests for clone mode with real git and a stand-in docker: remote, seeding, helper routes.
+
+A fake `docker` on PATH plays the container: `exec`/`run` run the command locally with
+`/workspaces` mapped to a temp dir; `inspect` answers from a JSON state file.
+"""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from pandora import Error
+from pandora.clone import add_remote, seed
+from pandora.project import Project, locate
+
+ROOT = Path(__file__).resolve().parent.parent  # holds the git-remote-pandora wrapper
+
+FAKE_DOCKER = r"""#!/usr/bin/env python3
+import json, os, sys
+state = json.load(open(os.environ["FAKE_DOCKER_STATE"]))
+args = sys.argv[1:]
+with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
+    log.write(" ".join(args[:1]) + "\n")
+if args[:2] == ["inspect", "--type"]:
+    c = state.get("container")
+    if not c:
+        sys.exit(1)
+    labels = {"pandora.project": c["label"]}
+    print(json.dumps([{"State": {"Running": c["running"]}, "Config": {"Labels": labels}}]))
+    sys.exit(0)
+if args[:2] == ["volume", "inspect"]:
+    v = state.get("volume")
+    if not v:
+        sys.exit(1)
+    print(json.dumps([{"Labels": {"pandora.project": v["label"]}}]))
+    sys.exit(0)
+if args[0] == "exec":
+    i = 1
+    while args[i].startswith("-"):
+        i += 2 if args[i] == "-u" else 1
+    cmd = args[i + 1:]
+elif args[0] == "run":
+    cmd = [args[args.index("--entrypoint") + 1], args[-1]]
+else:
+    sys.exit(f"fake docker: unexpected {args}")
+cmd = [a.replace("/workspaces", state["ws"], 1) if a.startswith("/workspaces") else a for a in cmd]
+# The real container gets none of the host's git env (GIT_DIR would point at the host repo).
+env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+os.execvpe(cmd[0], cmd, env)
+"""
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=cwd, check=True, capture_output=True, text=True,
+    ).stdout.strip()  # fmt: skip
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    """A host repo `proj` (main + feat, tag v1), its fake container state, and PATH set up."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(FAKE_DOCKER)
+    docker.chmod(0o755)
+    monkeypatch.setenv(
+        "PATH", f"{bin_dir}{os.pathsep}{ROOT}{os.pathsep}{os.environ['PATH']}"
+    )
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    monkeypatch.setenv("FAKE_DOCKER_LOG", str(tmp_path / "docker.log"))
+    monkeypatch.setenv("FAKE_DOCKER_STATE", str(tmp_path / "state.json"))
+
+    host = tmp_path / "proj"
+    host.mkdir()
+    git(host, "init", "-q", "-b", "main")
+    git(host, "commit", "-q", "--allow-empty", "-m", "one")
+    git(host, "tag", "v1")
+    git(host, "branch", "feat")
+    git(host, "commit", "-q", "--allow-empty", "-m", "two")
+    ws = tmp_path / "volume"
+    ws.mkdir()
+    set_state(tmp_path, ws, running=True, label=str(host))
+    return host, ws
+
+
+def set_state(
+    tmp_path: Path, ws: Path, running: bool | None, label: str | None
+) -> None:
+    """running None: no container; label None: no volume."""
+    container = None if running is None else {"running": running, "label": label}
+    volume = None if label is None else {"label": label}
+    state = {"ws": str(ws), "container": container, "volume": volume}
+    (tmp_path / "state.json").write_text(json.dumps(state))
+
+
+def docker_log(tmp_path: Path) -> list[str]:
+    return (tmp_path / "docker.log").read_text().split()
+
+
+def seeded(host: Path) -> tuple[Project, Path]:
+    p = locate(host)
+    add_remote(p)
+    seed(p)
+    return p, Path(os.environ["FAKE_DOCKER_STATE"]).parent / "volume" / "proj"
+
+
+# --- the host's pandora remote ---
+
+
+def test_add_remote_writes_settings_once(env):
+    host, _ = env
+    p = locate(host)
+    add_remote(p)
+    add_remote(p)  # already there: no change
+    assert git(host, "config", "--get-all", "remote.pandora.push").splitlines() == [
+        "+refs/heads/*:refs/remotes/origin/*",
+        "+refs/tags/*:refs/tags/*",
+    ]
+    assert git(host, "config", "remote.pandora.url") == f"pandora::{p.key}"
+
+
+def test_add_remote_refuses_another_pandora_remote(env):
+    host, _ = env
+    git(host, "remote", "add", "pandora", "https://example.com/fork.git")
+    with pytest.raises(Error, match="already"):
+        add_remote(locate(host))
+
+
+def test_add_remote_refuses_without_helper_on_path(env, monkeypatch):
+    host, _ = env
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    with pytest.raises(Error, match="git-remote-pandora"):
+        add_remote(locate(host))
+
+
+# --- seeding: the clone looks as if the agent had cloned the host repo ---
+
+
+def test_seed_matches_git_clone(env):
+    host, _ = env
+    _, clone = seeded(host)
+    assert git(clone, "for-each-ref", "--format=%(refname)").splitlines() == [
+        "refs/heads/main",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/feat",
+        "refs/remotes/origin/main",
+        "refs/tags/v1",
+    ]
+    assert (
+        git(clone, "symbolic-ref", "refs/remotes/origin/HEAD")
+        == "refs/remotes/origin/main"
+    )
+    assert git(clone, "rev-parse", "--abbrev-ref", "main@{upstream}") == "origin/main"
+    assert git(clone, "rev-parse", "HEAD") == git(host, "rev-parse", "main")
+    assert git(clone, "status", "--porcelain") == ""
+
+
+def test_seed_from_linked_worktree_uses_main_worktree_head(env, tmp_path):
+    host, _ = env
+    git(host, "worktree", "add", "-q", str(tmp_path / "wt"), "feat")
+    p = locate(tmp_path / "wt")
+    add_remote(p)
+    seed(p)
+    assert git(tmp_path / "volume" / "proj", "branch", "--show-current") == "main"
+
+
+def test_seed_detached_head(env):
+    host, _ = env
+    git(host, "checkout", "-q", "--detach", "feat")
+    _, clone = seeded(host)
+    assert git(clone, "rev-parse", "HEAD") == git(host, "rev-parse", "feat")
+    assert git(clone, "branch", "--show-current") == ""
+    assert "refs/remotes/origin/HEAD" not in git(
+        clone, "for-each-ref", "--format=%(refname)"
+    )
+
+
+def test_seed_refuses_empty_repo(env, tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    git(empty, "init", "-q")
+    p = locate(empty)
+    add_remote(p)
+    with pytest.raises(Error, match="commit"):
+        seed(p)
+
+
+def test_origin_is_a_placeholder_the_agent_cannot_fetch(env):
+    host, _ = env
+    _, clone = seeded(host)
+    r = subprocess.run(
+        ["git", "fetch", "origin"], check=False, cwd=clone, capture_output=True
+    )
+    assert r.returncode != 0
+
+
+# --- back and forth through the helper ---
+
+
+def test_fetch_agent_work_through_running_container(env, tmp_path):
+    host, _ = env
+    _, clone = seeded(host)
+    git(clone, "commit", "-q", "--allow-empty", "-m", "agent")
+    (tmp_path / "docker.log").write_text("")
+    git(host, "fetch", "-q", "pandora")
+    assert git(host, "log", "-1", "--format=%s", "pandora/main") == "agent"
+    assert "exec" in docker_log(tmp_path)
+
+
+def test_fetch_with_agent_stopped_uses_throwaway_container(env, tmp_path):
+    host, ws = env
+    _, clone = seeded(host)
+    git(clone, "commit", "-q", "--allow-empty", "-m", "agent")
+    set_state(tmp_path, ws, running=False, label=str(host))
+    (tmp_path / "docker.log").write_text("")
+    git(host, "fetch", "-q", "pandora")
+    assert git(host, "log", "-1", "--format=%s", "pandora/main") == "agent"
+    assert "run" in docker_log(tmp_path) and "exec" not in docker_log(tmp_path)
+
+
+def test_push_refreshes_origin_only(env):
+    host, _ = env
+    _, clone = seeded(host)
+    git(clone, "commit", "-q", "--allow-empty", "-m", "agent")
+    agent_head = git(clone, "rev-parse", "main")
+    git(host, "commit", "-q", "--allow-empty", "-m", "host")
+    git(host, "push", "-q", "pandora")
+    assert git(clone, "log", "-1", "--format=%s", "origin/main") == "host"
+    assert git(clone, "rev-parse", "main") == agent_head
+
+
+def helper_fails(host: Path) -> str:
+    r = subprocess.run(
+        ["git", "fetch", "pandora"],
+        check=False,
+        cwd=host,
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode != 0
+    return r.stderr
+
+
+def test_helper_refuses_container_of_another_project(env, tmp_path):
+    host, ws = env
+    seeded(host)
+    set_state(tmp_path, ws, running=True, label="/elsewhere")
+    assert "belongs to /elsewhere" in helper_fails(host)
+
+
+def test_helper_refuses_without_container_or_volume(env, tmp_path):
+    host, ws = env
+    seeded(host)
+    set_state(tmp_path, ws, running=None, label=None)
+    assert "no clone" in helper_fails(host)
+
+
+def test_helper_refuses_another_projects_key(env, tmp_path):
+    host, _ = env
+    seeded(host)
+    other = "pandora::other-" + "0" * 64
+    git(host, "config", "remote.pandora.url", other)
+    assert "not this project's remote" in helper_fails(host)

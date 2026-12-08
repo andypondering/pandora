@@ -3,13 +3,37 @@
 Git starts the helper for a `pandora::<key>` URL, asks its capabilities, then sends
 `connect git-upload-pack` (fetch) or `connect git-receive-pack` (push). After the
 helper's blank-line reply, the same stdin/stdout carry the pack protocol, so the
-helper hands them to the transport program in a container (wired up in clone mode).
+helper execs the transport program in a container on them (clone.transport).
+Git runs the helper in the repo's top dir: the project comes from there, never the URL.
 """
 
+import os
+import sys
+from pathlib import Path
 from typing import BinaryIO
 
 from pandora import Error
-from pandora.clone import SERVICES
+from pandora.clone import SERVICES, check_key, transport
+from pandora.project import locate
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`git-remote-pandora <remote> <address>`: as git calls it."""
+    args = sys.argv[1:] if argv is None else argv
+    try:
+        if len(args) != 2:
+            raise Error("usage: git-remote-pandora <remote> <address> (git runs it)")
+        project = locate(Path.cwd())
+        check_key(args[1], project)
+        build = transport(project)  # before serving: a refusal then reaches git cleanly
+        service = serve(sys.stdin.buffer, sys.stdout.buffer)
+        if service is None:
+            return 0
+        argv_ = build(project, service)
+    except Error as e:
+        print(f"git-remote-pandora: {e}", file=sys.stderr)
+        return 1
+    os.execvp(argv_[0], argv_)  # hands git's stdin/stdout to the transport program
 
 
 def serve(stdin: BinaryIO, stdout: BinaryIO) -> str | None:
@@ -28,10 +52,14 @@ def serve(stdin: BinaryIO, stdout: BinaryIO) -> str | None:
             _reply(stdout, b"\n")
             return cmd.removeprefix("connect ")
         else:
-            raise Error(f"git-remote-pandora: unsupported command {cmd!r}")
+            raise Error(f"unsupported command {cmd!r}")
     return None
 
 
 def _reply(stdout: BinaryIO, data: bytes) -> None:
     stdout.write(data)
     stdout.flush()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

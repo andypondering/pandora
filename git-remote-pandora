@@ -1,0 +1,4 @@
+#!/bin/sh
+# git's remote helper for `pandora::<key>` URLs: thin wrapper over the python module
+src="$(dirname "$(readlink -f "$0")")/src"
+PYTHONPATH="$src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m pandora.remote "$@"
