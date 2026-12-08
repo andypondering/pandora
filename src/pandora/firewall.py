@@ -1,13 +1,15 @@
 """The firewall's pure parts: what it allows, its nftables ruleset, and checks of what nft lists.
 
 The allowlist is pandora's base list (empty), each installed agent's and the merged config's.
-The ruleset is one `table inet pandora` loaded atomically in the sidecar: output allows
-loopback, replies, DNS to the sidecar's nameservers and the allowed addresses, rejects private
+The ruleset is one `table inet pandora` loaded atomically in the firewall container: output allows
+loopback, replies, DNS to the firewall's nameservers and the allowed addresses, rejects private
 ranges (even allowlisted ones) and logs then rejects the rest; input and forward drop.
 check_start/check_loaded verify `nft -j list ruleset` before and after loading it.
+Host lookups: domains resolve once, on the host, when the firewall loads.
 """
 
 import ipaddress
+import socket
 from collections.abc import Iterable
 from importlib.resources import files
 from typing import Any
@@ -55,6 +57,39 @@ def split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return tuple(domains), tuple(ips)
 
 
+def allowed_addresses(entries: Iterable[str]) -> tuple[str, ...]:
+    """The allowlist's IP addresses, then its domains' resolved ones."""
+    domains, ips = split(entries)
+    return tuple(dict.fromkeys(ips + resolve(domains)))
+
+
+def resolve(domains: Iterable[str]) -> tuple[str, ...]:
+    """Every IPv4 and IPv6 address of each domain; refuses one that does not resolve."""
+    found: list[str] = []
+    for domain in domains:
+        try:
+            infos = socket.getaddrinfo(domain, None, proto=socket.IPPROTO_TCP)
+        except (socket.gaierror, UnicodeError) as e:
+            raise Error(f"firewall: cannot resolve {domain}: {e}") from e
+        found += (str(info[4][0]) for info in infos)
+    return tuple(dict.fromkeys(found))
+
+
+def nameservers(resolv_conf: str) -> tuple[str, ...]:
+    """The nameservers of a resolv.conf (the firewall's), the only DNS the agent may reach."""
+    found: list[str] = []
+    for line in resolv_conf.splitlines():
+        words = line.split()
+        if words[:1] != ["nameserver"] or len(words) < 2:
+            continue
+        if not _is_ip(words[1]):
+            raise Error(f"resolv.conf: nameserver {words[1]!r} is not an IP address")
+        found.append(words[1])
+    if not found:
+        raise Error("resolv.conf: no nameserver")
+    return tuple(found)
+
+
 def ruleset(addresses: Iterable[str], nameservers: Iterable[str]) -> str:
     """The nftables ruleset allowing addresses (resolved allowlist) and DNS to nameservers."""
     nameservers = list(nameservers)
@@ -94,7 +129,7 @@ def ruleset(addresses: Iterable[str], nameservers: Iterable[str]) -> str:
 
 
 def check_start(listing: dict[str, Any]) -> None:
-    """Refuse a sidecar whose netns already has rules: pandora's must be the only ones."""
+    """Refuse a firewall whose netns already has rules: pandora's must be the only ones."""
     if _objects(listing):
         raise Error(
             "the firewall container's ruleset is not empty before loading pandora's"
