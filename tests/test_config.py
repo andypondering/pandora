@@ -1,5 +1,6 @@
-"""Tests for the machine config: location, defaults, validation, refusals."""
+"""Tests for machine and project config (load, validate, merge) and the gitconfig."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from pandora.config import (
     load_machine,
     load_project,
     merge,
+    write_gitconfig,
 )
 
 ENV = {"HOME": "/home/u", "DATA": "/data"}
@@ -93,6 +95,9 @@ allowlist = ["Example.com", "pypi.org"]
 "${DATA}/y" = "/opt/y"
 [env]
 FOO = "bar"
+[git]
+name = "Agent"
+email = "a@b.c"
 [fake]
 skip_permissions = true
 """,
@@ -105,6 +110,8 @@ skip_permissions = true
         Path("/data/y"): Path("/opt/y"),
     }
     assert c.env == {"FOO": "bar"}
+    assert c.git_name == "Agent"
+    assert c.git_email == "a@b.c"
     assert c.agents == ("fake",)
     assert c.agent_settings("fake").skip_permissions is True
 
@@ -149,6 +156,9 @@ def test_error_names_file(tmp_path):
         ('[mounts]\n"/x" = "rel"', "rel"),
         ('[mounts]\n"/x" = 1', "/x"),
         ('[mounts]\n"$UNSET/x" = "/x"', "UNSET"),
+        ("[git]\nnope = 1", "git.nope"),
+        ("[git]\nname = 1", "git.name"),
+        ('[git]\nemail = ""', "git.email"),
     ],
 )
 def test_refused(tmp_path, text, words):
@@ -212,3 +222,83 @@ def test_merge_unions_allowlists_and_project_env_wins():
     assert merged.allowlist == ("a.com", "b.com", "c.com")
     assert merged.env == {"A": "m", "B": "p", "C": "p"}
     assert merged.mounts == machine.mounts
+
+
+# gitconfig
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch) -> Path:
+    """A repo with an isolated, empty global and system git config."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "host-gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    main = tmp_path / "proj"
+    subprocess.run(["git", "init", "-q", str(main)], check=True)
+    return main
+
+
+def git_set(*args: str) -> None:
+    subprocess.run(["git", "config", *args], check=True)
+
+
+def git_get(path: Path, key: str) -> str:
+    r = subprocess.run(
+        ["git", "config", "--file", str(path), key],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return r.stdout.strip()
+
+
+def test_gitconfig_from_host_identity(tmp_path, repo):
+    name = 'A; B #1 "C" \\d'  # chars git must quote in a config file
+    git_set("--global", "user.name", name)
+    git_set("--global", "user.email", "a@b.c")
+    out = tmp_path / "state" / "gitconfig"
+    write_gitconfig(out, repo, MachineConfig())
+    assert git_get(out, "user.name") == name
+    assert git_get(out, "user.email") == "a@b.c"
+
+
+def test_gitconfig_project_identity_wins(tmp_path, repo):
+    """The identity git would use in the project: repo config and includeIf apply."""
+    git_set("--global", "user.name", "Global")
+    git_set("--global", "user.email", "g@x")
+    git_set("--file", str(repo / ".git" / "config"), "user.email", "work@x")
+    out = tmp_path / "gitconfig"
+    write_gitconfig(out, repo, MachineConfig())
+    assert git_get(out, "user.email") == "work@x"
+
+
+def test_gitconfig_machine_override(tmp_path, repo):
+    git_set("--global", "user.name", "Host")
+    git_set("--global", "user.email", "h@x")
+    out = tmp_path / "gitconfig"
+    write_gitconfig(out, repo, MachineConfig(git_name="Host (agent)"))
+    assert git_get(out, "user.name") == "Host (agent)"
+    assert git_get(out, "user.email") == "h@x"
+
+
+def test_gitconfig_regenerated(tmp_path, repo):
+    git_set("--global", "user.name", "A")
+    git_set("--global", "user.email", "a@x")
+    out = tmp_path / "gitconfig"
+    out.write_text("[user]\n\tname = Stale\n")
+    write_gitconfig(out, repo, MachineConfig())
+    assert git_get(out, "user.name") == "A"
+
+
+def test_gitconfig_missing_identity_refused(tmp_path, repo):
+    git_set("--global", "user.name", "A")
+    out = tmp_path / "gitconfig"
+    with pytest.raises(Error, match=r"user\.email.*\[git\] email"):
+        write_gitconfig(out, repo, MachineConfig())
+    assert not out.exists()
+
+
+def test_gitconfig_empty_identity_refused(tmp_path, repo):
+    git_set("--global", "user.name", "")
+    git_set("--global", "user.email", "a@x")
+    with pytest.raises(Error, match=r"user\.name.*\[git\] name"):
+        write_gitconfig(tmp_path / "gitconfig", repo, MachineConfig())

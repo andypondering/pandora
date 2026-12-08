@@ -4,6 +4,7 @@ Machine config: `config.toml` in pandora's config dir, trusted and host only.
 Project config: `.pandora/config.toml`, team-shared; only allowlist and env.
 merge() unions the allowlists; the project's env overrides the machine's.
 A missing file gives the defaults; unknown keys are refused.
+write_gitconfig() writes the container's gitconfig from the project's git identity.
 
 Mounts paths can use env vars: host paths expand `~` and `$VAR`/`${VAR}`.
 """
@@ -11,6 +12,7 @@ Mounts paths can use env vars: host paths expand `~` and `$VAR`/`${VAR}`.
 import ipaddress
 import os
 import re
+import subprocess
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -23,7 +25,7 @@ KNOWN_AGENTS = ()  # TODO add real agents
 
 T = TypeVar("T")
 
-_TOP_KEYS = {"base_image", "agents", "firewall", "mounts", "env"}  # + agent tables
+_TOP_KEYS = {"base_image", "agents", "firewall", "mounts", "env", "git"}  # + agents
 _PROJECT_KEYS = {"firewall", "env"}  # never mounts, privileges or agents
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -43,6 +45,8 @@ class MachineConfig:
     mounts: Mapping[Path, Path] = field(default_factory=dict)  # host -> container, RO
     env: Mapping[str, str] = field(default_factory=dict)
     agents_settings: Mapping[str, AgentSettings] = field(default_factory=dict)
+    git_name: str | None = None
+    git_email: str | None = None
 
     def agent_settings(self, agent: str) -> AgentSettings:
         return self.agents_settings.get(agent, AgentSettings())
@@ -69,7 +73,7 @@ def load_machine(directory: Path, env: Mapping[str, str]) -> MachineConfig:
 
 
 def load_project(directory: Path) -> ProjectConfig:
-    """The project config in directory (`.pandora/` or its approved snapshot)."""
+    """The project config in directory (`.pandora/`)."""
     return _load(directory / "config.toml", ProjectConfig, _parse_project)
 
 
@@ -77,6 +81,37 @@ def merge(machine: MachineConfig, project: ProjectConfig) -> MachineConfig:
     """machine with project's allowlist added and its env overriding."""
     allowlist = tuple(dict.fromkeys(machine.allowlist + project.allowlist))
     return replace(machine, allowlist=allowlist, env={**machine.env, **project.env})
+
+
+def write_gitconfig(path: Path, main_worktree: Path, machine: MachineConfig) -> None:
+    """Write the agent's git identity to path: user.name and user.email as host git
+    resolves them in main_worktree, unless pandora's [git] overrides them."""
+    name = machine.git_name or _host_git_config(main_worktree, "user.name", "name")
+    email = machine.git_email or _host_git_config(main_worktree, "user.email", "email")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")  # a failed run leaves no partial gitconfig
+    tmp.unlink(missing_ok=True)
+    # git quotes ; # " \ in values, unlike a hand-written file
+    for key, value in (("user.name", name), ("user.email", email)):
+        subprocess.run(["git", "config", "--file", str(tmp), key, value], check=True)
+    tmp.replace(path)
+
+
+def _host_git_config(main_worktree: Path, key: str, override: str) -> str:
+    """key as host git resolves it in main_worktree (repo config, includeIf, global)."""
+    r = subprocess.run(
+        ["git", "-C", str(main_worktree), "config", key],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    value = r.stdout.strip()
+    if r.returncode or not value:  # an empty value fails later, at commit
+        raise Error(
+            f"{key} is not set in git for {main_worktree}; "
+            f"set it, or [git] {override} in pandora's config.toml"
+        )
+    return value
 
 
 def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T:
@@ -94,12 +129,15 @@ def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T
 
 def _parse(data: dict[str, Any], env: Mapping[str, str]) -> MachineConfig:
     _check_keys(data, _TOP_KEYS | set(KNOWN_AGENTS), "")
+    git = _git(_table(data, "git"))
     return MachineConfig(
         base_image=_base_image(data.get("base_image", "pandora:1")),
         agents=tuple(_agent(a) for a in _str_list(data.get("agents", []), "agents")),
         allowlist=_allowlist(data),
         mounts=_mounts(_table(data, "mounts"), env),
         env=_env(_table(data, "env")),
+        git_name=git.get("name"),
+        git_email=git.get("email"),
         agents_settings={
             a: _agent_settings(data, a) for a in KNOWN_AGENTS if a in data
         },
@@ -116,6 +154,14 @@ def _allowlist(data: dict[str, Any]) -> tuple[str, ...]:
     _check_keys(firewall, {"allowlist"}, "firewall.")
     entries = _str_list(firewall.get("allowlist", []), "allowlist")
     return tuple(_allow_entry(e) for e in entries)
+
+
+def _git(table: dict[str, Any]) -> dict[str, str]:
+    _check_keys(table, {"name", "email"}, "git.")
+    for key, value in table.items():
+        if not isinstance(value, str) or not value:
+            raise Error(f"git.{key} must be a non-empty string")
+    return table
 
 
 def _check_keys(table: dict[str, Any], allowed: set[str], prefix: str) -> None:
