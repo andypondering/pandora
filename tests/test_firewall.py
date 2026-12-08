@@ -1,11 +1,14 @@
 """Tests for the firewall's pure parts: allowlist composition, ruleset text, ruleset checks."""
 
 import dataclasses
+import json
 import socket
+from pathlib import Path
 
 import pytest
 
-from pandora import Error, agents, firewall
+from pandora import Error, agents, firewall, images
+from pandora.project import Project, project_key
 
 PRIVATE_V4 = "10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16"
 
@@ -229,3 +232,90 @@ def test_nameservers_from_resolv_conf():
 def test_nameservers_refuses_none_or_malformed(text):
     with pytest.raises(Error, match="resolv.conf"):
         firewall.nameservers(text)
+
+
+# The firewall container: run argv, load sequence (docker faked)
+
+
+def project() -> Project:
+    path = Path("/home/u/code/proj")
+    key = project_key(path)
+    return Project(main_worktree=path, here=path, key=key, state_dir=Path("/s") / key)
+
+
+def test_run_argv():
+    p = project()
+    assert firewall.run_argv(p, "pandora-fw:1") == [
+        "docker", "run", "-d", "--name", p.firewall,
+        "--label", f"pandora.project={p.main_worktree}",
+        "--label", "pandora.role=firewall",
+        "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
+        "--security-opt", "no-new-privileges", "--init",
+        "pandora-fw:1",
+    ]  # fmt: skip
+
+
+def test_dockerfile_logs_the_ruleset_log_group_to_the_blocked_log():
+    text = (images.data_dir() / "images" / "firewall" / "Dockerfile").read_text()
+    assert f"nflog:{firewall.LOG_GROUP}" in text
+    assert firewall.BLOCKED_LOG in text
+
+
+class FakeDocker:
+    """Stands in for pandora.docker: records calls; nft lists empty, then our table."""
+
+    def __init__(self, monkeypatch, fail_load: bool = False):
+        self.calls: list[tuple] = []
+        self.loaded = ""
+        self.fail_load = fail_load
+        for name in ("run", "exec_in", "remove"):
+            monkeypatch.setattr(firewall.docker, name, getattr(self, name))
+
+    def run(self, argv):
+        self.calls.append(("run", argv[-1]))
+        return "id"
+
+    def remove(self, container):
+        self.calls.append(("remove", container))
+
+    def exec_in(self, container, argv, *, user="agent", stdin=None):
+        assert user == "root"
+        self.calls.append(("exec", " ".join(argv)))
+        if argv[:2] == ["nft", "-f"]:
+            if self.fail_load:
+                raise Error("nft: syntax error")
+            self.loaded = stdin
+            return ""
+        if argv[:2] == ["nft", "-j"]:
+            return json.dumps(listing(*(pandora_table() if self.loaded else [])))
+        if argv == ["cat", "/etc/resolv.conf"]:
+            return "nameserver 10.2.0.1\n"
+        raise AssertionError(argv)
+
+
+def test_start_resolves_then_loads_and_checks(monkeypatch, fake_dns):
+    fake = FakeDocker(monkeypatch)
+    firewall.start(project(), ["api.github.com"], "pandora-fw:1")
+    assert fake.calls == [
+        ("run", "pandora-fw:1"),
+        ("exec", "nft -j list ruleset"),
+        ("exec", "cat /etc/resolv.conf"),
+        ("exec", "nft -f -"),
+        ("exec", "nft -j list ruleset"),
+    ]
+    assert fake.loaded == firewall.ruleset(["140.82.121.6"], ["10.2.0.1"])
+
+
+def test_start_resolves_before_creating_the_container(monkeypatch, fake_dns):
+    fake = FakeDocker(monkeypatch)
+    with pytest.raises(Error, match="cannot resolve"):
+        firewall.start(project(), ["nope.example.com"], "pandora-fw:1")
+    assert fake.calls == []
+
+
+def test_start_removes_the_firewall_when_loading_fails(monkeypatch, fake_dns):
+    fake = FakeDocker(monkeypatch, fail_load=True)
+    p = project()
+    with pytest.raises(Error, match="syntax error"):
+        firewall.start(p, [], "pandora-fw:1")
+    assert fake.calls[-1] == ("remove", p.firewall)

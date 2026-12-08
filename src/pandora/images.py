@@ -1,4 +1,4 @@
-"""pandora's images: the base images, the project Dockerfile and the `-uid` image.
+"""pandora's images: the base images, the project Dockerfile, the `-uid` and firewall images.
 
 Base images `pandora:1-debian` (= `pandora:1`) and `pandora:1-arch`
 build from the package's `data/` dir.
@@ -27,6 +27,7 @@ from pandora.project import Project
 BASE_IDS = (1000, 1000)  # agent's UID/GID in the base images
 BASE_TAGS = {"debian": "pandora:1-debian", "arch": "pandora:1-arch"}
 DEFAULT_VARIANT, DEFAULT_TAG = "debian", "pandora:1"
+FIREWALL_TAG = "pandora-fw:1"
 
 
 def data_dir() -> Path:
@@ -127,6 +128,19 @@ def build_project(project: Project) -> str:
     versions = {n: latest_version(agents.load(n)) for n in agents.names()}
     docker.build(project_build_argv(project, versions))
     return build_uid_image(project)
+
+
+def firewall_build_argv() -> list[str]:
+    """`docker build` of the firewall image (Dockerfile on stdin); --pull for Debian's updates."""
+    return ["docker", "build", "--pull", "-t", FIREWALL_TAG, "-"]
+
+
+def build_firewall() -> str:
+    docker.build(
+        firewall_build_argv(),
+        (data_dir() / "images" / "firewall" / "Dockerfile").read_text(),
+    )
+    return FIREWALL_TAG
 
 
 def host_ids() -> tuple[int, int]:

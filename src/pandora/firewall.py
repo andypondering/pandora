@@ -5,20 +5,24 @@ The ruleset is one `table inet pandora` loaded atomically in the firewall contai
 loopback, replies, DNS to the firewall's nameservers and the allowed addresses, rejects private
 ranges (even allowlisted ones) and logs then rejects the rest; input and forward drop.
 check_start/check_loaded verify `nft -j list ruleset` before and after loading it.
+start() runs the firewall container and loads the ruleset into it from the host.
 Host lookups: domains resolve once, on the host, when the firewall loads.
 """
 
 import ipaddress
+import json
 import socket
 from collections.abc import Iterable
 from importlib.resources import files
 from typing import Any
 
-from pandora import Error
+from pandora import Error, docker
 from pandora.agents import Agent, parse_allowlist
+from pandora.project import Project
 
 TABLE = "pandora"
 LOG_GROUP = 1  # nflog group the firewall's blocked-packet reader listens on
+BLOCKED_LOG = "/var/log/pandora/blocked.log"  # in the firewall container; its Dockerfile writes it
 CHAINS = ("output", "input", "forward")  # each hooks the netfilter hook of its name
 PRIVATE_V4 = (
     "10.0.0.0/8",
@@ -125,6 +129,49 @@ def ruleset(addresses: Iterable[str], nameservers: Iterable[str]) -> str:
             _chain("forward", [_base("forward")]),  # nothing in the netns should route
             "}\n",
         ]
+    )
+
+
+def run_argv(project: Project, image: str) -> list[str]:
+    """`docker run` of the firewall container on Docker's default bridge; only it has NET_ADMIN."""
+    return [
+        "docker", "run", "-d", "--name", project.firewall,
+        "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
+        "--label", "pandora.role=firewall",
+        "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
+        "--security-opt", "no-new-privileges", "--init",
+        image,
+    ]  # fmt: skip
+
+
+def start(project: Project, allowlist: Iterable[str], image: str) -> None:
+    """Run the firewall container and load the ruleset for allowlist (composed); on any
+    failure, remove the container."""
+    addresses = allowed_addresses(
+        allowlist
+    )  # before the container: nothing to clean up
+    docker.run(run_argv(project, image))
+    try:
+        load(project.firewall, addresses)
+    except Error:
+        docker.remove(project.firewall)
+        raise
+
+
+def load(container: str, addresses: Iterable[str]) -> None:
+    """Load the ruleset into the running firewall container, checking nft's ruleset before
+    and after."""
+    before = _list_ruleset(container)
+    check_start(before)
+    resolv_conf = docker.exec_in(container, ["cat", "/etc/resolv.conf"], user="root")
+    text = ruleset(addresses, nameservers(resolv_conf))
+    docker.exec_in(container, ["nft", "-f", "-"], user="root", stdin=text)
+    check_loaded(before, _list_ruleset(container))
+
+
+def _list_ruleset(container: str) -> dict[str, Any]:
+    return json.loads(
+        docker.exec_in(container, ["nft", "-j", "list", "ruleset"], user="root")
     )
 
 

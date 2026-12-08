@@ -1,5 +1,5 @@
-"""The docker CLI, as pandora calls it: inspecting objects, running commands in
-a container and building images.
+"""The docker CLI, as pandora calls it: inspecting objects, running and removing containers,
+running commands in a container and building images.
 
 Every docker call goes through here, so tests can stand a fake `docker` on PATH.
 """
@@ -25,10 +25,14 @@ def inspect_volume(name: str) -> dict | None:
     return _inspect(["volume", "inspect", name])
 
 
-def exec_in(container: str, argv: list[str]) -> str:
-    """Run argv as `agent` in the running container; return its stdout."""
+def exec_in(
+    container: str, argv: list[str], *, user: str = "agent", stdin: str | None = None
+) -> str:
+    """Run argv as user in the running container, stdin on its input; return its stdout."""
+    interactive = ["-i"] if stdin is not None else []
     r = subprocess.run(
-        ["docker", "exec", "-u", "agent", container, *argv],
+        ["docker", "exec", *interactive, "-u", user, container, *argv],
+        input=stdin,
         check=False,
         capture_output=True,
         text=True,
@@ -36,6 +40,19 @@ def exec_in(container: str, argv: list[str]) -> str:
     if r.returncode:
         raise Error(f"in {container}: {' '.join(argv)} failed: {r.stderr.strip()}")
     return r.stdout
+
+
+def run(argv: list[str]) -> str:
+    """Run a `docker run` argv (e.g. -d); return its stdout."""
+    r = subprocess.run(argv, check=False, capture_output=True, text=True)
+    if r.returncode:
+        raise Error(f"{' '.join(argv)} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+def remove(container: str) -> None:
+    """Remove the container, running or not; a missing one is not an error."""
+    subprocess.run(["docker", "rm", "-f", container], check=False, capture_output=True)
 
 
 def build(argv: list[str], dockerfile: str | None = None) -> None:

@@ -205,3 +205,9 @@ def test_build_project_then_uid_image(tmp_path, monkeypatch):
         images.project_build_argv(p, {"agy": "1.2.3"}),
         uid_build_argv(p, (1001, 1001)),
     ]
+
+
+def test_firewall_build_argv():
+    assert images.firewall_build_argv() == [
+        "docker", "build", "--pull", "-t", "pandora-fw:1", "-",
+    ]  # fmt: skip
