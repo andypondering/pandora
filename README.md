@@ -5,6 +5,8 @@ Run coding agents YOLO in a firewalled devcontainer
 # Dependencies
 
 - Python >= 3.11
+- Docker
+- git
 
 # Installation
 
