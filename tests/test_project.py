@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from pandora import Error
+from pandora import HOST_GIT, Error
 from pandora.project import locate, project_key, state_home
 
 
@@ -34,6 +34,13 @@ def test_main_worktree_from_its_top(tmp_path):
     main = repo(tmp_path / "proj")
     p = locate(main)
     assert (p.main_worktree, p.here) == (main, main)
+
+
+def test_git_calls_are_hardened(tmp_path, git_calls):
+    main = repo(tmp_path / "proj")
+    git_calls.clear()  # only pandora's own calls
+    locate(main)
+    assert git_calls and all(c[: len(HOST_GIT)] == list(HOST_GIT) for c in git_calls)
 
 
 def test_main_worktree_from_subdir(tmp_path):

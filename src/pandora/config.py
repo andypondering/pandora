@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, TypeVar
 
-from pandora import Error
+from pandora import HOST_GIT, Error
 
 KNOWN_AGENTS = ()  # TODO add real agents
 
@@ -93,14 +93,16 @@ def write_gitconfig(path: Path, main_worktree: Path, machine: MachineConfig) -> 
     tmp.unlink(missing_ok=True)
     # git quotes ; # " \ in values, unlike a hand-written file
     for key, value in (("user.name", name), ("user.email", email)):
-        subprocess.run(["git", "config", "--file", str(tmp), key, value], check=True)
+        subprocess.run(
+            [*HOST_GIT, "config", "--file", str(tmp), key, value], check=True
+        )
     tmp.replace(path)
 
 
 def _host_git_config(main_worktree: Path, key: str, override: str) -> str:
     """key as host git resolves it in main_worktree (repo config, includeIf, global)."""
     r = subprocess.run(
-        ["git", "-C", str(main_worktree), "config", key],
+        [*HOST_GIT, "-C", str(main_worktree), "config", key],
         check=False,
         capture_output=True,
         text=True,

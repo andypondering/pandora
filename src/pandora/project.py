@@ -14,7 +14,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from pandora import Error
+from pandora import HOST_GIT, Error
 
 
 @dataclass(frozen=True)
@@ -78,7 +78,7 @@ def _worktrees(cwd: Path) -> tuple[Path, Path]:
 
 def _git(cwd: Path, *args: str) -> str:
     r = subprocess.run(
-        ["git", "-C", str(cwd), *args], check=False, capture_output=True, text=True
+        [*HOST_GIT, "-C", str(cwd), *args], check=False, capture_output=True, text=True
     )
     if r.returncode:
         raise Error(f"{cwd} is not in a git repo")
