@@ -1,4 +1,6 @@
-"""pandora's images: the `-uid` image so far (base, project and firewall builds TBD).
+"""pandora's images: the base images and the `-uid` image (project and firewall builds TBD).
+
+Base image `pandora:1-debian` (= `pandora:1`) builds from the package's `data/` dir.
 
 The `-uid` image is the project image with user `agent` at the host's UID/GID.
 It is skipped when the IDs already match the base images' or the host user is root;
@@ -7,11 +9,40 @@ then the project image runs as-is.
 
 import os
 from importlib.resources import files
+from pathlib import Path
 
-from pandora import docker
+from pandora import Error, docker
 from pandora.project import Project
 
 BASE_IDS = (1000, 1000)  # agent's UID/GID in the base images
+BASE_TAGS = {"debian": "pandora:1-debian"}
+DEFAULT_VARIANT, DEFAULT_TAG = "debian", "pandora:1"
+
+
+def data_dir() -> Path:
+    """The package data: the base images' build context."""
+    return Path(str(files("pandora") / "data"))
+
+
+def base_build_argv(variant: str) -> list[str]:
+    """`docker build` of a base image; --pull so a rebuild gets the distro's updates."""
+    if variant not in BASE_TAGS:
+        raise Error(
+            f"unknown base image variant {variant!r} (known: {', '.join(BASE_TAGS)})"
+        )
+    data = data_dir()
+    tags = [DEFAULT_TAG] if variant == DEFAULT_VARIANT else []
+    tags.append(BASE_TAGS[variant])
+    return [
+        "docker", "build", "--pull", "-q", *(a for t in tags for a in ("-t", t)),
+        "-f", str(data / "images" / variant / "Dockerfile"), str(data),
+    ]  # fmt: skip
+
+
+def build_base(variant: str) -> str:
+    """Build a base image; return its explicit tag."""
+    docker.build(base_build_argv(variant))
+    return BASE_TAGS[variant]
 
 
 def host_ids() -> tuple[int, int]:
@@ -50,4 +81,4 @@ def _needs_uid_image(ids: tuple[int, int]) -> bool:
 
 
 def uid_dockerfile() -> str:
-    return (files("pandora") / "data" / "images" / "uid.Dockerfile").read_text()
+    return (data_dir() / "images" / "uid.Dockerfile").read_text()

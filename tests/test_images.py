@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from pandora import images
+from pandora import Error, images
 from pandora.images import run_image, uid_build_argv
 from pandora.project import Project, project_key
 
@@ -60,3 +60,39 @@ def test_uid_dockerfile_ships_as_package_data():
     assert text.startswith("#")
     assert "ARG BASE_IMAGE" in text
     assert "/workspaces" in text
+
+
+@pytest.mark.parametrize(
+    ("variant", "tags"),
+    [
+        (
+            "debian",
+            ["-t", "pandora:1", "-t", "pandora:1-debian"],
+        ),  # the default: bare tag too
+    ],
+)
+def test_base_build_argv(variant, tags):
+    data = images.data_dir()
+    assert images.base_build_argv(variant) == [
+        "docker", "build", "--pull", "-q", *tags,
+        "-f", str(data / "images" / variant / "Dockerfile"), str(data),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("variant", "tag"), [("debian", "pandora:1-debian")]
+)
+def test_build_base_returns_explicit_tag(variant, tag, monkeypatch):
+    monkeypatch.setattr(images.docker, "build", lambda argv: None)
+    assert images.build_base(variant) == tag
+
+
+def test_unknown_base_variant_is_refused():
+    with pytest.raises(Error, match="unknown base image variant 'alpine'"):
+        images.base_build_argv("alpine")
+
+
+def test_base_context_keeps_agent_data_out():
+    ignored = (images.data_dir() / ".dockerignore").read_text().split()
+    assert "agents/*/allowlist" in ignored
+    assert "agents/*/agent.toml" in ignored

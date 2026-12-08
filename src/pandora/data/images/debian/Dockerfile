@@ -1,0 +1,39 @@
+# pandora:1-debian, also tagged pandora:1 (the default), the Debian base image:
+# user agent (1000:1000), tools, /workspaces, and pandora-install-agent with every
+# shipped agent's install.sh.
+# Built with the package's data/ dir as context (see data/.dockerignore).
+# Stays USER root: project Dockerfiles install as root; containers run `-u agent`.
+FROM debian:13-slim
+
+# slim images drop man pages; keep them for man-db
+RUN sed -i '\#/usr/share/man#d' /etc/dpkg/dpkg.cfg.d/docker
+
+# poppler-utils: lets agents read and work with PDFs
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    ca-certificates \
+    curl \
+    dnsutils \
+    git \
+    gnupg \
+    iproute2 \
+    jq \
+    less \
+    man-db \
+    nano \
+    poppler-utils \
+    procps \
+    sudo \
+    tzdata \
+    unzip \
+    vim \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd -g 1000 agent && useradd -m -u 1000 -g agent -s /bin/bash agent \
+  && install -d -o agent -g agent /workspaces \
+  && install -d /etc/pandora && touch /etc/pandora/agents
+
+ENV SHELL=/bin/bash EDITOR=vim VISUAL=vim
+
+COPY --chmod=755 bin/pandora-install-agent /usr/local/bin/
+COPY agents/ /opt/pandora/agents/
