@@ -1,4 +1,4 @@
-"""Tests for project identity: main checkout, project key, names, state dir."""
+"""Tests for project identity: main worktree, project key, names, state dir."""
 
 import subprocess
 from pathlib import Path
@@ -30,29 +30,29 @@ def no_outer_repo(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
 
 
-def test_root_from_repo_root(tmp_path):
-    root = repo(tmp_path / "proj")
-    p = locate(root)
-    assert (p.root, p.here) == (root, root)
+def test_main_worktree_from_its_top(tmp_path):
+    main = repo(tmp_path / "proj")
+    p = locate(main)
+    assert (p.main_worktree, p.here) == (main, main)
 
 
-def test_root_from_subdir(tmp_path):
-    root = repo(tmp_path / "proj")
-    (root / "a" / "b").mkdir(parents=True)
-    p = locate(root / "a" / "b")
-    assert (p.root, p.here) == (root, root)
+def test_main_worktree_from_subdir(tmp_path):
+    main = repo(tmp_path / "proj")
+    (main / "a" / "b").mkdir(parents=True)
+    p = locate(main / "a" / "b")
+    assert (p.main_worktree, p.here) == (main, main)
 
 
-def test_worktree_under_main_checkout_uses_it(tmp_path):
-    root = repo(tmp_path / "proj")
-    git(root, "worktree", "add", "-q", "wt/feature")
-    p = locate(root / "wt" / "feature")
-    assert (p.root, p.here) == (root, root / "wt" / "feature")
+def test_worktree_under_main_worktree_uses_it(tmp_path):
+    main = repo(tmp_path / "proj")
+    git(main, "worktree", "add", "-q", "wt/feature")
+    p = locate(main / "wt" / "feature")
+    assert (p.main_worktree, p.here) == (main, main / "wt" / "feature")
 
 
-def test_refuses_worktree_outside_main_checkout(tmp_path):
-    root = repo(tmp_path / "proj")
-    git(root, "worktree", "add", "-q", str(tmp_path / "sibling"))
+def test_refuses_worktree_outside_main_worktree(tmp_path):
+    main = repo(tmp_path / "proj")
+    git(main, "worktree", "add", "-q", str(tmp_path / "sibling"))
     with pytest.raises(Error, match="outside"):
         locate(tmp_path / "sibling")
 
