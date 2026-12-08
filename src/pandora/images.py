@@ -6,6 +6,7 @@ build from the package's `data/` dir.
 The project Dockerfile (`.pandora/Dockerfile`, written once, then the team's) has one
 ARG/RUN pair per known agent, commented out unless chosen; pandora passes each agent's
 latest version as a build arg, so a new release busts only that agent's layer.
+The project image `pandora-<key>` builds from `.pandora/` (no --pull: the base is local).
 
 The `-uid` image is the project image with user `agent` at the host's UID/GID.
 It is skipped when the IDs already match the base images' or the host user is root;
@@ -104,6 +105,28 @@ def _fetch(url: str) -> bytes:
             return r.read()
     except OSError as e:  # URLError and timeouts are OSErrors
         raise Error(f"cannot fetch {url}: {e}") from e
+
+
+def project_build_argv(project: Project, versions: Mapping[str, str]) -> list[str]:
+    """`docker build` of the project image from the main worktree's `.pandora/`."""
+    ctx = project.main_worktree / ".pandora"
+    dockerfile = ctx / "Dockerfile"
+    if not dockerfile.is_file():
+        raise Error(f"no {dockerfile}")
+    return [
+        "docker", "build", "-q", "-t", project.image,
+        "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
+        *build_args(versions),
+        "-f", str(dockerfile), str(ctx),
+    ]  # fmt: skip
+
+
+def build_project(project: Project) -> str:
+    """Build the project image, each known agent at its latest version, then the `-uid` image
+    when needed; return the image to run."""
+    versions = {n: latest_version(agents.load(n)) for n in agents.names()}
+    docker.build(project_build_argv(project, versions))
+    return build_uid_image(project)
 
 
 def host_ids() -> tuple[int, int]:

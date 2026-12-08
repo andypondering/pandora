@@ -163,3 +163,45 @@ def test_latest_version_refuses_unknown_source_kind():
     agy = dataclasses.replace(agents.load("agy"), version_source="npm:x")
     with pytest.raises(Error, match="agy: unknown version source 'npm:x'"):
         images.latest_version(agy)
+
+
+# Project image build
+
+
+def project_with_dockerfile(tmp_path) -> Project:
+    p = project(str(tmp_path / "proj"))
+    (p.main_worktree / ".pandora").mkdir(parents=True)
+    (p.main_worktree / ".pandora" / "Dockerfile").write_text("FROM pandora:1\n")
+    return p
+
+
+def test_project_build_argv(tmp_path):
+    p = project_with_dockerfile(tmp_path)
+    ctx = p.main_worktree / ".pandora"
+    assert images.project_build_argv(p, {"agy": "1.2.3"}) == [
+        "docker", "build", "-q", "-t", p.image,
+        "--label", f"pandora.project={p.main_worktree}",
+        "--build-arg", "PANDORA_AGENT_AGY_VERSION=1.2.3",
+        "-f", str(ctx / "Dockerfile"), str(ctx),
+    ]  # fmt: skip
+
+
+def test_project_build_refuses_missing_dockerfile(tmp_path):
+    p = project(str(tmp_path / "proj"))
+    with pytest.raises(Error, match=r"no .*\.pandora/Dockerfile"):
+        images.project_build_argv(p, {})
+
+
+def test_build_project_then_uid_image(tmp_path, monkeypatch):
+    p = project_with_dockerfile(tmp_path)
+    fake_fetch(monkeypatch, b'{"version": "1.2.3"}')
+    monkeypatch.setattr(images, "host_ids", lambda: (1001, 1001))
+    built: list[list[str]] = []
+    monkeypatch.setattr(
+        images.docker, "build", lambda argv, df=None: built.append(argv)
+    )
+    assert images.build_project(p) == p.uid_image
+    assert built == [
+        images.project_build_argv(p, {"agy": "1.2.3"}),
+        uid_build_argv(p, (1001, 1001)),
+    ]
