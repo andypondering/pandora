@@ -1,7 +1,8 @@
 """Docker smoke tests for the base images, per variant: user, tools, agents, sudo blocked.
 
 Docker tests are slow: `uv run pytest -m docker` to run these. They build `pandora:1-debian`
-(= `pandora:1`) from the shipped Dockerfiles (pulling the distros) and install agy from its release manifest.
+(= `pandora:1`) and `pandora:1-arch` from the shipped Dockerfiles (pulling the distros)
+and install agy from its release manifest.
 """
 
 import subprocess

@@ -1,0 +1,39 @@
+# pandora:1-arch, the Arch base image: as ../debian/Dockerfile, on Arch Linux.
+# Arch is rolling: each build gets the packages current at the time.
+# NOTE: keep in step with ../debian/Dockerfile.
+FROM archlinux:base
+
+# archlinux:base's pacman.conf skips man pages (NoExtract); keep them for man-db.
+# Parallel downloads stall in Docker (pacman: "Operation too slow"): 3, not 5.
+RUN sed -i -e '/^NoExtract.*usr\/share\/man/d' \
+    -e 's/^ParallelDownloads.*/ParallelDownloads = 3/' /etc/pacman.conf
+
+# Debian's packages by their Arch names (dnsutils: bind; poppler-utils: poppler)
+RUN pacman -Syu --noconfirm --needed \
+    bash \
+    bind \
+    ca-certificates \
+    curl \
+    git \
+    gnupg \
+    iproute2 \
+    jq \
+    less \
+    man-db \
+    nano \
+    poppler \
+    procps-ng \
+    sudo \
+    tzdata \
+    unzip \
+    vim \
+  && pacman -Scc --noconfirm
+
+RUN groupadd -g 1000 agent && useradd -m -u 1000 -g agent -s /bin/bash agent \
+  && install -d -o agent -g agent /workspaces \
+  && install -d /etc/pandora && touch /etc/pandora/agents
+
+ENV SHELL=/bin/bash EDITOR=vim VISUAL=vim
+
+COPY --chmod=755 bin/pandora-install-agent /usr/local/bin/
+COPY agents/ /opt/pandora/agents/

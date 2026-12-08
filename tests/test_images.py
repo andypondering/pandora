@@ -69,6 +69,7 @@ def test_uid_dockerfile_ships_as_package_data():
             "debian",
             ["-t", "pandora:1", "-t", "pandora:1-debian"],
         ),  # the default: bare tag too
+        ("arch", ["-t", "pandora:1-arch"]),
     ],
 )
 def test_base_build_argv(variant, tags):
@@ -80,7 +81,7 @@ def test_base_build_argv(variant, tags):
 
 
 @pytest.mark.parametrize(
-    ("variant", "tag"), [("debian", "pandora:1-debian")]
+    ("variant", "tag"), [("debian", "pandora:1-debian"), ("arch", "pandora:1-arch")]
 )
 def test_build_base_returns_explicit_tag(variant, tag, monkeypatch):
     monkeypatch.setattr(images.docker, "build", lambda argv: None)

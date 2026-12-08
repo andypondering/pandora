@@ -3,6 +3,7 @@
 # shipped agent's install.sh.
 # Built with the package's data/ dir as context (see data/.dockerignore).
 # Stays USER root: project Dockerfiles install as root; containers run `-u agent`.
+# NOTE: keep in step with ../*/Dockerfile.
 FROM debian:13-slim
 
 # slim images drop man pages; keep them for man-db

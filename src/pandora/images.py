@@ -1,6 +1,7 @@
 """pandora's images: the base images and the `-uid` image (project and firewall builds TBD).
 
-Base image `pandora:1-debian` (= `pandora:1`) builds from the package's `data/` dir.
+Base images `pandora:1-debian` (= `pandora:1`) and `pandora:1-arch`
+build from the package's `data/` dir.
 
 The `-uid` image is the project image with user `agent` at the host's UID/GID.
 It is skipped when the IDs already match the base images' or the host user is root;
@@ -15,7 +16,7 @@ from pandora import Error, docker
 from pandora.project import Project
 
 BASE_IDS = (1000, 1000)  # agent's UID/GID in the base images
-BASE_TAGS = {"debian": "pandora:1-debian"}
+BASE_TAGS = {"debian": "pandora:1-debian", "arch": "pandora:1-arch"}
 DEFAULT_VARIANT, DEFAULT_TAG = "debian", "pandora:1"
 
 
