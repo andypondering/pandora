@@ -29,9 +29,9 @@ Some scenarios:
   at build time run without the firewall.
 * You ask the agent to help you edit `pandora` config itself, at a side worktree.
 
-`pandora` mounts your main worktree's `.pandora/` readonly: this is the config
-under which `pandora` containers are run. Other worktrees' `.pandora/` are editable:
-review their changes before you merge them to main worktree.
+`pandora` reads `.pandora/` from your main worktree, on the host: this is the config
+under which `pandora` containers are run. The agent's clone and your other worktrees
+hold their own copies: review their changes before you merge them to main worktree.
 
 # Docker-in-docker
 
