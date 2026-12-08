@@ -37,6 +37,11 @@ class Project:
         return f"pandora-{self.key}"
 
     @property
+    def uid_image(self) -> str:
+        """The project image with `agent` at the host's UID/GID (see images.py)."""
+        return f"pandora-{self.key}-uid"
+
+    @property
     def volume(self) -> str:
         """The clone's volume, mounted at /workspaces."""
         return f"pandora-{self.key}-repo"

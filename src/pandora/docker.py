@@ -1,4 +1,5 @@
-"""The docker CLI, as pandora calls it: inspecting objects and running commands in a container.
+"""The docker CLI, as pandora calls it: inspecting objects, running commands in a container
+and building images.
 
 Every docker call goes through here, so tests can stand a fake `docker` on PATH.
 """
@@ -34,6 +35,15 @@ def exec_in(container: str, argv: list[str]) -> str:
     if r.returncode:
         raise Error(f"in {container}: {' '.join(argv)} failed: {r.stderr.strip()}")
     return r.stdout
+
+
+def build(argv: list[str], dockerfile: str) -> None:
+    """Run a `docker build` argv that reads its Dockerfile from stdin."""
+    r = subprocess.run(
+        argv, input=dockerfile, check=False, capture_output=True, text=True
+    )
+    if r.returncode:
+        raise Error(f"{' '.join(argv)} failed:\n{r.stderr.strip()}")
 
 
 def _inspect(args: list[str]) -> dict | None:
