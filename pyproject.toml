@@ -1,0 +1,35 @@
+[project]
+name = "pandora"
+version = "0.1.0" # NOTE: bump src/pandora/__init__.py as well
+description = "Run coding agents YOLO in a firewalled devcontainer."
+readme = "README.md"
+authors = [
+    { name = "Andy Li", email = "andy@andypondering.com" }
+]
+requires-python = ">=3.11"
+dependencies = []
+
+# for installed use (uv run, pipx); ./pandora runs without install
+[project.scripts]
+pandora = "pandora.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+    "ty",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "B", "SIM"]
