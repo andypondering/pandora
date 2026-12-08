@@ -5,7 +5,15 @@ from pathlib import Path
 import pytest
 
 from pandora import Error, config
-from pandora.config import AgentSettings, MachineConfig, config_dir, load_machine
+from pandora.config import (
+    AgentSettings,
+    MachineConfig,
+    ProjectConfig,
+    config_dir,
+    load_machine,
+    load_project,
+    merge,
+)
 
 ENV = {"HOME": "/home/u", "DATA": "/data"}
 
@@ -150,3 +158,57 @@ def test_refused(tmp_path, text, words):
 def test_docker_sock_mount_allowed(tmp_path):
     c = load(tmp_path, '[mounts]\n"/var/run/docker.sock" = "/var/run/docker.sock"')
     assert c.mounts == {Path("/var/run/docker.sock"): Path("/var/run/docker.sock")}
+
+
+# project config
+
+
+def load_proj(tmp_path: Path, text: str) -> ProjectConfig:
+    return load_project(write(tmp_path, text))
+
+
+def test_project_missing_file_gives_defaults(tmp_path):
+    assert load_project(tmp_path) == ProjectConfig()
+
+
+def test_project_values(tmp_path):
+    c = load_proj(
+        tmp_path, '[firewall]\nallowlist = ["PyPI.org", "1.2.3.4"]\n[env]\nFOO = "x"'
+    )
+    assert c == ProjectConfig(allowlist=("pypi.org", "1.2.3.4"), env={"FOO": "x"})
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        ("agents = []", "agents"),
+        ("base_image = 'x'", "base_image"),
+        ('[mounts]\n"/x" = "/x"', "mounts"),
+        ("[fake]\nskip_permissions = true", "fake"),
+        ("[firewall]\nnope = 1", "firewall.nope"),
+        ('[firewall]\nallowlist = ["localhost"]', "localhost"),
+        ("[env]\nX = 1", "env.X"),
+        ("env = [", "config.toml"),
+    ],
+)
+def test_project_refused(tmp_path, text, words):
+    with pytest.raises(Error) as e:
+        load_proj(tmp_path, text)
+    assert words in str(e.value)
+    assert str(tmp_path / "config.toml") in str(e.value)
+
+
+# merge
+
+
+def test_merge_unions_allowlists_and_project_env_wins():
+    machine = MachineConfig(
+        allowlist=("a.com", "b.com"),
+        env={"A": "m", "B": "m"},
+        mounts={Path("/h"): Path("/c")},
+    )
+    project = ProjectConfig(allowlist=("b.com", "c.com"), env={"B": "p", "C": "p"})
+    merged = merge(machine, project)
+    assert merged.allowlist == ("a.com", "b.com", "c.com")
+    assert merged.env == {"A": "m", "B": "p", "C": "p"}
+    assert merged.mounts == machine.mounts

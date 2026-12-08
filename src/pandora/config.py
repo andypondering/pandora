@@ -1,7 +1,9 @@
-"""Machine config: `config.toml` in pandora's config dir, trusted and host only.
+"""Machine and project config: load, validate and merge.
 
-Loads and validates it into a MachineConfig; a missing file gives the defaults.
-Unknown keys are refused.
+Machine config: `config.toml` in pandora's config dir, trusted and host only.
+Project config: `.pandora/config.toml`, team-shared; only allowlist and env.
+merge() unions the allowlists; the project's env overrides the machine's.
+A missing file gives the defaults; unknown keys are refused.
 
 Mounts paths can use env vars: host paths expand `~` and `$VAR`/`${VAR}`.
 """
@@ -10,16 +12,19 @@ import ipaddress
 import os
 import re
 import tomllib
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from pandora import Error
 
 KNOWN_AGENTS = ()  # TODO add real agents
 
+T = TypeVar("T")
+
 _TOP_KEYS = {"base_image", "agents", "firewall", "mounts", "env"}  # + agent tables
+_PROJECT_KEYS = {"firewall", "env"}  # never mounts, privileges or agents
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
@@ -43,6 +48,12 @@ class MachineConfig:
         return self.agents_settings.get(agent, AgentSettings())
 
 
+@dataclass(frozen=True)
+class ProjectConfig:
+    allowlist: tuple[str, ...] = ()
+    env: Mapping[str, str] = field(default_factory=dict)
+
+
 def config_dir(env: Mapping[str, str]) -> Path:
     """$PANDORA_CONFIG_DIR, else $XDG_CONFIG_HOME/pandora, else ~/.config/pandora."""
     if env.get("PANDORA_CONFIG_DIR"):
@@ -54,36 +65,57 @@ def config_dir(env: Mapping[str, str]) -> Path:
 
 def load_machine(directory: Path, env: Mapping[str, str]) -> MachineConfig:
     """The machine config in directory; env expands mount paths."""
-    path = directory / "config.toml"
+    return _load(directory / "config.toml", MachineConfig, lambda d: _parse(d, env))
+
+
+def load_project(directory: Path) -> ProjectConfig:
+    """The project config in directory (`.pandora/` or its approved snapshot)."""
+    return _load(directory / "config.toml", ProjectConfig, _parse_project)
+
+
+def merge(machine: MachineConfig, project: ProjectConfig) -> MachineConfig:
+    """machine with project's allowlist added and its env overriding."""
+    allowlist = tuple(dict.fromkeys(machine.allowlist + project.allowlist))
+    return replace(machine, allowlist=allowlist, env={**machine.env, **project.env})
+
+
+def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T:
     try:
         data = tomllib.loads(path.read_text())
     except FileNotFoundError:
-        return MachineConfig()
+        return default()
     except tomllib.TOMLDecodeError as e:
         raise Error(f"{path}: {e}") from e
     try:
-        return _parse(data, env)
+        return parse(data)
     except Error as e:
         raise Error(f"{path}: {e}") from e
 
 
 def _parse(data: dict[str, Any], env: Mapping[str, str]) -> MachineConfig:
     _check_keys(data, _TOP_KEYS | set(KNOWN_AGENTS), "")
-    firewall = _table(data, "firewall")
-    _check_keys(firewall, {"allowlist"}, "firewall.")
     return MachineConfig(
         base_image=_base_image(data.get("base_image", "pandora:1")),
         agents=tuple(_agent(a) for a in _str_list(data.get("agents", []), "agents")),
-        allowlist=tuple(
-            _allow_entry(d)
-            for d in _str_list(firewall.get("allowlist", []), "allowlist")
-        ),
+        allowlist=_allowlist(data),
         mounts=_mounts(_table(data, "mounts"), env),
         env=_env(_table(data, "env")),
         agents_settings={
             a: _agent_settings(data, a) for a in KNOWN_AGENTS if a in data
         },
     )
+
+
+def _parse_project(data: dict[str, Any]) -> ProjectConfig:
+    _check_keys(data, _PROJECT_KEYS, "")
+    return ProjectConfig(allowlist=_allowlist(data), env=_env(_table(data, "env")))
+
+
+def _allowlist(data: dict[str, Any]) -> tuple[str, ...]:
+    firewall = _table(data, "firewall")
+    _check_keys(firewall, {"allowlist"}, "firewall.")
+    entries = _str_list(firewall.get("allowlist", []), "allowlist")
+    return tuple(_allow_entry(e) for e in entries)
 
 
 def _check_keys(table: dict[str, Any], allowed: set[str], prefix: str) -> None:
