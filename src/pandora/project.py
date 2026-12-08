@@ -52,12 +52,15 @@ def locate(cwd: Path) -> Project:
 
 
 def project_key(main_worktree: Path) -> str:
-    """`<dir>-<8 hex>`: the dir name sanitized to a valid Docker image name, plus a hash of the path."""
+    """`<dir>-<sha256 hex>`: the dir name sanitized to a valid Docker image name, plus a hash of
+    the path (the dir is only a hint for humans; the hash identifies the project)."""
     name = (
         re.sub(r"[^a-z0-9._-]+", "-", main_worktree.name.lower()).lstrip("._-")
         or "project"
     )
-    digest = hashlib.sha256(str(main_worktree).encode()).hexdigest()[:8]
+    digest = hashlib.sha256(
+        str(main_worktree).encode()
+    ).hexdigest()  # ref: devcontainer vsc-<basename dir>-<hash>
     return f"{name}-{digest}"
 
 

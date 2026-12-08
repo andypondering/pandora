@@ -1,5 +1,6 @@
 """Tests for project identity: main worktree, project key, names, state dir."""
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -86,7 +87,7 @@ def test_key_is_a_valid_docker_name():
     # Image names must be lowercase [a-z0-9] with . _ - separators.
     key = project_key(Path("/x/My Proj+1"))
     assert key.startswith("my-proj-1-")
-    assert len(key.rsplit("-", 1)[1]) == 8
+    assert re.fullmatch(r"[0-9a-f]{64}", key.rsplit("-", 1)[1])
 
 
 def test_key_of_odd_dir_name_starts_alphanumeric():
