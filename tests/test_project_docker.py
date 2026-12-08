@@ -72,6 +72,5 @@ def test_build_project_without_agents(project_factory):
 
 def test_version_arg_reaches_the_install(project_factory):
     p = project_factory(["agy"])
-    # NOTE: -q drops the step's output, so install.sh's "wanted 0.0.0" is not in the error.
-    with pytest.raises(Error, match="pandora-install-agent agy .* exit code: 1"):
+    with pytest.raises(Error, match="wanted 0.0.0"):  # install.sh's message reaches the user
         docker.build(images.project_build_argv(p, {"agy": "0.0.0"}))

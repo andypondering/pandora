@@ -44,7 +44,7 @@ def base_build_argv(variant: str) -> list[str]:
     tags = [DEFAULT_TAG] if variant == DEFAULT_VARIANT else []
     tags.append(BASE_TAGS[variant])
     return [
-        "docker", "build", "--pull", "-q", *(a for t in tags for a in ("-t", t)),
+        "docker", "build", "--pull", *(a for t in tags for a in ("-t", t)),
         "-f", str(data / "images" / variant / "Dockerfile"), str(data),
     ]  # fmt: skip
 
@@ -114,7 +114,7 @@ def project_build_argv(project: Project, versions: Mapping[str, str]) -> list[st
     if not dockerfile.is_file():
         raise Error(f"no {dockerfile}")
     return [
-        "docker", "build", "-q", "-t", project.image,
+        "docker", "build", "-t", project.image,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
         *build_args(versions),
         "-f", str(dockerfile), str(ctx),
@@ -144,7 +144,7 @@ def uid_build_argv(project: Project, ids: tuple[int, int]) -> list[str] | None:
         return None
     uid, gid = ids
     return [
-        "docker", "build", "-q", "-t", project.uid_image,
+        "docker", "build", "-t", project.uid_image,
         "--build-arg", f"BASE_IMAGE={project.image}",
         "--build-arg", f"NEW_UID={uid}",
         "--build-arg", f"NEW_GID={gid}",

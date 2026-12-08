@@ -24,7 +24,7 @@ def test_uid_image_name():
 def test_uid_build_argv():
     p = project()
     assert uid_build_argv(p, (1001, 1002)) == [
-        "docker", "build", "-q", "-t", p.uid_image,
+        "docker", "build", "-t", p.uid_image,
         "--build-arg", f"BASE_IMAGE={p.image}",
         "--build-arg", "NEW_UID=1001",
         "--build-arg", "NEW_GID=1002",
@@ -76,7 +76,7 @@ def test_uid_dockerfile_ships_as_package_data():
 def test_base_build_argv(variant, tags):
     data = images.data_dir()
     assert images.base_build_argv(variant) == [
-        "docker", "build", "--pull", "-q", *tags,
+        "docker", "build", "--pull", *tags,
         "-f", str(data / "images" / variant / "Dockerfile"), str(data),
     ]  # fmt: skip
 
@@ -179,7 +179,7 @@ def test_project_build_argv(tmp_path):
     p = project_with_dockerfile(tmp_path)
     ctx = p.main_worktree / ".pandora"
     assert images.project_build_argv(p, {"agy": "1.2.3"}) == [
-        "docker", "build", "-q", "-t", p.image,
+        "docker", "build", "-t", p.image,
         "--label", f"pandora.project={p.main_worktree}",
         "--build-arg", "PANDORA_AGENT_AGY_VERSION=1.2.3",
         "-f", str(ctx / "Dockerfile"), str(ctx),

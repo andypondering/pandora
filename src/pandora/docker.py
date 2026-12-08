@@ -9,6 +9,7 @@ import subprocess
 
 from pandora import Error
 
+BUILD_ERROR_LINES = 30  # of a failed build's output, in its error
 PROJECT_LABEL = (
     "pandora.project"  # the main worktree's path; decides which project owns it
 )
@@ -42,8 +43,9 @@ def build(argv: list[str], dockerfile: str | None = None) -> None:
     r = subprocess.run(
         argv, input=dockerfile, check=False, capture_output=True, text=True
     )
-    if r.returncode:
-        raise Error(f"{' '.join(argv)} failed:\n{r.stderr.strip()}")
+    if r.returncode:  # the failing step's output and BuildKit's error come last
+        tail = "\n".join(r.stderr.strip().splitlines()[-BUILD_ERROR_LINES:])
+        raise Error(f"{' '.join(argv)} failed:\n{tail}")
 
 
 def _inspect(args: list[str]) -> dict | None:
