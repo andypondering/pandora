@@ -1,7 +1,7 @@
 """Project identity: which main worktree pandora serves, and the names derived from it.
 
-A project is a git repo's main worktree; its linked worktrees must live under it
-and share its containers. The project key `<dir>-<hash>` names the containers, the
+A project is a git repo's main worktree; its linked worktrees, anywhere on the host,
+share its containers and clone. The project key `<dir>-<hash>` names the containers, the
 project image and the host state dir (`$XDG_STATE_HOME/pandora/<key>`).
 
 Requires: git to read from `rev-parse`.
@@ -20,7 +20,7 @@ from pandora import HOST_GIT, Error
 @dataclass(frozen=True)
 class Project:
     main_worktree: Path
-    here: Path  # the worktree pandora was run in: the main one or a linked one under it
+    here: Path  # the worktree pandora was run in: the main one or a linked one
     key: str
     state_dir: Path
 
@@ -38,13 +38,8 @@ class Project:
 
 
 def locate(cwd: Path) -> Project:
-    """The project for cwd; refuses a dir outside any repo or a worktree outside the main worktree."""
+    """The project for cwd, from any of its worktrees; refuses a dir outside any repo."""
     main_worktree, here = _worktrees(cwd)
-    if not here.is_relative_to(main_worktree):
-        raise Error(
-            f"worktree {here} is outside its main worktree {main_worktree}; "
-            "the container mounts only the main worktree, please move the worktree under it"
-        )
     key = project_key(main_worktree)
     return Project(
         main_worktree=main_worktree, here=here, key=key, state_dir=state_home() / key

@@ -58,11 +58,13 @@ def test_worktree_under_main_worktree_uses_it(tmp_path):
     assert (p.main_worktree, p.here) == (main, main / "wt" / "feature")
 
 
-def test_refuses_worktree_outside_main_worktree(tmp_path):
+def test_worktree_outside_main_worktree_uses_it(tmp_path):
+    # Clone mode mounts nothing of the host, so a sibling worktree is fine.
     main = repo(tmp_path / "proj")
     git(main, "worktree", "add", "-q", str(tmp_path / "sibling"))
-    with pytest.raises(Error, match="outside"):
-        locate(tmp_path / "sibling")
+    p = locate(tmp_path / "sibling")
+    assert (p.main_worktree, p.here) == (main, tmp_path / "sibling")
+    assert p.key == locate(main).key
 
 
 def test_refuses_dir_outside_any_repo(tmp_path):
