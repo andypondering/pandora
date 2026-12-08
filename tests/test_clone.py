@@ -1,0 +1,80 @@
+"""Tests for clone mode's pure parts: key check, remote settings, docker argv."""
+
+from pathlib import Path
+
+import pytest
+
+from pandora import Error
+from pandora.clone import check_key, exec_argv, remote_settings, run_argv
+from pandora.project import Project, project_key
+
+
+def project(main: str = "/home/u/code/proj") -> Project:
+    path = Path(main)
+    key = project_key(path)
+    return Project(main_worktree=path, here=path, key=key, state_dir=Path("/s") / key)
+
+
+def test_volume_and_workspace_names():
+    p = project()
+    assert p.volume == f"pandora-{p.key}-repo"
+    assert p.workspace == "/workspaces/proj"
+
+
+def test_check_key_accepts_own_key():
+    p = project()
+    check_key(p.key, p)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        project("/other/proj").key,  # well-formed, another project's
+        "proj",
+        "",
+        "--help",
+        "proj-" + "0" * 63,
+        "PROJ-" + "0" * 64,
+        "proj-" + "0" * 64 + " x",
+    ],
+)
+def test_check_key_refuses_anything_else(address):
+    with pytest.raises(Error, match="pandora::"):
+        check_key(address, project())
+
+
+def test_remote_settings():
+    p = project()
+    assert remote_settings(p) == [
+        ("remote.pandora.url", f"pandora::{p.key}"),
+        ("remote.pandora.fetch", "+refs/heads/*:refs/remotes/pandora/*"),
+        ("remote.pandora.push", "+refs/heads/*:refs/remotes/origin/*"),
+        ("remote.pandora.push", "+refs/tags/*:refs/tags/*"),
+    ]
+
+
+@pytest.mark.parametrize("service", ["git-upload-pack", "git-receive-pack"])
+def test_exec_argv(service):
+    p = project()
+    assert exec_argv(p, service) == [
+        "docker", "exec", "-i", "-u", "agent", p.container, service, "/workspaces/proj"
+    ]  # fmt: skip
+
+
+def test_run_argv_is_offline_and_unprivileged():
+    p = project()
+    assert run_argv(p, "git-upload-pack") == [
+        "docker", "run", "--rm", "-i",
+        "--network", "none", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "-u", "agent",
+        "--entrypoint", "git-upload-pack",
+        "-v", f"{p.volume}:/workspaces",
+        p.image, "/workspaces/proj",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("argv", [exec_argv, run_argv])
+def test_argv_refuses_other_programs(argv):
+    with pytest.raises(Error, match="git-upload-pack"):
+        argv(project(), "sh")

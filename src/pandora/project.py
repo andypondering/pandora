@@ -36,6 +36,16 @@ class Project:
     def image(self) -> str:
         return f"pandora-{self.key}"
 
+    @property
+    def volume(self) -> str:
+        """The clone's volume, mounted at /workspaces."""
+        return f"pandora-{self.key}-repo"
+
+    @property
+    def workspace(self) -> str:
+        """The clone's path in the container."""
+        return f"/workspaces/{self.main_worktree.name}"
+
 
 def locate(cwd: Path) -> Project:
     """The project for cwd, from any of its worktrees; refuses a dir outside any repo."""
