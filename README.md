@@ -16,6 +16,22 @@ cd /path/to/pandora # TODO placeholder
 ln -s "$PWD/pandora" ~/.local/bin/pandora
 ```
 
+# The `.pandora` directory
+
+⚠ The `.pandora/` directory holds the configuration to run the `pandora` container.
+Review any changes to it before you trust the `pandora` container to cage your agent.
+
+Some scenarios:
+
+* You add domain names to `config.toml` allowlist to let it through the firewall.
+* `Dockerfile` changes to what you run inside the container, plus its `RUN` steps
+  at build time run without the firewall.
+* You ask the agent to help you edit `pandora` config itself, at a side worktree.
+
+`pandora` mounts your main worktree's `.pandora/` readonly: this is the config
+under which `pandora` containers are run. Other worktrees' `.pandora/` are editable:
+review their changes before you merge them to main worktree.
+
 # Docker-in-docker
 
 If your project needs `docker` inside `pandora`, you may mount a Docker socket
