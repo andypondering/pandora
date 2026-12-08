@@ -1,3 +1,4 @@
 # The base images' build context is this dir: agents' runtime data stays on the host.
 agents/*/allowlist
 agents/*/agent.toml
+project/

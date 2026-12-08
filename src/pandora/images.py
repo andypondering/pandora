@@ -1,18 +1,26 @@
-"""pandora's images: the base images and the `-uid` image (project and firewall builds TBD).
+"""pandora's images: the base images, the project Dockerfile and the `-uid` image.
 
 Base images `pandora:1-debian` (= `pandora:1`) and `pandora:1-arch`
 build from the package's `data/` dir.
+
+The project Dockerfile (`.pandora/Dockerfile`, written once, then the team's) has one
+ARG/RUN pair per known agent, commented out unless chosen; pandora passes each agent's
+latest version as a build arg, so a new release busts only that agent's layer.
 
 The `-uid` image is the project image with user `agent` at the host's UID/GID.
 It is skipped when the IDs already match the base images' or the host user is root;
 then the project image runs as-is.
 """
 
+import json
 import os
+import urllib.request
+from collections.abc import Iterable, Mapping
 from importlib.resources import files
 from pathlib import Path
 
-from pandora import Error, docker
+from pandora import Error, agents, docker
+from pandora.agents import Agent
 from pandora.project import Project
 
 BASE_IDS = (1000, 1000)  # agent's UID/GID in the base images
@@ -44,6 +52,58 @@ def build_base(variant: str) -> str:
     """Build a base image; return its explicit tag."""
     docker.build(base_build_argv(variant))
     return BASE_TAGS[variant]
+
+
+def project_dockerfile(base_image: str, enabled: Iterable[str]) -> str:
+    """The project Dockerfile `init` writes: FROM base_image, the enabled agents uncommented."""
+    enabled = set(enabled)
+    for name in enabled:
+        agents.load(name)  # refuses an unknown agent
+    template = (data_dir() / "project" / "Dockerfile").read_text()
+    blocks = "".join(_agent_block(n, n in enabled) for n in agents.names())
+    return template.format(base_image=base_image, agents=blocks)
+
+
+def _agent_block(name: str, enabled: bool) -> str:
+    arg = _version_arg(name)
+    lines = [f"ARG {arg}=latest", f'RUN pandora-install-agent {name} "${arg}"']
+    prefix = "" if enabled else "# "
+    return "".join(f"{prefix}{line}\n" for line in lines)
+
+
+def build_args(versions: Mapping[str, str]) -> list[str]:
+    """`--build-arg PANDORA_AGENT_<NAME>_VERSION=<v>` for each agent -> version."""
+    return [
+        a
+        for n, v in versions.items()
+        for a in ("--build-arg", f"{_version_arg(n)}={v}")
+    ]
+
+
+def _version_arg(name: str) -> str:
+    return f"PANDORA_AGENT_{name.upper().replace('-', '_')}_VERSION"
+
+
+def latest_version(agent: Agent) -> str:
+    """The agent's latest release, from its version source, looked up on the host."""
+    kind, _, url = agent.version_source.partition(":")
+    if kind != "manifest":
+        raise Error(f"{agent.name}: unknown version source {agent.version_source!r}")
+    try:
+        version = json.loads(_fetch(url)).get("version")
+    except (ValueError, AttributeError):
+        version = None
+    if not isinstance(version, str) or not version:
+        raise Error(f"{agent.name}: malformed version manifest at {url}")
+    return version
+
+
+def _fetch(url: str) -> bytes:
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r:
+            return r.read()
+    except OSError as e:  # URLError and timeouts are OSErrors
+        raise Error(f"cannot fetch {url}: {e}") from e
 
 
 def host_ids() -> tuple[int, int]:
