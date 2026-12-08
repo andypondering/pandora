@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 
-from pandora import HOST_GIT, Error, docker
+from pandora import HOST_GIT, Error, docker, images
 from pandora.project import Project
 
 REMOTE = "pandora"
@@ -122,7 +122,7 @@ def exec_argv(project: Project, service: str) -> list[str]:
 
 
 def run_argv(project: Project, service: str) -> list[str]:
-    """Run service on the clone in a throwaway container from the project image (agent stopped)."""
+    """Run service on the clone in a throwaway container from the run image (agent stopped)."""
     _check_service(service)
     return [
         "docker", "run", "--rm", "-i",
@@ -131,7 +131,7 @@ def run_argv(project: Project, service: str) -> list[str]:
         "-u", "agent",
         "--entrypoint", service,
         "-v", f"{project.volume}:/workspaces",
-        project.image, project.workspace,
+        images.run_image(project), project.workspace,
     ]  # fmt: skip
 
 

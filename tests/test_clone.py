@@ -6,6 +6,7 @@ import pytest
 
 from pandora import Error
 from pandora.clone import check_key, exec_argv, remote_settings, run_argv
+from pandora.images import run_image
 from pandora.project import Project, project_key
 
 
@@ -70,8 +71,14 @@ def test_run_argv_is_offline_and_unprivileged():
         "-u", "agent",
         "--entrypoint", "git-upload-pack",
         "-v", f"{p.volume}:/workspaces",
-        p.image, "/workspaces/proj",
+        run_image(p), "/workspaces/proj",
     ]  # fmt: skip
+
+
+def test_run_argv_runs_the_uid_image(monkeypatch):
+    monkeypatch.setattr("pandora.images.host_ids", lambda: (1001, 1001))
+    p = project()
+    assert p.uid_image in run_argv(p, "git-upload-pack")
 
 
 @pytest.mark.parametrize("argv", [exec_argv, run_argv])

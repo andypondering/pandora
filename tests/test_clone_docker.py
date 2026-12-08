@@ -14,6 +14,7 @@ import pytest
 
 from pandora.clone import add_remote, seed
 from pandora.docker import PROJECT_LABEL
+from pandora.images import build_uid_image, run_image
 from pandora.project import Project, locate
 
 pytestmark = pytest.mark.docker
@@ -57,6 +58,7 @@ def project(tmp_path, monkeypatch, stand_in_image):
     p = locate(host)
     label = f"{PROJECT_LABEL}={p.main_worktree}"
     sh("docker", "tag", stand_in_image, p.image)
+    build_uid_image(p)  # the helper's throwaway container runs the -uid image if any
     sh("docker", "volume", "create", "--label", label, p.volume)
     start(p, label)
     yield p
@@ -66,14 +68,16 @@ def project(tmp_path, monkeypatch, stand_in_image):
     subprocess.run(
         ["docker", "volume", "rm", p.volume], check=False, capture_output=True
     )
-    subprocess.run(["docker", "rmi", p.image], check=False, capture_output=True)
+    subprocess.run(
+        ["docker", "rmi", p.uid_image, p.image], check=False, capture_output=True
+    )
 
 
 def start(p: Project, label: str) -> None:
     sh(
         "docker", "run", "-d", "--name", p.container, "--label", label,
         "-u", "agent", "-v", f"{p.volume}:/workspaces",
-        "--entrypoint", "sleep", p.image, "infinity",
+        "--entrypoint", "sleep", run_image(p), "infinity",
     )  # fmt: skip
 
 
