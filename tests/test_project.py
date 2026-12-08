@@ -1,0 +1,112 @@
+"""Tests for project identity: main checkout, project key, names, state dir."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from pandora import Error
+from pandora.project import locate, project_key, state_home
+
+
+def git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
+
+
+def repo(path: Path) -> Path:
+    path.mkdir(parents=True)
+    git(path, "init", "-q")
+    git(path, "commit", "-q", "--allow-empty", "-m", "init")
+    return path
+
+
+@pytest.fixture(autouse=True)
+def no_outer_repo(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+
+
+def test_root_from_repo_root(tmp_path):
+    root = repo(tmp_path / "proj")
+    p = locate(root)
+    assert (p.root, p.here) == (root, root)
+
+
+def test_root_from_subdir(tmp_path):
+    root = repo(tmp_path / "proj")
+    (root / "a" / "b").mkdir(parents=True)
+    p = locate(root / "a" / "b")
+    assert (p.root, p.here) == (root, root)
+
+
+def test_worktree_under_main_checkout_uses_it(tmp_path):
+    root = repo(tmp_path / "proj")
+    git(root, "worktree", "add", "-q", "wt/feature")
+    p = locate(root / "wt" / "feature")
+    assert (p.root, p.here) == (root, root / "wt" / "feature")
+
+
+def test_refuses_worktree_outside_main_checkout(tmp_path):
+    root = repo(tmp_path / "proj")
+    git(root, "worktree", "add", "-q", str(tmp_path / "sibling"))
+    with pytest.raises(Error, match="outside"):
+        locate(tmp_path / "sibling")
+
+
+def test_refuses_dir_outside_any_repo(tmp_path):
+    with pytest.raises(Error, match="not in a git repo"):
+        locate(tmp_path)
+
+
+def test_names_from_key(tmp_path):
+    p = locate(repo(tmp_path / "proj"))
+    assert p.key.startswith("proj-")
+    assert p.container == f"pandora-{p.key}"
+    assert p.firewall == f"pandora-{p.key}-fw"
+    assert p.image == f"pandora-{p.key}"
+
+
+def test_key_is_stable_and_differs_by_path():
+    assert project_key(Path("/a/proj")) == project_key(Path("/a/proj"))
+    assert project_key(Path("/a/proj")) != project_key(Path("/b/proj"))
+
+
+def test_key_is_a_valid_docker_name():
+    # Image names must be lowercase [a-z0-9] with . _ - separators.
+    key = project_key(Path("/x/My Proj+1"))
+    assert key.startswith("my-proj-1-")
+    assert len(key.rsplit("-", 1)[1]) == 8
+
+
+def test_key_of_odd_dir_name_starts_alphanumeric():
+    assert project_key(Path("/x/.hidden"))[0].isalnum()
+
+
+def test_state_dir_default(tmp_path, monkeypatch):
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert state_home() == tmp_path / "home" / ".local" / "state" / "pandora"
+
+
+def test_state_dir_from_xdg(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "st"))
+    p = locate(repo(tmp_path / "proj"))
+    assert p.state_dir == tmp_path / "st" / "pandora" / p.key
+
+
+def test_state_dir_ignores_relative_xdg(tmp_path, monkeypatch):
+    # The XDG spec says a relative path is invalid and must be ignored.
+    monkeypatch.setenv("XDG_STATE_HOME", "rel")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert state_home() == tmp_path / "home" / ".local" / "state" / "pandora"
+
+
+def test_state_dir_ignores_empty_xdg(tmp_path, monkeypatch):
+    # The XDG spec: unset or empty means the default.
+    monkeypatch.setenv("XDG_STATE_HOME", "")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert state_home() == tmp_path / "home" / ".local" / "state" / "pandora"
