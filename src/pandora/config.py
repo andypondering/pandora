@@ -5,6 +5,7 @@ Project config: `.pandora/config.toml`, team-shared; only allowlist and env.
 merge() unions the allowlists; the project's env overrides the machine's.
 A missing file gives the defaults; unknown keys are refused.
 write_gitconfig() writes the container's gitconfig from the project's git identity.
+project_template() is the `.pandora/config.toml` `init` writes.
 
 Mounts paths can use env vars: host paths expand `~` and `$VAR`/`${VAR}`.
 """
@@ -16,6 +17,7 @@ import subprocess
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from importlib.resources import files
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -260,3 +262,8 @@ def _expand(host: str, env: Mapping[str, str]) -> Path:
             f"mount {host!r}: host path must be absolute (or start with ~ or $VAR)"
         )
     return Path(expanded)
+
+
+def project_template() -> str:
+    """The `.pandora/config.toml` `init` writes: allows nothing, a GitHub example commented out."""
+    return (files("pandora") / "data" / "project" / "config.toml").read_text()

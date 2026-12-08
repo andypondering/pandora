@@ -1,0 +1,18 @@
+# pandora container config
+
+[firewall]
+# Domains and IP addresses the agent may reach, added to the machine's and the agents' own.
+# Example: allow GitHub (git over HTTPS/SSH, the API, release and raw downloads):
+# allowlist = [
+#     "github.com",
+#     "api.github.com",
+#     "codeload.github.com",
+#     "objects.githubusercontent.com",
+#     "raw.githubusercontent.com",
+# ]
+allowlist = []
+
+# Environment variables for the agent container.
+# Recommendation: keep secrets out (this file is committed).
+# [env]
+# KEY = "value"

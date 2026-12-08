@@ -1,0 +1,2 @@
+# pandora's base allowlist: domains and IPs every project's firewall allows.
+# Empty: pandora does not allow any domain by default

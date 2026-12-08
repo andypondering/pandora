@@ -310,3 +310,37 @@ def test_gitconfig_empty_identity_refused(tmp_path, repo):
     git_set("--global", "user.email", "a@x")
     with pytest.raises(Error, match=r"user\.name.*\[git\] name"):
         write_gitconfig(tmp_path / "gitconfig", repo, MachineConfig())
+
+
+# The project config template `init` writes
+
+
+def test_project_template_allows_nothing_as_written(tmp_path):
+    write(tmp_path, config.project_template())
+    assert load_project(tmp_path) == ProjectConfig()
+
+
+def test_project_template_github_example(tmp_path):
+    lines = config.project_template().splitlines()
+    start = lines.index("# allowlist = [")
+    end = lines.index("# ]", start)
+    lines[start : end + 1] = [
+        line.removeprefix("# ") for line in lines[start : end + 1]
+    ]
+    lines.remove("allowlist = []")  # the example replaces the empty list
+    write(tmp_path, "\n".join(lines))
+    assert load_project(tmp_path).allowlist == (
+        "github.com",
+        "api.github.com",
+        "codeload.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+    )
+
+
+def test_project_template_env_example(tmp_path):
+    text = config.project_template().replace(
+        '# [env]\n# KEY = "value"', '[env]\nKEY = "value"'
+    )
+    write(tmp_path, text)
+    assert load_project(tmp_path).env == {"KEY": "value"}

@@ -50,7 +50,7 @@ def load(name: str) -> Agent:
         version_source=data["version_source"],
         env=data.get("env", {}),
         volumes=data.get("volumes", {}),
-        allowlist=_allowlist((d / "allowlist").read_text()),
+        allowlist=parse_allowlist((d / "allowlist").read_text()),
     )
 
 
@@ -64,6 +64,7 @@ def _check_keys(data: dict[str, Any]) -> None:
             raise Error(f"agent.toml: unknown key {key}")
 
 
-def _allowlist(text: str) -> tuple[str, ...]:
+def parse_allowlist(text: str) -> tuple[str, ...]:
+    """An allowlist file's entries: one per line, `#` comments and blank lines skipped."""
     lines = (line.split("#", 1)[0].strip().lower() for line in text.splitlines())
     return tuple(line for line in lines if line)
