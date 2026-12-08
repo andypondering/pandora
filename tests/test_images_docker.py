@@ -94,6 +94,10 @@ def test_build_uid_image_uses_host_ids(project, monkeypatch):
 
 
 def test_missing_agent_fails_the_build(project):
-    sh("docker", "tag", "alpine", project.image)
+    # NOTE: BuildKit keeps FROM images in its cache, not the image list: build, don't tag
+    subprocess.run(
+        ["docker", "build", "-q", "-t", project.image, "-"],
+        input="FROM debian:13-slim\n", check=True, capture_output=True, text=True,
+    )  # fmt: skip
     with pytest.raises(Error, match="no user agent"):
         build(project, (1001, 1001))
