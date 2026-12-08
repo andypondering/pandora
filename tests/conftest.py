@@ -1,8 +1,10 @@
-"""Shared fixtures: recording the git commands pandora runs on the host."""
+"""Shared fixtures: recording the git commands pandora runs on the host; the default base image."""
 
 import subprocess
 
 import pytest
+
+from pandora import images
 
 
 @pytest.fixture
@@ -18,3 +20,9 @@ def git_calls(monkeypatch) -> list[list[str]]:
 
     monkeypatch.setattr(subprocess, "run", recording_run)
     return calls
+
+
+@pytest.fixture(scope="session")
+def default_base() -> str:
+    """The default base image, built once per run (Docker tests only)."""
+    return images.build_base(images.DEFAULT_VARIANT)

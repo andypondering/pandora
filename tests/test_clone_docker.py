@@ -1,8 +1,7 @@
 """Docker smoke tests for clone mode: the real helper against a real container and volume.
 
 Docker tests are slow: `uv run pytest -m docker` to run these.
-A stand-in project image (alpine/git plus user `agent` and `/workspaces`)
-serves until the real project image is implemented.
+They run a real project image: the default base image with no agents.
 """
 
 import json
@@ -14,16 +13,12 @@ import pytest
 
 from pandora.clone import add_remote, seed
 from pandora.docker import PROJECT_LABEL
-from pandora.images import build_uid_image, run_image
+from pandora.images import DEFAULT_TAG, build_uid_image, project_dockerfile, run_image
 from pandora.project import Project, locate
 
 pytestmark = pytest.mark.docker
 
 ROOT = Path(__file__).resolve().parent.parent  # holds the git-remote-pandora wrapper
-STAND_IN = """\
-FROM alpine/git
-RUN adduser -D -u 1000 agent && mkdir /workspaces && chown agent:agent /workspaces
-"""
 
 
 def sh(*args: str, cwd: Path | None = None) -> str:
@@ -37,17 +32,18 @@ def git(cwd: Path, *args: str) -> str:
 
 
 @pytest.fixture(scope="session")
-def stand_in_image() -> str:
-    tag = "pandora-test-clone-stand-in"
+def project_image(default_base) -> str:
+    """A project image with no agents, as `init` writes it; tagged per test project."""
+    tag = "pandora-test-clone-project"
     subprocess.run(
         ["docker", "build", "-q", "-t", tag, "-"],
-        input=STAND_IN, check=True, capture_output=True, text=True,
+        input=project_dockerfile(DEFAULT_TAG, []), check=True, capture_output=True, text=True,
     )  # fmt: skip
     return tag
 
 
 @pytest.fixture
-def project(tmp_path, monkeypatch, stand_in_image):
+def project(tmp_path, monkeypatch, project_image):
     """A host repo with its volume, image tag and running agent container; removed after."""
     monkeypatch.setenv("PATH", f"{ROOT}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
@@ -57,7 +53,7 @@ def project(tmp_path, monkeypatch, stand_in_image):
     git(host, "commit", "-q", "--allow-empty", "-m", "one")
     p = locate(host)
     label = f"{PROJECT_LABEL}={p.main_worktree}"
-    sh("docker", "tag", stand_in_image, p.image)
+    sh("docker", "tag", project_image, p.image)
     build_uid_image(p)  # the helper's throwaway container runs the -uid image if any
     sh("docker", "volume", "create", "--label", label, p.volume)
     start(p, label)

@@ -1,8 +1,8 @@
 """Docker smoke tests for the `-uid` image: IDs, owners and devcontainers' skip rules.
 
 Docker tests are slow: `uv run pytest -m docker` to run these.
-A stand-in project image (alpine plus user `agent` at 1000, a user at 1500 and a group at
-1600) serves until the real project image is implemented.
+The stand-in project image is the default base image plus a user at UID 1500, a group at GID
+1600 and a file in agent's home: the clashes devcontainers' rules handle.
 """
 
 import subprocess
@@ -15,12 +15,10 @@ from pandora.project import Project, project_key
 
 pytestmark = pytest.mark.docker
 
-STAND_IN = """\
-FROM alpine
-RUN adduser -D -u 1000 agent && mkdir /workspaces && chown agent:agent /workspaces \
-    && touch /home/agent/f && chown agent:agent /home/agent/f \
-    && adduser -D -u 1500 other && addgroup -g 1600 grp
-USER agent
+STAND_IN = f"""\
+FROM {images.DEFAULT_TAG}
+RUN touch /home/agent/f && chown agent:agent /home/agent/f \
+    && useradd -u 1500 other && groupadd -g 1600 grp
 """
 
 
@@ -31,7 +29,7 @@ def sh(*args: str) -> str:
 
 
 @pytest.fixture
-def project(tmp_path):
+def project(tmp_path, default_base):
     """A project whose image is the stand-in; its images and volume removed after."""
     path = tmp_path / "proj"
     key = project_key(path)

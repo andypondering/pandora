@@ -20,11 +20,6 @@ def sh(*args: str) -> str:
     ).stdout.strip()
 
 
-@pytest.fixture(scope="module")
-def base() -> str:
-    return images.build_base(images.DEFAULT_VARIANT)
-
-
 def make_project(tmp_path, agents: list[str]) -> Project:
     path = tmp_path / "proj"
     (path / ".pandora").mkdir(parents=True)
@@ -36,7 +31,7 @@ def make_project(tmp_path, agents: list[str]) -> Project:
 
 
 @pytest.fixture
-def project_factory(base, tmp_path):
+def project_factory(default_base, tmp_path):
     """make(agents) -> a project with that Dockerfile; its images removed after."""
     made: list[Project] = []
 
@@ -72,5 +67,7 @@ def test_build_project_without_agents(project_factory):
 
 def test_version_arg_reaches_the_install(project_factory):
     p = project_factory(["agy"])
-    with pytest.raises(Error, match="wanted 0.0.0"):  # install.sh's message reaches the user
+    with pytest.raises(
+        Error, match="wanted 0.0.0"
+    ):  # install.sh's message reaches the user
         docker.build(images.project_build_argv(p, {"agy": "0.0.0"}))
