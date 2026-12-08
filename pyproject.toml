@@ -26,7 +26,9 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["--import-mode=importlib"]
+addopts = ["--import-mode=importlib", "-m", "not docker"]  # docker tests are slow
+                                                           # `-m docker` overrides
+markers = ["docker: needs a Docker daemon; run on the host with `uv run pytest -m docker`"]
 
 [tool.ruff]
 target-version = "py311"

@@ -1,0 +1,150 @@
+"""Docker smoke tests for clone mode: the real helper against a real container and volume.
+
+Docker tests are slow: `uv run pytest -m docker` to run these.
+A stand-in project image (alpine/git plus user `agent` and `/workspaces`)
+serves until the real project image is implemented.
+"""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from pandora.clone import add_remote, seed
+from pandora.docker import PROJECT_LABEL
+from pandora.project import Project, locate
+
+pytestmark = pytest.mark.docker
+
+ROOT = Path(__file__).resolve().parent.parent  # holds the git-remote-pandora wrapper
+STAND_IN = """\
+FROM alpine/git
+RUN adduser -D -u 1000 agent && mkdir /workspaces && chown agent:agent /workspaces
+"""
+
+
+def sh(*args: str, cwd: Path | None = None) -> str:
+    return subprocess.run(
+        args, cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def git(cwd: Path, *args: str) -> str:
+    return sh("git", "-c", "user.name=t", "-c", "user.email=t@t", *args, cwd=cwd)
+
+
+@pytest.fixture(scope="session")
+def stand_in_image() -> str:
+    tag = "pandora-test-clone-stand-in"
+    subprocess.run(
+        ["docker", "build", "-q", "-t", tag, "-"],
+        input=STAND_IN, check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    return tag
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch, stand_in_image):
+    """A host repo with its volume, image tag and running agent container; removed after."""
+    monkeypatch.setenv("PATH", f"{ROOT}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    host = tmp_path / "proj"
+    host.mkdir()
+    git(host, "init", "-q", "-b", "main")
+    git(host, "commit", "-q", "--allow-empty", "-m", "one")
+    p = locate(host)
+    label = f"{PROJECT_LABEL}={p.main_worktree}"
+    sh("docker", "tag", stand_in_image, p.image)
+    sh("docker", "volume", "create", "--label", label, p.volume)
+    start(p, label)
+    yield p
+    subprocess.run(
+        ["docker", "rm", "-f", p.container], check=False, capture_output=True
+    )
+    subprocess.run(
+        ["docker", "volume", "rm", p.volume], check=False, capture_output=True
+    )
+    subprocess.run(["docker", "rmi", p.image], check=False, capture_output=True)
+
+
+def start(p: Project, label: str) -> None:
+    sh(
+        "docker", "run", "-d", "--name", p.container, "--label", label,
+        "-u", "agent", "-v", f"{p.volume}:/workspaces",
+        "--entrypoint", "sleep", p.image, "infinity",
+    )  # fmt: skip
+
+
+def in_clone(p: Project, *args: str) -> str:
+    return sh(
+        "docker", "exec", "-u", "agent", p.container, "git", "-C", p.workspace, *args
+    )
+
+
+def agent_commit(p: Project, msg: str) -> None:
+    in_clone(p, "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-q", "--allow-empty", "-m", msg)  # fmt: skip
+
+
+def test_seed_fetch_and_push_through_running_container(project):
+    p = project
+    add_remote(p)
+    seed(p)
+    assert in_clone(p, "branch", "--show-current") == "main"
+    assert in_clone(p, "rev-parse", "origin/main") == git(
+        p.main_worktree, "rev-parse", "main"
+    )
+
+    agent_commit(p, "agent")
+    git(p.main_worktree, "fetch", "-q", "pandora")
+    assert git(p.main_worktree, "log", "-1", "--format=%s", "pandora/main") == "agent"
+
+    git(p.main_worktree, "commit", "-q", "--allow-empty", "-m", "host")
+    git(p.main_worktree, "push", "-q", "pandora")
+    assert in_clone(p, "log", "-1", "--format=%s", "origin/main") == "host"
+
+
+def test_fetch_and_push_with_agent_stopped(project):
+    p = project
+    add_remote(p)
+    seed(p)
+    agent_commit(p, "agent")
+    sh("docker", "stop", "-t", "0", p.container)
+
+    git(p.main_worktree, "fetch", "-q", "pandora")
+    assert git(p.main_worktree, "log", "-1", "--format=%s", "pandora/main") == "agent"
+    git(p.main_worktree, "commit", "-q", "--allow-empty", "-m", "host")
+    git(p.main_worktree, "push", "-q", "pandora")
+
+    sh("docker", "start", p.container)
+    assert in_clone(p, "log", "-1", "--format=%s", "origin/main") == "host"
+
+
+def test_clone_is_owned_by_agent(project):
+    p = project
+    add_remote(p)
+    seed(p)
+    owners = sh(
+        "docker", "exec", p.container, "stat", "-c", "%U",
+        "/workspaces", p.workspace, f"{p.workspace}/.git/HEAD",
+    )  # fmt: skip
+    assert set(owners.split()) == {"agent"}
+
+
+def test_helper_refuses_container_of_another_project(project, tmp_path):
+    p = project
+    add_remote(p)
+    seed(p)
+    sh("docker", "rm", "-f", p.container)
+    start(p, f"{PROJECT_LABEL}=/elsewhere")
+    r = subprocess.run(
+        ["git", "fetch", "pandora"],
+        cwd=p.main_worktree, check=False, capture_output=True, text=True,
+    )  # fmt: skip
+    assert r.returncode != 0 and "belongs to /elsewhere" in r.stderr
+
+
+def test_volume_label_is_what_docker_reports(project):
+    data = json.loads(sh("docker", "volume", "inspect", project.volume))[0]
+    assert data["Labels"][PROJECT_LABEL] == str(project.main_worktree)
