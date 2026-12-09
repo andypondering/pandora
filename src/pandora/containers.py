@@ -1,4 +1,5 @@
-"""The agent container's docker arguments, and `up`: bring the firewall and agent up."""
+"""The agent container's docker arguments, `up`: bring the firewall and agent up, and
+`down`: remove them."""
 
 import csv
 import io
@@ -246,14 +247,22 @@ def up(
 
 def _find(project: Project, spec: _Spec) -> tuple[Found, str]:
     """The container's Found and its start time; refuses one of another project."""
-    data = docker.inspect_container(spec.container)
+    data = _inspect_owned(project, spec.container)
     if data is None:
         return Found("missing"), ""
     labels = data["Config"].get("Labels") or {}
-    docker.check_owner("container", spec.container, labels, project.main_worktree)
     state = "running" if data["State"]["Running"] else "stopped"
     changed = labels.get(docker.CONFIG_HASH_LABEL) != split_hash(spec.argv)[1]
     return Found(state, changed), data["State"].get("StartedAt", "")
+
+
+def _inspect_owned(project: Project, container: str) -> dict | None:
+    """The container's inspect data, or None when missing; refuses one of another project."""
+    data = docker.inspect_container(container)
+    if data is not None:
+        labels = data["Config"].get("Labels")
+        docker.check_owner("container", container, labels, project.main_worktree)
+    return data
 
 
 def _volumes(project: Project, installed: Iterable[Agent]) -> list[str]:
@@ -305,6 +314,7 @@ def _decide(
 
 
 def _confirm_sessions(project: Project, ask: Callable[[str], bool]) -> None:
+    """Ask before stopping sessions running in the agent; refuse on no."""
     top = docker.run(["docker", "top", project.container, "-o", "pid,args"])
     running = sessions(top)
     if running and not ask(
@@ -373,3 +383,44 @@ def _seed_if_new(project: Project) -> None:
     except Error:
         docker.exec_in(project.container, ["rm", "-rf", git_dir])
         raise
+
+
+# down: remove the agent, then the firewall; the volumes only on request
+
+
+def down(
+    project: Project,
+    *,
+    volumes: bool,
+    ask: Callable[[str], bool],
+    say: Callable[[str], None],
+) -> None:
+    """Remove the agent and firewall containers, and with volumes the project's volumes;
+    every question comes before any removal."""
+    found = [
+        (c, data)
+        for c in (project.container, project.firewall)
+        if (data := _inspect_owned(project, c)) is not None
+    ]
+    agent = next((d for c, d in found if c == project.container), None)
+    if agent is not None and agent["State"]["Running"]:
+        _confirm_sessions(project, ask)
+    names = _project_volumes(project) if volumes else []
+    if names and not ask(
+        "Remove these volumes? They hold the clone's unfetched commits, the agents' "
+        "sign-ins and sessions.\n" + "".join(f"  {n}\n" for n in names)
+    ):
+        raise Error("volumes kept; nothing changed")
+    for container, _ in found:
+        say(f"remove {container}")
+        docker.remove(container)
+    if names:
+        say("remove volumes")
+        docker.run(["docker", "volume", "rm", *names])
+
+
+def _project_volumes(project: Project) -> list[str]:
+    """The volumes labelled as this project's, including those of agents since removed."""
+    label = f"{docker.PROJECT_LABEL}={project.main_worktree}"
+    out = docker.run(["docker", "volume", "ls", "-q", "--filter", f"label={label}"])
+    return out.split()

@@ -1,4 +1,4 @@
-"""`up`: create, start or recreate the firewall and agent containers, then seed the clone.
+"""`up` (create, start or recreate the firewall and agent, then seed the clone) and `down`.
 
 Every collaborator is faked; the fake records what up does, in order.
 """
@@ -91,6 +91,8 @@ class Fake:
         if argv[1] == "top":
             return self.top
         self.log(" ".join(argv[:3]) if argv[1] == "create" else " ".join(argv))
+        if argv[1:3] == ["volume", "ls"]:
+            return "".join(f"{v}\n" for v in self.volumes)
         if argv[1] == "create":
             self.has(argv[3], running=False)
         return ""
@@ -272,3 +274,79 @@ def test_up_refuses_a_volume_of_another_project(fake, p):
     fake.volumes = {p.volume: "/elsewhere"}
     with pytest.raises(Error, match=f"volume {p.volume} belongs to /elsewhere"):
         up(p)
+
+
+def down(p, *, volumes=False, answer=True):
+    asked: list[str] = []
+
+    def ask(question):
+        asked.append(question)
+        return answer
+
+    containers.down(p, volumes=volumes, ask=ask, say=lambda s: None)
+    return asked
+
+
+def test_down_removes_the_agent_then_the_firewall_and_keeps_volumes(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    fake.volumes = {p.volume: str(p.main_worktree)}
+    assert down(p) == []
+    assert fake.events == [f"remove {p.container}", f"remove {p.firewall}"]
+
+
+def test_down_without_containers_does_nothing(fake, p):
+    assert down(p) == []
+    assert fake.events == []
+
+
+def test_down_asks_before_stopping_agent_sessions_and_removes_nothing_on_no(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    fake.top += "9 agy --yolo\n"
+    with pytest.raises(Error, match="nothing changed"):
+        down(p, answer=False)
+    assert fake.events == []
+
+
+def test_down_skips_the_session_question_for_a_stopped_agent(fake, p):
+    fake.has(p.container, running=False)
+    fake.top += "9 agy --yolo\n"
+    assert down(p) == []
+    assert fake.events == [f"remove {p.container}"]
+
+
+@pytest.mark.parametrize("which", ["firewall", "container"])
+def test_down_refuses_a_container_of_another_project(fake, p, which):
+    fake.has(getattr(p, which), owner="/elsewhere")
+    with pytest.raises(Error, match="belongs to /elsewhere"):
+        down(p)
+    assert fake.events == []
+
+
+def test_down_volumes_asks_then_removes_the_project_volumes(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    agent_volume = containers.agent_volume(p, "agy", "config")
+    fake.volumes = {p.volume: str(p.main_worktree), agent_volume: str(p.main_worktree)}
+    asked = down(p, volumes=True)
+    assert len(asked) == 1 and p.volume in asked[0] and "unfetched" in asked[0]
+    assert fake.events == [
+        f"docker volume ls -q --filter label={docker.PROJECT_LABEL}={p.main_worktree}",
+        f"remove {p.container}", f"remove {p.firewall}",
+        f"docker volume rm {p.volume} {agent_volume}",
+    ]  # fmt: skip
+
+
+def test_down_volumes_removes_nothing_on_no(fake, p):
+    fake.has(p.container)
+    fake.volumes = {p.volume: str(p.main_worktree)}
+    with pytest.raises(Error, match="nothing changed"):
+        down(p, volumes=True, answer=False)
+    assert not any(e.startswith(("remove", "docker volume rm")) for e in fake.events)
+
+
+def test_down_volumes_without_volumes_asks_nothing(fake, p):
+    fake.has(p.container)
+    assert down(p, volumes=True) == []
+    assert fake.events[-1] == f"remove {p.container}"
