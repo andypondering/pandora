@@ -105,22 +105,22 @@ def _version_arg(name: str) -> str:
     return f"PANDORA_AGENT_{name.upper().replace('-', '_')}_VERSION"
 
 
-def project_build_argv(project: Project) -> list[str]:
+def project_build_argv(project: Project, *, no_cache: bool = False) -> list[str]:
     """`docker build` of the project image from the main worktree's `.pandora/`."""
     ctx = project.main_worktree / ".pandora"
     dockerfile = ctx / "Dockerfile"
     if not dockerfile.is_file():
         raise Error(f"no {dockerfile}")
     return [
-        *BUILD, "-t", project.image,
+        *BUILD, *(["--no-cache"] if no_cache else []), "-t", project.image,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
         "-f", str(dockerfile), str(ctx),
     ]  # fmt: skip
 
 
-def build_project(project: Project) -> str:
+def build_project(project: Project, *, no_cache: bool = False) -> str:
     """Build the project image, then the `-uid` image when needed; return the image to run."""
-    docker.build(project_build_argv(project))
+    docker.build(project_build_argv(project, no_cache=no_cache))
     return build_uid_image(project)
 
 

@@ -224,3 +224,78 @@ def test_an_agent_named_as_a_command_is_refused(monkeypatch, capsys):
     monkeypatch.setattr(agents, "names", lambda: ("stop",))
     assert main(["stop"]) == 1
     assert "stop" in capsys.readouterr().err
+
+
+# Docker pass-through, build, config
+
+
+@pytest.fixture
+def replaced(monkeypatch, no_tty) -> list[list[str]]:
+    """The docker argv each command replaces Pandora with."""
+    argvs: list[list[str]] = []
+    monkeypatch.setattr(project, "locate", lambda cwd: PROJECT)
+    monkeypatch.setattr(docker, "replace", argvs.append)
+    return argvs
+
+
+@pytest.mark.parametrize(
+    "argv, expected",
+    [
+        (["exec", "-u", "root", "id", "-u"], ["docker", "exec", "-i", "-u", "agent", "-w",
+         PROJECT.workspace, "-u", "root", PROJECT.container, "id", "-u"]),
+        (["cp", "a", ":/tmp/a"], ["docker", "cp", "-a", "a", f"{PROJECT.container}:/tmp/a"]),
+        (["top"], ["docker", "top", PROJECT.container]),
+        (["ps", "-a", "--format", "{{.Names}}"], ["docker", "ps", "--filter",
+         f"label=pandora.project={PROJECT.main_worktree}", "-a", "--format", "{{.Names}}"]),
+        (["blocked", "-f", "-n", "5"], ["docker", "exec", PROJECT.firewall, "tail", "-n",
+         "5", "-f", "/var/log/pandora/blocked.log"]),
+    ],
+)  # fmt: skip
+def test_passthrough_commands(replaced, argv, expected):
+    assert main(argv) == 0
+    assert replaced == [expected]
+
+
+@pytest.mark.parametrize(
+    "argv, no_cache", [(["build"], False), (["build", "--no-cache"], True)]
+)
+def test_build(replaced, monkeypatch, argv, no_cache):
+    from pandora import images
+
+    built: list[tuple] = []
+    monkeypatch.setattr(images, "ensure_base", lambda p: built.append(("base", p)))
+    monkeypatch.setattr(
+        images,
+        "build_project",
+        lambda p, *, no_cache: built.append(("project", no_cache)),
+    )
+    assert main(argv) == 0
+    assert built == [("base", PROJECT), ("project", no_cache)]
+
+
+def test_config_text():
+    cfg = config.Config(
+        agents=("fake",), allowlist=("github.com",), mounts=("type=bind,src=/a,dst=/a",),
+        env=("A=1", "HOST"), git_name="Me",
+    )  # fmt: skip
+    text = cli.config_text(PROJECT, cfg, (AGENT,), ("base.example", "github.com"))
+    lines = text.splitlines()
+    assert f"project: {PROJECT.main_worktree}" in lines
+    assert f"agent container: {PROJECT.container}" in lines
+    assert f"firewall container: {PROJECT.firewall}" in lines
+    assert "installed agents: fake" in lines
+    assert "fake: skip_permissions = true" in lines
+    assert "git: Me <from host git>" in lines
+    i = lines.index("allowlist (base, agents', config's):")
+    assert lines[i + 1 : i + 3] == ["  base.example", "  github.com"]
+    i = lines.index("env:")
+    assert lines[i + 1 : i + 3] == ["  A=1", "  HOST"]
+    assert "env_file: -" in lines
+
+
+def test_config_text_before_a_build():
+    text = cli.config_text(PROJECT, config.Config(), None, ())
+    assert (
+        "installed agents: unknown (the project image is not built)"
+        in text.splitlines()
+    )

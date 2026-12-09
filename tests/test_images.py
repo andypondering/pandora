@@ -152,6 +152,13 @@ def test_project_build_refuses_missing_dockerfile(tmp_path):
         images.project_build_argv(p)
 
 
+def test_project_build_argv_no_cache(tmp_path):
+    p = project_with_dockerfile(tmp_path)
+    assert images.project_build_argv(p, no_cache=True)[:4] == [
+        "docker", "build", "--provenance=false", "--no-cache",
+    ]  # fmt: skip
+
+
 def test_build_project_then_uid_image(tmp_path, monkeypatch):
     p = project_with_dockerfile(tmp_path)
     monkeypatch.setattr(images, "host_ids", lambda: (1001, 1001))

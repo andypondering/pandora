@@ -9,11 +9,23 @@ passes ARGS to the agent untouched.
 import argparse
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TextIO
 
-from pandora import Error, __version__, agents, config, containers, docker, project
+from pandora import (
+    Error,
+    __version__,
+    agents,
+    config,
+    containers,
+    docker,
+    firewall,
+    images,
+    passthrough,
+    project,
+)  # fmt: skip
+from pandora.agents import Agent
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -77,16 +89,47 @@ def build_parser() -> argparse.ArgumentParser:
     )  # fmt: skip
     restart.set_defaults(run=_restart)
 
+    build = sub.add_parser("build", help="build the project image")
+    build.add_argument(
+        "--no-cache", action="store_true",
+        help="rebuild every layer (how a new agent version arrives)",
+    )  # fmt: skip
+    build.set_defaults(run=_build)
+
+    sub.add_parser("config", help="print the effective config").set_defaults(
+        run=_config
+    )
+
+    blocked = sub.add_parser("blocked", help="the firewall's blocked-packet log")
+    blocked.add_argument("-f", "--follow", action="store_true", help="wait for more")
+    blocked.add_argument(
+        "-n", "--lines", type=int, metavar="N", help="only the last N lines"
+    )
+    blocked.set_defaults(run=_blocked)
+
+    for name, text, run in (
+        ("exec", "docker exec in the agent container", _exec),
+        ("cp", "docker cp, with :PATH in the agent container", _cp),
+        ("top", "docker top of the agent container", _top),
+        ("ps", "docker ps of the project's containers", _ps),
+    ):
+        _passthrough(sub, name, text).set_defaults(run=run)
+
     for name in agents.names():
         if name in sub.choices:
             raise Error(f"agent definition {name!r} has the name of a pandora command")
-        # prefix_chars no option can start with: every word after the name is the agent's
-        agent = sub.add_parser(
-            name, help=f"run {name} in the agent container", add_help=False,
-            prefix_chars="\0",
-        )  # fmt: skip
-        agent.add_argument("args", nargs=argparse.REMAINDER)
+        agent = _passthrough(sub, name, f"run {name} in the agent container")
         agent.set_defaults(run=_agent, agent=name)
+    return parser
+
+
+def _passthrough(
+    sub: "argparse._SubParsersAction[argparse.ArgumentParser]", name: str, text: str
+) -> argparse.ArgumentParser:
+    """A command whose every following word is passed on, -h and -- included."""
+    # prefix_chars no option can start with: argparse sees no options
+    parser = sub.add_parser(name, help=text, add_help=False, prefix_chars="\0")
+    parser.add_argument("args", nargs=argparse.REMAINDER)
     return parser
 
 
@@ -184,3 +227,76 @@ def _agent(args: argparse.Namespace) -> None:
         p, agent, args.args, cfg.agent_settings(agent.name), tty=sys.stdin.isatty(),
         env=args.env, env_files=args.env_file,
     ))  # fmt: skip
+
+
+def _exec(args: argparse.Namespace) -> None:
+    p = project.locate(Path.cwd())
+    docker.replace(passthrough.exec_argv(p, args.args, tty=sys.stdin.isatty()))
+
+
+def _cp(args: argparse.Namespace) -> None:
+    docker.replace(passthrough.cp_argv(project.locate(Path.cwd()), args.args))
+
+
+def _top(args: argparse.Namespace) -> None:
+    docker.replace(passthrough.top_argv(project.locate(Path.cwd()), args.args))
+
+
+def _ps(args: argparse.Namespace) -> None:
+    docker.replace(passthrough.ps_argv(project.locate(Path.cwd()), args.args))
+
+
+def _blocked(args: argparse.Namespace) -> None:
+    p = project.locate(Path.cwd())
+    docker.replace(passthrough.blocked_argv(p, follow=args.follow, lines=args.lines))
+
+
+def _build(args: argparse.Namespace) -> None:
+    p = project.locate(Path.cwd())
+    images.ensure_base(p)
+    images.build_project(p, no_cache=args.no_cache)
+
+
+def _config(args: argparse.Namespace) -> None:
+    p = project.locate(Path.cwd())
+    cfg = config.load(p.main_worktree, os.environ)
+    image = images.run_image(p)
+    built = docker.inspect_image(image) is not None
+    installed = images.installed_agents(image) if built else None
+    allowlist = firewall.compose(cfg.allowlist, installed or ())
+    print(config_text(p, cfg, installed, allowlist))
+
+
+def config_text(
+    p: project.Project,
+    cfg: config.Config,
+    installed: tuple[Agent, ...] | None,
+    allowlist: Iterable[str],
+) -> str:
+    """The effective config, for `pandora config`; installed is None before a build."""
+    names = [a.name for a in installed] if installed is not None else agents.names()
+    lines = [
+        f"project: {p.main_worktree}",
+        f"agent container: {p.container}",
+        f"firewall container: {p.firewall}",
+        f"image: {p.image}",
+        f"clone: volume {p.volume} at {p.workspace}",
+        f"base_image (for init): {cfg.base_image}",
+        f"agents (for init): {' '.join(cfg.agents) or '-'}",
+        "installed agents: "
+        + (" ".join(names) if installed is not None
+           else "unknown (the project image is not built)"),
+        *(f"{n}: skip_permissions = {str(cfg.agent_settings(n).skip_permissions).lower()}"
+          for n in names),
+        f"git: {cfg.git_name or 'from host git'} <{cfg.git_email or 'from host git'}>",
+        *_listed("allowlist (base, agents', config's)", allowlist),
+        *_listed("mounts", cfg.mounts),
+        *_listed("env", cfg.env),
+        *_listed("env_file", (str(f) for f in cfg.env_file)),
+    ]  # fmt: skip
+    return "\n".join(lines)
+
+
+def _listed(title: str, entries: Iterable[str]) -> list[str]:
+    entries = list(entries)
+    return [f"{title}:", *(f"  {e}" for e in entries)] if entries else [f"{title}: -"]
