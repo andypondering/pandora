@@ -10,14 +10,14 @@ import pytest
 
 from pandora import Error, clone, config, containers, docker, firewall, images
 from pandora.agents import Agent
-from pandora.config import MachineConfig
+from pandora.config import Config
 from pandora.project import Project, project_key
 
 AGENT = Agent(
     name="agy", command="agy", skip_permissions="--yolo", env={},
     volumes={"config": "/home/agent/.gemini"}, allowlist=("agy.example.com",),
 )  # fmt: skip
-CONFIG = MachineConfig(allowlist=("github.com",))
+CONFIG = Config(allowlist=("github.com",))
 RUN_IMAGE, RUN_ID, FW_ID = "run-img", "sha256:run", "sha256:fw"
 
 
@@ -27,12 +27,12 @@ def project(tmp_path) -> Project:
     return Project(main_worktree=path, here=path, key=key, state_dir=tmp_path / key)
 
 
-def fw_argv(p: Project, cfg: MachineConfig = CONFIG) -> list[str]:
+def fw_argv(p: Project, cfg: Config = CONFIG) -> list[str]:
     allowlist = firewall.compose(cfg.allowlist, [AGENT])
     return firewall.create_argv(p, images.FIREWALL_TAG, FW_ID, allowlist)
 
 
-def agent_argv(p: Project, cfg: MachineConfig = CONFIG) -> list[str]:
+def agent_argv(p: Project, cfg: Config = CONFIG) -> list[str]:
     return containers.agent_create_argv(p, RUN_IMAGE, RUN_ID, [AGENT], cfg)
 
 
@@ -194,7 +194,7 @@ def test_up_restarts_an_agent_detached_from_a_restarted_firewall(fake, p):
 def test_up_asks_before_recreating_a_changed_agent_and_shows_what_changed(fake, p):
     fake.has(p.firewall)
     fake.has(p.container, changed=True)
-    old = dataclasses.replace(CONFIG, env={"A": "1"})
+    old = dataclasses.replace(CONFIG, env=("A=1",))
     containers.save_record(
         p.state_dir / "agent.json",
         containers.split_hash(agent_argv(p, old))[0],

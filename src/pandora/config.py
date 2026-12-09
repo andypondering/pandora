@@ -1,9 +1,12 @@
-"""Machine and project config: load, validate and merge.
+"""The config files: load, validate and merge (machine, then team, then local).
 
-Machine config: `config.toml` in Pandora's config dir, trusted and host only.
-Project config: `.pandora/config.toml`, team-shared; only allowlist and env.
+Machine: `config.toml` in Pandora's config dir; every key.
+Team: `.pandora/config.toml`, committed: only the allowlist and `KEY=VAL` env.
+Local: `.pandora/config.local.toml`, gitignored (checked): all but base_image and agents.
 """
 
+import csv
+import io
 import ipaddress
 import os
 import re
@@ -13,16 +16,21 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from pandora import HOST_GIT, Error, agents
 
 KNOWN_AGENTS = agents.names()
 
-T = TypeVar("T")
+TEAM_FILE = Path(".pandora/config.toml")  # in the main worktree
+LOCAL_FILE = Path(".pandora/config.local.toml")
 
-_TOP_KEYS = {"base_image", "agents", "firewall", "mounts", "env", "git"}  # + agents
-_PROJECT_KEYS = {"firewall", "env"}  # never mounts, privileges or agents
+T = TypeVar("T")
+Kind = Literal["machine", "team", "local"]
+
+_MACHINE_ONLY = {"base_image", "agents"}  # only init reads them
+_LOCAL_KEYS = {"firewall", "mounts", "env", "env_file", "git"}  # + agents
+_TEAM_KEYS = {"firewall", "env"}  # never host files or host env: see _team_refusal
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
@@ -30,28 +38,23 @@ _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 
 @dataclass(frozen=True)
 class AgentSettings:
-    skip_permissions: bool = False
+    skip_permissions: bool = True
 
 
 @dataclass(frozen=True)
-class MachineConfig:
+class Config:
     base_image: str = "pandora:1"
     agents: tuple[str, ...] = ()  # the default `init` writes to a new project
     allowlist: tuple[str, ...] = ()
-    mounts: Mapping[Path, Path] = field(default_factory=dict)  # host -> container, RO
-    env: Mapping[str, str] = field(default_factory=dict)
+    mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
+    env: tuple[str, ...] = ()  # `docker -e` values: KEY=VAL, or KEY for the host's
+    env_file: tuple[Path, ...] = ()
     agents_settings: Mapping[str, AgentSettings] = field(default_factory=dict)
     git_name: str | None = None
     git_email: str | None = None
 
     def agent_settings(self, agent: str) -> AgentSettings:
         return self.agents_settings.get(agent, AgentSettings())
-
-
-@dataclass(frozen=True)
-class ProjectConfig:
-    allowlist: tuple[str, ...] = ()
-    env: Mapping[str, str] = field(default_factory=dict)
 
 
 def config_dir(env: Mapping[str, str]) -> Path:
@@ -63,27 +66,44 @@ def config_dir(env: Mapping[str, str]) -> Path:
     return base / "pandora"
 
 
-def load_machine(directory: Path, env: Mapping[str, str]) -> MachineConfig:
-    """The machine config in directory; env expands mount paths."""
-    return _load(directory / "config.toml", MachineConfig, lambda d: _parse(d, env))
+def load(main_worktree: Path, env: Mapping[str, str]) -> Config:
+    """The merged config of the project at main_worktree; env expands paths."""
+    _check_local_ignored(main_worktree)
+    return merge(
+        load_file(config_dir(env) / "config.toml", "machine", env, main_worktree),
+        load_file(main_worktree / TEAM_FILE, "team", env, main_worktree),
+        load_file(main_worktree / LOCAL_FILE, "local", env, main_worktree),
+    )
 
 
-def load_project(directory: Path) -> ProjectConfig:
-    """The project config in directory (`.pandora/`)."""
-    return _load(directory / "config.toml", ProjectConfig, _parse_project)
+def load_file(
+    path: Path, kind: Kind, env: Mapping[str, str], main_worktree: Path
+) -> Config:
+    """The config file at path, checked for its kind; relative paths in it resolve
+    from main_worktree."""
+    return _load(path, Config, lambda d: _parse(d, kind, env, main_worktree))
 
 
-def merge(machine: MachineConfig, project: ProjectConfig) -> MachineConfig:
-    """machine with project's allowlist added and its env overriding."""
-    allowlist = tuple(dict.fromkeys(machine.allowlist + project.allowlist))
-    return replace(machine, allowlist=allowlist, env={**machine.env, **project.env})
+def merge(machine: Config, team: Config, local: Config) -> Config:
+    """The three files in order: allowlists unioned, lists appended, local's settings win."""
+    files = (machine, team, local)
+    return replace(
+        machine,
+        allowlist=tuple(dict.fromkeys(e for c in files for e in c.allowlist)),
+        mounts=tuple(m for c in files for m in c.mounts),
+        env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
+        env_file=tuple(f for c in files for f in c.env_file),
+        agents_settings={**machine.agents_settings, **local.agents_settings},
+        git_name=local.git_name or machine.git_name,
+        git_email=local.git_email or machine.git_email,
+    )
 
 
-def write_gitconfig(path: Path, main_worktree: Path, machine: MachineConfig) -> None:
+def write_gitconfig(path: Path, main_worktree: Path, cfg: Config) -> None:
     """Write the agent's git identity to path: user.name and user.email as host git
     resolves them in main_worktree, unless Pandora's [git] overrides them."""
-    name = machine.git_name or _host_git_config(main_worktree, "user.name", "name")
-    email = machine.git_email or _host_git_config(main_worktree, "user.email", "email")
+    name = cfg.git_name or _host_git_config(main_worktree, "user.name", "name")
+    email = cfg.git_email or _host_git_config(main_worktree, "user.email", "email")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")  # a failed run leaves no partial gitconfig
     tmp.unlink(missing_ok=True)
@@ -93,6 +113,25 @@ def write_gitconfig(path: Path, main_worktree: Path, machine: MachineConfig) -> 
             [*HOST_GIT, "config", "--file", str(tmp), key, value], check=True
         )
     tmp.replace(path)
+
+
+def _check_local_ignored(main_worktree: Path) -> None:
+    """Refuse a local file that git tracks or does not ignore: it would be committed."""
+    if not (main_worktree / LOCAL_FILE).exists():
+        return
+    git = [*HOST_GIT, "-C", str(main_worktree)]
+    where = main_worktree / LOCAL_FILE
+    tracked = [*git, "ls-files", "--error-unmatch", "--", str(LOCAL_FILE)]
+    if subprocess.run(tracked, check=False, capture_output=True).returncode == 0:
+        raise Error(
+            f"{where} is tracked by git; untrack it (git rm --cached) and ignore it"
+        )
+    ignored = [*git, "check-ignore", "-q", "--", str(LOCAL_FILE)]
+    r = subprocess.run(ignored, check=False, capture_output=True, text=True)
+    if r.returncode == 1:
+        raise Error(f"{where} is not gitignored; add it to .pandora/.gitignore")
+    if r.returncode:
+        raise Error(f"git check-ignore failed for {where}: {r.stderr.strip()}")
 
 
 def _host_git_config(main_worktree: Path, key: str, override: str) -> str:
@@ -126,15 +165,27 @@ def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T
         raise Error(f"{path}: {e}") from e
 
 
-def _parse(data: dict[str, Any], env: Mapping[str, str]) -> MachineConfig:
-    _check_keys(data, _TOP_KEYS | set(KNOWN_AGENTS), "")
+def _parse(
+    data: dict[str, Any], kind: Kind, env: Mapping[str, str], main_worktree: Path
+) -> Config:
+    _check_top_keys(data, kind)
     git = _git(_table(data, "git"))
-    return MachineConfig(
+
+    def path(value: str, what: str) -> Path:
+        return main_worktree / _expand(value, env, what)  # an absolute path wins
+
+    return Config(
         base_image=_base_image(data.get("base_image", "pandora:1")),
         agents=tuple(_agent(a) for a in _str_list(data.get("agents", []), "agents")),
         allowlist=_allowlist(data),
-        mounts=_mounts(_table(data, "mounts"), env),
-        env=_env(_table(data, "env")),
+        mounts=tuple(
+            _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
+        ),
+        env=tuple(_env_entry(e, kind) for e in _str_list(data.get("env", []), "env")),
+        env_file=tuple(
+            path(f, f"env_file {f!r}")
+            for f in _str_list(data.get("env_file", []), "env_file")
+        ),
         git_name=git.get("name"),
         git_email=git.get("email"),
         agents_settings={
@@ -143,9 +194,24 @@ def _parse(data: dict[str, Any], env: Mapping[str, str]) -> MachineConfig:
     )
 
 
-def _parse_project(data: dict[str, Any]) -> ProjectConfig:
-    _check_keys(data, _PROJECT_KEYS, "")
-    return ProjectConfig(allowlist=_allowlist(data), env=_env(_table(data, "env")))
+def _check_top_keys(data: dict[str, Any], kind: Kind) -> None:
+    local = _LOCAL_KEYS | set(KNOWN_AGENTS)
+    for key in data:
+        if key in _MACHINE_ONLY and kind != "machine":
+            raise Error(f"{key} is read only from Pandora's machine config.toml")
+        if key in local and kind == "team" and key not in _TEAM_KEYS:
+            raise Error(_team_refusal(key))
+        if key not in local | _MACHINE_ONLY:
+            raise Error(f"unknown key {key}")
+
+
+def _team_refusal(what: str) -> str:
+    # TODO: a better explanation, possibly a threat-model write-up
+    return (
+        f"{what} is not allowed in the team config: the agent can change this file "
+        "through commits you merge, and could use it to leak your secrets or host files; "
+        f"move it to {LOCAL_FILE} (gitignored)"
+    )
 
 
 def _allowlist(data: dict[str, Any]) -> tuple[str, ...]:
@@ -210,53 +276,55 @@ def _allow_entry(value: str) -> str:
     return domain
 
 
-def _env(table: dict[str, Any]) -> dict[str, str]:
-    for key, value in table.items():
-        if not _ENV_NAME.fullmatch(key):
-            raise Error(f"env name {key!r} is not a valid variable name")
-        if not isinstance(value, str):
-            raise Error(f"env.{key} must be a string")
-    return dict(table)
+def _env_entry(entry: str, kind: Kind) -> str:
+    """A `docker -e` value: KEY=VAL, or a bare KEY (host machine value; not in the team file)."""
+    name, eq, _ = entry.partition("=")
+    if not _ENV_NAME.fullmatch(name):
+        raise Error(f"env entry {entry!r}: {name!r} is not a valid variable name")
+    if not eq and kind == "team":
+        raise Error(_team_refusal(f"env entry {entry!r} (the host's value of {name})"))
+    return entry
 
 
 def _agent_settings(data: dict[str, Any], agent: str) -> AgentSettings:
     table = _table(data, agent)
     _check_keys(table, {"skip_permissions"}, f"{agent}.")
-    skip = table.get("skip_permissions", False)
+    skip = table.get("skip_permissions", True)
     if not isinstance(skip, bool):
         raise Error(f"{agent}.skip_permissions must be true or false")
     return AgentSettings(skip_permissions=skip)
 
 
-def _mounts(table: dict[str, Any], env: Mapping[str, str]) -> dict[Path, Path]:
-    mounts = {}
-    for host, target in table.items():
-        if not isinstance(target, str) or not os.path.isabs(target):
-            raise Error(
-                f"mount {host!r}: container path {target!r} must be an absolute path"
-            )
-        path = _expand(host, env)
-        mounts[path] = Path(target)
-    return mounts
+def _mount(spec: str, path: Callable[[str, str], Path]) -> str:
+    """spec with a bind's source made a path; the rest is Docker's to check."""
+    fields = next(
+        csv.reader([spec])
+    )  # Docker's --mount is CSV, as encoding/csv reads it
+    pairs = [f.partition("=") for f in fields]
+    if not any(k.lower() == "type" and v.lower() == "bind" for k, _, v in pairs):
+        return spec
+    out = [
+        f"{k}={path(v, f'mount {spec!r}')}" if k.lower() in ("src", "source") else f
+        for f, (k, _, v) in zip(fields, pairs, strict=True)
+    ]
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="").writerow(out)  # quotes a field with a comma
+    return buf.getvalue()
 
 
-def _expand(host: str, env: Mapping[str, str]) -> Path:
-    """host with ~ and $VAR/${VAR} expanded from env; must end up absolute."""
+def _expand(value: str, env: Mapping[str, str], what: str) -> str:
+    """value with ~ and $VAR/${VAR} expanded from env."""
 
     def var(m: re.Match[str]) -> str:
         name = m[1] or m[2]
         if name not in env:
-            raise Error(f"mount {host!r}: ${name} is not set")
+            raise Error(f"{what}: ${name} is not set")
         return env[name]
 
-    expanded = _VAR.sub(var, host)
+    expanded = _VAR.sub(var, value)
     if expanded == "~" or expanded.startswith("~/"):
         expanded = env["HOME"] + expanded[1:]
-    if not os.path.isabs(expanded):
-        raise Error(
-            f"mount {host!r}: host path must be absolute (or start with ~ or $VAR)"
-        )
-    return Path(expanded)
+    return expanded
 
 
 def project_template() -> str:

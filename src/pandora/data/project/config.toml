@@ -1,5 +1,9 @@
 # Pandora container config
 
+# Environment variables for the agent container: KEY=value entries.
+# Recommendation: keep secrets out (this file is committed).
+# env = ["KEY=value"]
+
 [firewall]
 # Domains and IP addresses the agent may reach, added to the machine's and the agents' own.
 # Example: allow GitHub (git over HTTPS/SSH, the API, release and raw downloads):
@@ -11,8 +15,3 @@
 #     "raw.githubusercontent.com",
 # ]
 allowlist = []
-
-# Environment variables for the agent container.
-# Recommendation: keep secrets out (this file is committed).
-# [env]
-# KEY = "value"

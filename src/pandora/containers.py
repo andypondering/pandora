@@ -4,13 +4,13 @@
 import csv
 import io
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from pandora import Error, clone, config, docker, firewall, images
 from pandora.agents import Agent
-from pandora.config import AgentSettings, MachineConfig
+from pandora.config import AgentSettings, Config
 from pandora.project import Project
 
 USER = "agent"
@@ -27,7 +27,7 @@ def agent_create_argv(
     image: str,
     image_id: str,
     installed: Iterable[Agent],
-    config: MachineConfig,
+    config: Config,
 ) -> list[str]:
     """`docker create` of the agent container from image (whose ID is image_id), for the
     installed agents and the merged config."""
@@ -67,12 +67,12 @@ def agent_exec_argv(
 
 
 def _mounts(
-    project: Project, installed: list[Agent], mounts: Mapping[Path, Path]
+    project: Project, installed: list[Agent], mounts: Iterable[str]
 ) -> list[str]:
     specs = [
         _mount("volume", project.volume, WORKSPACES),
         _mount("bind", project.state_dir / "gitconfig", GITCONFIG, readonly=True),
-        *(_mount("bind", h, c, readonly=True) for h, c in mounts.items()),
+        *mounts,  # as the user wrote them, bind sources made absolute
         *(
             _mount("volume", agent_volume(project, a.name, what), path)
             for a in installed
@@ -98,11 +98,11 @@ def _mount(
     return out.getvalue()
 
 
-def _env(installed: list[Agent], env: Mapping[str, str]) -> list[str]:
+def _env(installed: list[Agent], env: Iterable[str]) -> list[str]:
     """-e options: the agents' env, then the config's (docker keeps the last of a name)."""
-    pairs = [*(p for a in installed for p in a.env.items()), *env.items()]
+    entries = [*(f"{k}={v}" for a in installed for k, v in a.env.items()), *env]
     # COLORTERM without a value: docker reads the host's, and it stays out of the hash
-    return [*(a for k, v in pairs for a in ("-e", f"{k}={v}")), "-e", "COLORTERM"]
+    return [*(a for e in entries for a in ("-e", e)), "-e", "COLORTERM"]
 
 
 # `up`'s plan: actions on the firewall and the agent, from what is there
@@ -212,7 +212,7 @@ class _Spec:
 
 def up(
     project: Project,
-    cfg: MachineConfig,
+    cfg: Config,
     *,
     recreate: bool,
     ask: Callable[[str], bool],

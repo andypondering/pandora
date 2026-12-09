@@ -12,13 +12,13 @@ from pathlib import Path
 import pytest
 
 from pandora import containers, docker, images
-from pandora.config import MachineConfig
+from pandora.config import Config
 from pandora.project import Project, locate
 
 pytestmark = pytest.mark.docker
 
 ROOT = Path(__file__).resolve().parent.parent  # holds the git-remote-pandora wrapper
-CONFIG = MachineConfig(allowlist=("github.com",), git_name="a", git_email="a@a")
+CONFIG = Config(allowlist=("github.com",), git_name="a", git_email="a@a")
 
 
 def sh(*args: str, cwd: Path | None = None, check: bool = True) -> str:
@@ -115,7 +115,7 @@ def test_up_seeds_a_clone_the_host_fetches_and_a_second_up_keeps_it(project):
 def test_up_detects_a_config_change_and_recreates_on_yes(project):
     p = project
     up(p)
-    changed = dataclasses.replace(CONFIG, env={"PANDORA_TEST": "1"})
+    changed = dataclasses.replace(CONFIG, env=("PANDORA_TEST=1",))
     asked, said = up(p, cfg=changed, answer=False)
     assert len(asked) == 1 and "  + PANDORA_TEST=1" in said
     env = sh("docker", "exec", p.container, "env")

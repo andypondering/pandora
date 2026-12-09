@@ -1,4 +1,5 @@
-"""Tests for machine and project config (load, validate, merge) and the gitconfig."""
+"""Tests for the config files (load, validate, merge, the local file's git check) and the
+gitconfig."""
 
 import subprocess
 from pathlib import Path
@@ -7,17 +8,19 @@ import pytest
 
 from pandora import HOST_GIT, Error, config
 from pandora.config import (
+    LOCAL_FILE,
+    TEAM_FILE,
     AgentSettings,
-    MachineConfig,
-    ProjectConfig,
+    Config,
     config_dir,
-    load_machine,
-    load_project,
+    load,
+    load_file,
     merge,
     write_gitconfig,
 )
 
 ENV = {"HOME": "/home/u", "DATA": "/data"}
+MAIN = Path("/repo")  # the main worktree relative paths resolve from
 
 
 @pytest.fixture(autouse=True)
@@ -27,17 +30,19 @@ def fake_agent(monkeypatch):
 
 
 def write(tmp_path: Path, text: str) -> Path:
-    (tmp_path / "config.toml").write_text(text)
-    return tmp_path
+    path = tmp_path / "config.toml"
+    path.write_text(text)
+    return path
 
 
-def load(tmp_path: Path, text: str, env=ENV) -> MachineConfig:
-    return load_machine(write(tmp_path, text), env)
+def load_text(tmp_path: Path, text: str, kind="machine", env=ENV) -> Config:
+    return load_file(write(tmp_path, text), kind, env, MAIN)
 
 
-def refused(tmp_path: Path, text: str, env=ENV) -> str:
+def refused(tmp_path: Path, text: str, kind="machine", env=ENV) -> str:
     with pytest.raises(Error) as e:
-        load(tmp_path, text, env)
+        load_text(tmp_path, text, kind, env)
+    assert str(tmp_path / "config.toml") in str(e.value)
     return str(e.value)
 
 
@@ -66,75 +71,109 @@ def test_config_dir_override():
 # defaults
 
 
-def test_missing_file_gives_defaults(tmp_path):
-    assert load_machine(tmp_path, ENV) == MachineConfig()
+@pytest.mark.parametrize("kind", ["machine", "team", "local"])
+def test_missing_file_gives_defaults(tmp_path, kind):
+    assert load_file(tmp_path / "config.toml", kind, ENV, MAIN) == Config()
 
 
 def test_empty_file_gives_defaults(tmp_path):
-    c = load(tmp_path, "")
-    assert c == MachineConfig()
+    c = load_text(tmp_path, "")
+    assert c == Config()
     assert c.base_image == "pandora:1"
     assert c.agents == ()
-    assert c.agent_settings("fake") == AgentSettings(skip_permissions=False)
+
+
+def test_skip_permissions_defaults_to_true():
+    assert Config().agent_settings("fake") == AgentSettings(skip_permissions=True)
 
 
 # values
 
 
-def test_full_config(tmp_path):
-    c = load(
+def test_full_machine_config(tmp_path):
+    c = load_text(
         tmp_path,
         """
 base_image = "pandora:1"
 agents = ["fake"]
+mounts = ["type=bind,src=~/my,dst=/opt/my,readonly", "type=volume,src=v,dst=/v"]
+env = ["FOO=bar", "HOST_ONLY"]
+env_file = ["~/a.env"]
 [firewall]
 allowlist = ["Example.com", "pypi.org"]
-[mounts]
-"~/my" = "/opt/my"
-"$DATA/x" = "/opt/x"
-"${DATA}/y" = "/opt/y"
-[env]
-FOO = "bar"
 [git]
 name = "Agent"
 email = "a@b.c"
 [fake]
-skip_permissions = true
+skip_permissions = false
 """,
     )
     assert c.base_image == "pandora:1"
     assert c.allowlist == ("example.com", "pypi.org")
-    assert c.mounts == {
-        Path("/home/u/my"): Path("/opt/my"),
-        Path("/data/x"): Path("/opt/x"),
-        Path("/data/y"): Path("/opt/y"),
-    }
-    assert c.env == {"FOO": "bar"}
+    assert c.mounts == (
+        "type=bind,src=/home/u/my,dst=/opt/my,readonly",
+        "type=volume,src=v,dst=/v",
+    )
+    assert c.env == ("FOO=bar", "HOST_ONLY")
+    assert c.env_file == (Path("/home/u/a.env"),)
     assert c.git_name == "Agent"
     assert c.git_email == "a@b.c"
     assert c.agents == ("fake",)
-    assert c.agent_settings("fake").skip_permissions is True
+    assert c.agent_settings("fake").skip_permissions is False
 
 
 def test_allowlist_ips(tmp_path):
-    c = load(tmp_path, '[firewall]\nallowlist = ["1.2.3.4", "2001:DB8::1"]')
+    c = load_text(tmp_path, '[firewall]\nallowlist = ["1.2.3.4", "2001:DB8::1"]')
     assert c.allowlist == ("1.2.3.4", "2001:db8::1")
+
+
+# mounts: only a bind's source is rewritten
+
+
+def mount(tmp_path: Path, spec: str) -> str:
+    (c,) = load_text(tmp_path, f"mounts = ['{spec}']").mounts  # a literal: no escapes
+    return c
+
+
+@pytest.mark.parametrize(
+    "spec, expected",
+    [
+        ("type=bind,src=$DATA/x,dst=/x", "type=bind,src=/data/x,dst=/x"),
+        ("type=bind,source=${DATA}/y,dst=/y", "type=bind,source=/data/y,dst=/y"),
+        ("type=bind,src=~,dst=/h", "type=bind,src=/home/u,dst=/h"),
+        ("type=bind,src=rel/x,dst=/x", "type=bind,src=/repo/rel/x,dst=/x"),
+        (
+            "Type=Bind,Src=rel,dst=/x",
+            "Type=Bind,Src=/repo/rel,dst=/x",
+        ),  # Docker ignores case
+        ("dst=/x,src=/abs,type=bind", "dst=/x,src=/abs,type=bind"),
+        ('type=bind,"src=a,b",dst=/c', 'type=bind,"src=/repo/a,b",dst=/c'),
+        ("type=volume,src=~vol,dst=/v", "type=volume,src=~vol,dst=/v"),  # not a bind
+        ("src=rel,dst=/v", "src=rel,dst=/v"),  # Docker's default type is volume
+        ("type=tmpfs,dst=/t", "type=tmpfs,dst=/t"),
+    ],
+)
+def test_mount_bind_source(tmp_path, spec, expected):
+    assert mount(tmp_path, spec) == expected
+
+
+def test_docker_sock_mount_allowed(tmp_path):
+    spec = "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock"
+    assert mount(tmp_path, spec) == spec
+
+
+def test_env_file_relative_to_main_worktree(tmp_path):
+    c = load_text(tmp_path, 'env_file = ["a.env", "$DATA/b.env", "/c.env"]')
+    assert c.env_file == (Path("/repo/a.env"), Path("/data/b.env"), Path("/c.env"))
 
 
 # refusals
 
 
-def test_bad_toml(tmp_path):
-    assert "config.toml" in refused(tmp_path, "agents = [")
-
-
-def test_error_names_file(tmp_path):
-    assert str(tmp_path / "config.toml") in refused(tmp_path, "nope = 1")
-
-
 @pytest.mark.parametrize(
     "text, words",
     [
+        ("agents = [", "config.toml"),
         ("nope = 1", "nope"),
         ("[firewall]\nnope = 1", "firewall.nope"),
         ("[fake]\nnope = 1", "fake.nope"),
@@ -147,15 +186,15 @@ def test_error_names_file(tmp_path):
         ('[firewall]\nallowlist = ["localhost"]', "localhost"),
         ('[firewall]\nallowlist = ["-x.com"]', "-x.com"),
         ('[firewall]\nallowlist = ["1.2.3"]', "1.2.3"),
-        ('[env]\n"1X" = "a"', "1X"),
-        ("[env]\nX = 1", "env.X"),
+        ('env = ["1X=a"]', "1X"),
+        ('env = ["=a"]', "=a"),
+        ("env = [1]", "env"),
+        ('mounts = ["type=bind,src=$UNSET/x,dst=/x"]', "UNSET"),
+        ('env_file = ["$UNSET/x"]', "UNSET"),
+        ('env_file = "a.env"', "env_file"),
         ("[fake]\nskip_permissions = 1", "skip_permissions"),
         ("fake = 1", "fake"),
         ("[nope]\nskip_permissions = true", "nope"),
-        ('[mounts]\n"rel" = "/x"', "rel"),
-        ('[mounts]\n"/x" = "rel"', "rel"),
-        ('[mounts]\n"/x" = 1', "/x"),
-        ('[mounts]\n"$UNSET/x" = "/x"', "UNSET"),
         ("[git]\nnope = 1", "git.nope"),
         ("[git]\nname = 1", "git.name"),
         ('[git]\nemail = ""', "git.email"),
@@ -165,63 +204,163 @@ def test_refused(tmp_path, text, words):
     assert words in refused(tmp_path, text)
 
 
-def test_docker_sock_mount_allowed(tmp_path):
-    c = load(tmp_path, '[mounts]\n"/var/run/docker.sock" = "/var/run/docker.sock"')
-    assert c.mounts == {Path("/var/run/docker.sock"): Path("/var/run/docker.sock")}
+# the team and local files
 
 
-# project config
-
-
-def load_proj(tmp_path: Path, text: str) -> ProjectConfig:
-    return load_project(write(tmp_path, text))
-
-
-def test_project_missing_file_gives_defaults(tmp_path):
-    assert load_project(tmp_path) == ProjectConfig()
-
-
-def test_project_values(tmp_path):
-    c = load_proj(
-        tmp_path, '[firewall]\nallowlist = ["PyPI.org", "1.2.3.4"]\n[env]\nFOO = "x"'
+def test_team_values(tmp_path):
+    c = load_text(
+        tmp_path,
+        'env = ["FOO=x"]\n[firewall]\nallowlist = ["PyPI.org", "1.2.3.4"]',
+        "team",
     )
-    assert c == ProjectConfig(allowlist=("pypi.org", "1.2.3.4"), env={"FOO": "x"})
+    assert c == Config(allowlist=("pypi.org", "1.2.3.4"), env=("FOO=x",))
 
 
 @pytest.mark.parametrize(
     "text, words",
     [
-        ("agents = []", "agents"),
-        ("base_image = 'x'", "base_image"),
-        ('[mounts]\n"/x" = "/x"', "mounts"),
+        ('mounts = ["type=bind,src=/x,dst=/x"]', "mounts"),
+        ('env_file = ["a.env"]', "env_file"),
+        ('env = ["HOST_SECRET"]', "HOST_SECRET"),
+        ('[git]\nname = "x"', "git"),
         ("[fake]\nskip_permissions = true", "fake"),
-        ("[firewall]\nnope = 1", "firewall.nope"),
-        ('[firewall]\nallowlist = ["localhost"]', "localhost"),
-        ("[env]\nX = 1", "env.X"),
-        ("env = [", "config.toml"),
     ],
 )
-def test_project_refused(tmp_path, text, words):
-    with pytest.raises(Error) as e:
-        load_proj(tmp_path, text)
-    assert words in str(e.value)
-    assert str(tmp_path / "config.toml") in str(e.value)
+def test_team_refuses_local_only_keys_with_the_reason_and_the_fix(
+    tmp_path, text, words
+):
+    message = refused(tmp_path, text, "team")
+    assert words in message
+    assert "leak" in message
+    assert str(LOCAL_FILE) in message
+
+
+@pytest.mark.parametrize("kind", ["team", "local"])
+@pytest.mark.parametrize("text", ["agents = []", "base_image = 'x'"])
+def test_only_the_machine_config_sets_base_image_and_agents(tmp_path, kind, text):
+    assert "machine config" in refused(tmp_path, text, kind)
+
+
+@pytest.mark.parametrize("kind", ["team", "local"])
+def test_unknown_key_refused_in_project_files(tmp_path, kind):
+    assert "nope" in refused(tmp_path, "nope = 1", kind)
+
+
+def test_local_takes_the_personal_keys(tmp_path):
+    c = load_text(
+        tmp_path,
+        """
+mounts = ["type=bind,src=x,dst=/x,readonly"]
+env = ["HOST_ONLY"]
+env_file = ["a.env"]
+[firewall]
+allowlist = ["a.com"]
+[git]
+name = "Me"
+[fake]
+skip_permissions = false
+""",
+        "local",
+    )
+    assert c.mounts == ("type=bind,src=/repo/x,dst=/x,readonly",)
+    assert c.env == ("HOST_ONLY",)
+    assert c.env_file == (Path("/repo/a.env"),)
+    assert c.allowlist == ("a.com",)
+    assert c.git_name == "Me"
+    assert c.agent_settings("fake").skip_permissions is False
 
 
 # merge
 
 
-def test_merge_unions_allowlists_and_project_env_wins():
-    machine = MachineConfig(
+def test_merge_in_order_machine_team_local():
+    machine = Config(
+        base_image="img",
+        agents=("fake",),
         allowlist=("a.com", "b.com"),
-        env={"A": "m", "B": "m"},
-        mounts={Path("/h"): Path("/c")},
+        mounts=("m",),
+        env=("A=m", "B=m"),
+        env_file=(Path("/m.env"),),
+        agents_settings={"fake": AgentSettings(skip_permissions=False)},
+        git_name="Machine",
+        git_email="m@x",
     )
-    project = ProjectConfig(allowlist=("b.com", "c.com"), env={"B": "p", "C": "p"})
-    merged = merge(machine, project)
-    assert merged.allowlist == ("a.com", "b.com", "c.com")
-    assert merged.env == {"A": "m", "B": "p", "C": "p"}
-    assert merged.mounts == machine.mounts
+    team = Config(allowlist=("b.com", "c.com"), env=("B=t",))
+    local = Config(
+        allowlist=("d.com",),
+        mounts=("l",),
+        env=("B=l",),
+        env_file=(Path("/l.env"),),
+        agents_settings={"fake": AgentSettings(skip_permissions=True)},
+        git_name="Local",
+    )
+    merged = merge(machine, team, local)
+    assert merged == Config(
+        base_image="img",
+        agents=("fake",),
+        allowlist=("a.com", "b.com", "c.com", "d.com"),
+        mounts=("m", "l"),
+        env=("A=m", "B=m", "B=t", "B=l"),  # Docker keeps the last value of a name
+        env_file=(Path("/m.env"), Path("/l.env")),
+        agents_settings={"fake": AgentSettings(skip_permissions=True)},
+        git_name="Local",
+        git_email="m@x",
+    )
+
+
+# load: all three files, and the local file's git check
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch) -> tuple[Path, dict[str, str]]:
+    """A repo with an isolated git config, and an env whose config dir is in tmp_path."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "host-gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    main = tmp_path / "proj"
+    subprocess.run(["git", "init", "-q", str(main)], check=True)
+    (main / ".pandora").mkdir()
+    machine = tmp_path / "machine"
+    machine.mkdir()
+    return main, {"HOME": str(tmp_path), "PANDORA_CONFIG_DIR": str(machine)}
+
+
+def test_load_merges_the_three_files(project):
+    main, env = project
+    (Path(env["PANDORA_CONFIG_DIR"]) / "config.toml").write_text('env = ["A=m"]')
+    (main / TEAM_FILE).write_text('env = ["A=t"]')
+    (main / LOCAL_FILE).write_text('env = ["A=l"]')
+    (main / ".pandora" / ".gitignore").write_text("config.local.toml\n")
+    assert load(main, env).env == ("A=m", "A=t", "A=l")
+
+
+def test_load_without_files_gives_defaults(project):
+    main, env = project
+    assert load(main, env) == Config()
+
+
+def test_load_refuses_a_local_file_not_gitignored(project):
+    main, env = project
+    (main / LOCAL_FILE).write_text("")
+    with pytest.raises(Error, match=r"config\.local\.toml.*not gitignored"):
+        load(main, env)
+
+
+def test_load_refuses_a_tracked_local_file(project):
+    main, env = project
+    (main / LOCAL_FILE).write_text("")
+    subprocess.run(["git", "-C", str(main), "add", str(LOCAL_FILE)], check=True)
+    (main / ".pandora" / ".gitignore").write_text("config.local.toml\n")
+    with pytest.raises(Error, match=r"config\.local\.toml.*tracked"):
+        load(main, env)
+
+
+def test_load_git_calls_are_hardened(project, git_calls):
+    main, env = project
+    (main / LOCAL_FILE).write_text("")
+    (main / ".pandora" / ".gitignore").write_text("config.local.toml\n")
+    git_calls.clear()
+    load(main, env)
+    assert git_calls and all(c[: len(HOST_GIT)] == list(HOST_GIT) for c in git_calls)
 
 
 # gitconfig
@@ -256,7 +395,7 @@ def test_gitconfig_from_host_identity(tmp_path, repo):
     git_set("--global", "user.name", name)
     git_set("--global", "user.email", "a@b.c")
     out = tmp_path / "state" / "gitconfig"
-    write_gitconfig(out, repo, MachineConfig())
+    write_gitconfig(out, repo, Config())
     assert git_get(out, "user.name") == name
     assert git_get(out, "user.email") == "a@b.c"
 
@@ -265,7 +404,7 @@ def test_gitconfig_git_calls_are_hardened(tmp_path, repo, git_calls):
     git_set("--global", "user.name", "A")
     git_set("--global", "user.email", "a@b.c")
     git_calls.clear()  # only Pandora's own calls
-    write_gitconfig(tmp_path / "gitconfig", repo, MachineConfig())
+    write_gitconfig(tmp_path / "gitconfig", repo, Config())
     assert git_calls and all(c[: len(HOST_GIT)] == list(HOST_GIT) for c in git_calls)
 
 
@@ -275,7 +414,7 @@ def test_gitconfig_project_identity_wins(tmp_path, repo):
     git_set("--global", "user.email", "g@x")
     git_set("--file", str(repo / ".git" / "config"), "user.email", "work@x")
     out = tmp_path / "gitconfig"
-    write_gitconfig(out, repo, MachineConfig())
+    write_gitconfig(out, repo, Config())
     assert git_get(out, "user.email") == "work@x"
 
 
@@ -283,7 +422,7 @@ def test_gitconfig_machine_override(tmp_path, repo):
     git_set("--global", "user.name", "Host")
     git_set("--global", "user.email", "h@x")
     out = tmp_path / "gitconfig"
-    write_gitconfig(out, repo, MachineConfig(git_name="Host (agent)"))
+    write_gitconfig(out, repo, Config(git_name="Host (agent)"))
     assert git_get(out, "user.name") == "Host (agent)"
     assert git_get(out, "user.email") == "h@x"
 
@@ -293,7 +432,7 @@ def test_gitconfig_regenerated(tmp_path, repo):
     git_set("--global", "user.email", "a@x")
     out = tmp_path / "gitconfig"
     out.write_text("[user]\n\tname = Stale\n")
-    write_gitconfig(out, repo, MachineConfig())
+    write_gitconfig(out, repo, Config())
     assert git_get(out, "user.name") == "A"
 
 
@@ -301,7 +440,7 @@ def test_gitconfig_missing_identity_refused(tmp_path, repo):
     git_set("--global", "user.name", "A")
     out = tmp_path / "gitconfig"
     with pytest.raises(Error, match=r"user\.email.*\[git\] email"):
-        write_gitconfig(out, repo, MachineConfig())
+        write_gitconfig(out, repo, Config())
     assert not out.exists()
 
 
@@ -309,15 +448,18 @@ def test_gitconfig_empty_identity_refused(tmp_path, repo):
     git_set("--global", "user.name", "")
     git_set("--global", "user.email", "a@x")
     with pytest.raises(Error, match=r"user\.name.*\[git\] name"):
-        write_gitconfig(tmp_path / "gitconfig", repo, MachineConfig())
+        write_gitconfig(tmp_path / "gitconfig", repo, Config())
 
 
 # The project config template `init` writes
 
 
+def load_team(tmp_path: Path, text: str) -> Config:
+    return load_file(write(tmp_path, text), "team", ENV, MAIN)
+
+
 def test_project_template_allows_nothing_as_written(tmp_path):
-    write(tmp_path, config.project_template())
-    assert load_project(tmp_path) == ProjectConfig()
+    assert load_team(tmp_path, config.project_template()) == Config()
 
 
 def test_project_template_github_example(tmp_path):
@@ -328,8 +470,7 @@ def test_project_template_github_example(tmp_path):
         line.removeprefix("# ") for line in lines[start : end + 1]
     ]
     lines.remove("allowlist = []")  # the example replaces the empty list
-    write(tmp_path, "\n".join(lines))
-    assert load_project(tmp_path).allowlist == (
+    assert load_team(tmp_path, "\n".join(lines)).allowlist == (
         "github.com",
         "api.github.com",
         "codeload.github.com",
@@ -340,7 +481,6 @@ def test_project_template_github_example(tmp_path):
 
 def test_project_template_env_example(tmp_path):
     text = config.project_template().replace(
-        '# [env]\n# KEY = "value"', '[env]\nKEY = "value"'
+        '# env = ["KEY=value"]', 'env = ["KEY=value"]'
     )
-    write(tmp_path, text)
-    assert load_project(tmp_path).env == {"KEY": "value"}
+    assert load_team(tmp_path, text).env == ("KEY=value",)

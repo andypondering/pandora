@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pandora import containers, docker
 from pandora.agents import Agent
-from pandora.config import AgentSettings, MachineConfig
+from pandora.config import AgentSettings, Config
 from pandora.project import Project, project_key
 
 AGENT = Agent(
@@ -15,9 +15,11 @@ AGENT = Agent(
     volumes={"config": "/home/agent/.gemini"},
     allowlist=(),
 )
-CONFIG = MachineConfig(
-    mounts={Path("/home/u/.ssh/known_hosts"): Path("/home/agent/.ssh/known_hosts")},
-    env={"SHARED": "config"},
+CONFIG = Config(
+    mounts=(
+        "type=bind,src=/home/u/.ssh/known_hosts,dst=/home/agent/.ssh/known_hosts,readonly",
+    ),
+    env=("SHARED=config",),
 )
 
 
@@ -59,30 +61,29 @@ def test_agent_create_argv():
 
 
 def test_agent_create_argv_without_agents_mounts_no_agent_volume():
-    argv = containers.agent_create_argv(
-        project(), "img", "sha256:1", [], MachineConfig()
-    )
+    argv = containers.agent_create_argv(project(), "img", "sha256:1", [], Config())
     assert not any("-agy-" in a for a in argv)
 
 
 def test_mount_quotes_a_path_with_a_comma():
     # --mount takes CSV fields: an unquoted comma would start a new field
-    argv = containers.agent_create_argv(
-        project(), "img", "sha256:1", [],
-        MachineConfig(mounts={Path("/a,b"): Path("/c")}),
-    )  # fmt: skip
-    assert 'type=bind,"src=/a,b",dst=/c,readonly' in argv
+    key = project_key(Path("/a,b"))
+    p = Project(
+        main_worktree=Path("/a,b"), here=Path("/a,b"), key=key, state_dir=Path("/s,t")
+    )
+    argv = containers.agent_create_argv(p, "img", "sha256:1", [], Config())
+    assert 'type=bind,"src=/s,t/gitconfig",dst=/home/agent/.gitconfig,readonly' in argv
 
 
 def test_config_hash_covers_the_arguments_and_the_image_id():
-    def hash_with(image_id: str = "sha256:1", config: MachineConfig = CONFIG) -> str:
+    def hash_with(image_id: str = "sha256:1", config: Config = CONFIG) -> str:
         return hash_of(
             containers.agent_create_argv(project(), "img", image_id, [AGENT], config)
         )
 
     assert hash_with() == hash_with()
     assert hash_with("sha256:2") != hash_with()
-    assert hash_with(config=MachineConfig(env={"SHARED": "other"})) != hash_with()
+    assert hash_with(config=Config(env=("SHARED=other",))) != hash_with()
 
 
 def test_config_hash_is_sha256_of_the_argv_without_it_and_the_image_id():
@@ -92,7 +93,9 @@ def test_config_hash_is_sha256_of_the_argv_without_it_and_the_image_id():
 
 def test_agent_exec_argv():
     p = project()
-    argv = containers.agent_exec_argv(p, AGENT, ["-p", "hi"], AgentSettings(), tty=True)
+    argv = containers.agent_exec_argv(
+        p, AGENT, ["-p", "hi"], AgentSettings(skip_permissions=False), tty=True
+    )
     assert argv == [
         "docker", "exec", "-i", "-t", "-u", "agent", "-w", p.workspace, p.container,
         "agy", "-p", "hi",
