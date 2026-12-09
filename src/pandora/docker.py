@@ -8,6 +8,7 @@ Every docker call goes through here, so tests can stand a fake `docker` on PATH.
 import hashlib
 import json
 import subprocess
+from pathlib import Path
 
 from pandora import Error
 
@@ -32,9 +33,23 @@ def hash_label(argv: list[str], *inputs: str) -> list[str]:
     return ["--label", f"{CONFIG_HASH_LABEL}={config_hash(argv, *inputs)}"]
 
 
+def check_owner(kind: str, name: str, labels: dict | None, main_worktree: Path) -> None:
+    """Refuse an object (found by name) whose project label is not main_worktree."""
+    owner = (labels or {}).get(PROJECT_LABEL)
+    if owner != str(main_worktree):
+        raise Error(
+            f"{kind} {name} belongs to {owner or 'no Pandora project'}, not {main_worktree}"
+        )
+
+
 def inspect_container(name: str) -> dict | None:
     """The container's inspect data, or None when there is no such container."""
     return _inspect(["inspect", "--type", "container", name])
+
+
+def inspect_image(name: str) -> dict | None:
+    """The image's inspect data, or None when there is no such local image."""
+    return _inspect(["image", "inspect", name])
 
 
 def inspect_volume(name: str) -> dict | None:

@@ -46,7 +46,10 @@ def transport(project: Project) -> Callable[[Project, str], list[str]]:
     """The argv builder for this project's clone: the running agent, else a throwaway container."""
     container = docker.inspect_container(project.container)
     if container is not None:
-        _check_owner(project, "container", container["Config"].get("Labels"))
+        docker.check_owner(
+            "container", project.container, container["Config"].get("Labels"),
+            project.main_worktree,
+        )  # fmt: skip
         if container["State"]["Running"]:
             return exec_argv
     volume = docker.inspect_volume(project.volume)
@@ -55,14 +58,18 @@ def transport(project: Project) -> Callable[[Project, str], list[str]]:
         raise Error(
             f"no clone for {project.main_worktree}: volume {project.volume} is missing"
         )
-    _check_owner(project, "volume", volume.get("Labels"))
+    docker.check_owner(
+        "volume", project.volume, volume.get("Labels"), project.main_worktree
+    )
     return run_argv
 
 
 def add_remote(project: Project) -> None:
     """Add the `pandora` remote to the host repo; refuse one that points elsewhere."""
     if shutil.which(HELPER) is None:
-        raise Error(f"{HELPER} is not on PATH; install it next to `pandora` (see README)")
+        raise Error(
+            f"{HELPER} is not on PATH; install it next to `pandora` (see README)"
+        )
     url = dict(remote_settings(project))[f"remote.{REMOTE}.url"]
     current = _host_git(project, "config", "--get", f"remote.{REMOTE}.url", check=False)
     if current == url:
@@ -139,15 +146,6 @@ def _check_service(service: str) -> None:
     if service not in SERVICES:
         raise Error(
             f"unsupported git service {service!r}; expected one of {', '.join(SERVICES)}"
-        )
-
-
-def _check_owner(project: Project, kind: str, labels: dict | None) -> None:
-    owner = (labels or {}).get(docker.PROJECT_LABEL)
-    if owner != str(project.main_worktree):
-        raise Error(
-            f"{kind} {getattr(project, kind)} belongs to {owner or 'no Pandora project'}, "
-            f"not {project.main_worktree}"
         )
 
 

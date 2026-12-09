@@ -129,10 +129,10 @@ def test_project_dockerfile_refuses_unknown_agent():
 # Project image build
 
 
-def project_with_dockerfile(tmp_path) -> Project:
+def project_with_dockerfile(tmp_path, text: str = "FROM pandora:1\n") -> Project:
     p = project(str(tmp_path / "proj"))
     (p.main_worktree / ".pandora").mkdir(parents=True)
-    (p.main_worktree / ".pandora" / "Dockerfile").write_text("FROM pandora:1\n")
+    (p.main_worktree / ".pandora" / "Dockerfile").write_text(text)
     return p
 
 
@@ -170,4 +170,76 @@ def test_firewall_build_argv():
     d = images.data_dir() / "images" / "firewall"
     assert images.firewall_build_argv() == [  # its dir is the context: the entrypoint script
         "docker", "build", "--pull", "-t", "pandora-fw:1", str(d),
+    ]  # fmt: skip
+
+
+def test_build_argv_without_pull():
+    assert "--pull" not in images.base_build_argv("debian", pull=False)
+    assert "--pull" not in images.firewall_build_argv(pull=False)
+
+
+class FakeImages:
+    """Stands in for docker's image calls: images present, builds recorded."""
+
+    def __init__(self, monkeypatch, present: set[str]):
+        self.present = present
+        self.built: list[list[str]] = []
+        monkeypatch.setattr(images.docker, "inspect_image", self.inspect_image)
+        monkeypatch.setattr(
+            images.docker, "build", lambda argv, df=None: self.built.append(argv)
+        )
+
+    def inspect_image(self, name):
+        return {"Id": "sha256:1"} if name in self.present else None
+
+
+@pytest.mark.parametrize(
+    ("base", "variant"), [("pandora:1", "debian"), ("pandora:1-arch", "arch")]
+)
+def test_ensure_base_builds_a_missing_pandora_base_without_pull(
+    tmp_path, monkeypatch, base, variant
+):
+    p = project_with_dockerfile(tmp_path, f"FROM {base}\nRUN true\n")
+    fake = FakeImages(monkeypatch, present=set())
+    images.ensure_base(p)
+    assert fake.built == [images.base_build_argv(variant, pull=False)]
+
+
+@pytest.mark.parametrize(
+    "dockerfile",
+    [
+        "FROM pandora:1\n",  # present
+        "# a comment\nFROM --platform=linux/amd64 ghcr.io/me/base:2 AS b\n",  # not Pandora's
+    ],
+)
+def test_ensure_base_leaves_a_present_or_foreign_base(
+    tmp_path, monkeypatch, dockerfile
+):
+    p = project_with_dockerfile(tmp_path, dockerfile)
+    fake = FakeImages(monkeypatch, present={"pandora:1"})
+    images.ensure_base(p)
+    assert fake.built == []
+
+
+def test_ensure_firewall_builds_it_only_when_missing(monkeypatch):
+    fake = FakeImages(monkeypatch, present=set())
+    assert images.ensure_firewall() == images.FIREWALL_TAG
+    assert fake.built == [images.firewall_build_argv(pull=False)]
+    fake.present.add(images.FIREWALL_TAG)
+    images.ensure_firewall()
+    assert len(fake.built) == 1
+
+
+def test_installed_agents_reads_the_image(monkeypatch):
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        return "agy\n"
+
+    monkeypatch.setattr(images.docker, "run", run)
+    assert [a.name for a in images.installed_agents("img")] == ["agy"]
+    assert calls == [
+        ["docker", "run", "--rm", "--network", "none", "--entrypoint", "cat",
+         "img", "/etc/pandora/agents"],
     ]  # fmt: skip

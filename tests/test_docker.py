@@ -1,6 +1,7 @@
-"""Tests for the docker CLI wrapper: what a failed build reports; image IDs."""
+"""Tests for the docker CLI wrapper: what a failed build reports; image IDs; owner checks."""
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -35,3 +36,13 @@ def test_image_id_refuses_a_missing_image(tmp_path, monkeypatch):
     fake_docker(tmp_path, monkeypatch, "echo 'No such image' >&2; exit 1")
     with pytest.raises(Error, match="No such image"):
         docker.image_id("nope")
+
+
+def test_check_owner():
+    docker.check_owner("volume", "v", {"pandora.project": "/a"}, Path("/a"))
+    with pytest.raises(Error, match="volume v belongs to /b, not /a"):
+        docker.check_owner("volume", "v", {"pandora.project": "/b"}, Path("/a"))
+    with pytest.raises(
+        Error, match="container c belongs to no Pandora project, not /a"
+    ):
+        docker.check_owner("container", "c", None, Path("/a"))

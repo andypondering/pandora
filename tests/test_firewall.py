@@ -372,3 +372,25 @@ def test_start_removes_a_firewall_that_exits(monkeypatch, fake_dns, tmp_path):
     ):
         firewall.start(p, [], "pandora-fw:1", "sha256:1")
     assert fake.calls[-1] == f"remove {p.firewall}"
+
+
+def test_start_checked_starts_an_existing_firewall_and_checks_it(monkeypatch):
+    fake = FakeDocker(monkeypatch)
+    p = project()
+    firewall.start_checked(p)
+    assert fake.calls == [
+        f"docker start {p.firewall}",
+        "exec nft -j list ruleset",
+        "exec cat /etc/resolv.conf",
+    ]
+
+
+def test_start_checked_stops_a_failing_firewall_and_keeps_it(monkeypatch):
+    fake = FakeDocker(monkeypatch)
+    monkeypatch.setattr(
+        firewall, "check_loaded", lambda *a: (_ for _ in ()).throw(Error("bad rules"))
+    )
+    p = project()
+    with pytest.raises(Error, match="bad rules"):
+        firewall.start_checked(p)
+    assert fake.calls[-1] == f"docker stop {p.firewall}"

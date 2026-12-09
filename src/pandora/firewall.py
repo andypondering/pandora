@@ -7,7 +7,7 @@ ones) and logs then rejects the rest; input and forward drop.
 start() creates the firewall container, copies the ruleset in and starts it: its entrypoint
 loads the ruleset at every container start (a stopped netns loses its rules), adding that
 start's resolv.conf nameservers to the DNS sets in the same transaction. check_loaded then
-verifies `nft -j list ruleset`.
+verifies `nft -j list ruleset`. start_checked() restarts an existing one, with the same checks.
 Host lookups: domains resolve once, on the host, when the firewall is created.
 """
 
@@ -171,15 +171,29 @@ def start(
     docker.run(create_argv(project, image, image_id, allowlist))
     try:
         docker.run(["docker", "cp", str(rules), f"{project.firewall}:{RULES}"])
-        docker.run(["docker", "start", project.firewall])
-        listing = _wait_loaded(project.firewall)
-        resolv_conf = docker.exec_in(
-            project.firewall, ["cat", "/etc/resolv.conf"], user="root"
-        )
-        check_loaded(listing, nameservers(resolv_conf))
+        _start_and_check(project)
     except Error:
         docker.remove(project.firewall)
         raise
+
+
+def start_checked(project: Project) -> None:
+    """Start the existing firewall (its entrypoint reloads the ruleset copied in at create)
+    and check what it loaded; on failure, stop it: no agent may join an unchecked netns."""
+    try:
+        _start_and_check(project)
+    except Error:
+        docker.run(["docker", "stop", project.firewall])
+        raise
+
+
+def _start_and_check(project: Project) -> None:
+    docker.run(["docker", "start", project.firewall])
+    listing = _wait_loaded(project.firewall)
+    resolv_conf = docker.exec_in(
+        project.firewall, ["cat", "/etc/resolv.conf"], user="root"
+    )
+    check_loaded(listing, nameservers(resolv_conf))
 
 
 def _wait_loaded(container: str) -> dict[str, Any]:

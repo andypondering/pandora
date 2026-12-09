@@ -1,17 +1,13 @@
 """Pandora's images: the base images, the project Dockerfile, the `-uid` and firewall images.
 
-Base images `pandora:1-debian` (= `pandora:1`) and `pandora:1-arch`
-build from the package's `data/` dir.
+Base images: build from `data/`.
 
-The project Dockerfile (`.pandora/Dockerfile`, written once, then the team's) has one
-ARG/RUN pair per known agent, commented out unless chosen. The version ARG's value
-(default `latest`) reaches the agent's installer as written, and Docker's cache
-keeps that layer until the value or a layer above it changes.
-The project image `pandora-<key>` builds from `.pandora/` (no --pull: the base is local).
+Downstream project `.pandora/Dockerfile` seeded at project init, with commented out
+ARG/RUN pair per known agent. Version ARG passthrough to agent installer -> Docker cache.
 
-The `-uid` image is the project image with user `agent` at the host's UID/GID.
-It is skipped when the IDs already match the base images' or the host user is root;
-then the project image runs as-is.
+Project image `pandora-<key>` builds from `.pandora/`.
+
+`-uid` image caches user `agent` at host's UID/GID.
 """
 
 import os
@@ -26,6 +22,7 @@ BASE_IDS = (1000, 1000)  # agent's UID/GID in the base images
 BASE_TAGS = {"debian": "pandora:1-debian", "arch": "pandora:1-arch"}
 DEFAULT_VARIANT, DEFAULT_TAG = "debian", "pandora:1"
 FIREWALL_TAG = "pandora-fw:1"
+_VARIANT_OF = {DEFAULT_TAG: DEFAULT_VARIANT} | {t: v for v, t in BASE_TAGS.items()}
 
 
 def data_dir() -> Path:
@@ -33,8 +30,8 @@ def data_dir() -> Path:
     return Path(str(files("pandora") / "data"))
 
 
-def base_build_argv(variant: str) -> list[str]:
-    """`docker build` of a base image; --pull so a rebuild gets the distro's updates."""
+def base_build_argv(variant: str, *, pull: bool = True) -> list[str]:
+    """`docker build` of a base image; pull to get the distro's updates."""
     if variant not in BASE_TAGS:
         raise Error(
             f"unknown base image variant {variant!r} (known: {', '.join(BASE_TAGS)})"
@@ -43,15 +40,44 @@ def base_build_argv(variant: str) -> list[str]:
     tags = [DEFAULT_TAG] if variant == DEFAULT_VARIANT else []
     tags.append(BASE_TAGS[variant])
     return [
-        "docker", "build", "--pull", *(a for t in tags for a in ("-t", t)),
+        "docker", "build", *(["--pull"] if pull else []),
+        *(a for t in tags for a in ("-t", t)),
         "-f", str(data / "images" / variant / "Dockerfile"), str(data),
     ]  # fmt: skip
 
 
-def build_base(variant: str) -> str:
+def build_base(variant: str, *, pull: bool = True) -> str:
     """Build a base image; return its explicit tag."""
-    docker.build(base_build_argv(variant))
+    docker.build(base_build_argv(variant, pull=pull))
     return BASE_TAGS[variant]
+
+
+def ensure_base(project: Project) -> None:
+    """Build the project Dockerfile's base when it is a missing Pandora base (no pull)."""
+    # else docker build would look for it on Docker Hub
+    # TODO: devs build and push Pandora's images to a registry; users only pull them
+    variant = _VARIANT_OF.get(_from_image(project))
+    if variant and docker.inspect_image(_from_image(project)) is None:
+        build_base(variant, pull=False)
+
+
+def _from_image(project: Project) -> str:
+    """The first FROM's image in the project Dockerfile (flags such as --platform skipped)."""
+    dockerfile = project.main_worktree / ".pandora" / "Dockerfile"
+    for line in dockerfile.read_text().splitlines():
+        words = line.split()
+        if words[:1] and words[0].upper() == "FROM":
+            return next((w for w in words[1:] if not w.startswith("--")), "")
+    raise Error(f"{dockerfile}: no FROM line")
+
+
+def installed_agents(image: str) -> tuple[agents.Agent, ...]:
+    """The agents installed in image, from its /etc/pandora/agents (pandora-install-agent)."""
+    out = docker.run([
+        "docker", "run", "--rm", "--network", "none", "--entrypoint", "cat",
+        image, "/etc/pandora/agents",
+    ])  # fmt: skip
+    return tuple(agents.load(name) for name in out.split())
 
 
 def project_dockerfile(base_image: str, enabled: Iterable[str]) -> str:
@@ -94,14 +120,28 @@ def build_project(project: Project) -> str:
     return build_uid_image(project)
 
 
-def firewall_build_argv() -> list[str]:
-    """`docker build` of the firewall image from its dir; --pull for Debian's updates."""
+def firewall_build_argv(*, pull: bool = True) -> list[str]:
+    """`docker build` of the firewall image from its dir; pull for Debian's updates."""
     context = data_dir() / "images" / "firewall"
-    return ["docker", "build", "--pull", "-t", FIREWALL_TAG, str(context)]
+    return [
+        "docker",
+        "build",
+        *(["--pull"] if pull else []),
+        "-t",
+        FIREWALL_TAG,
+        str(context),
+    ]
 
 
-def build_firewall() -> str:
-    docker.build(firewall_build_argv())
+def build_firewall(*, pull: bool = True) -> str:
+    docker.build(firewall_build_argv(pull=pull))
+    return FIREWALL_TAG
+
+
+def ensure_firewall() -> str:
+    """The firewall image, built first when missing (no pull); return its tag."""
+    if docker.inspect_image(FIREWALL_TAG) is None:
+        build_firewall(pull=False)
     return FIREWALL_TAG
 
 
