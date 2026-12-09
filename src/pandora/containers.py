@@ -80,12 +80,16 @@ def agent_exec_argv(
     settings: AgentSettings,
     *,
     tty: bool,
+    env: Iterable[str] = (),
+    env_files: Iterable[str] = (),
 ) -> list[str]:
-    """`docker exec` of agent with args in the agent container; tty when stdin is a terminal
-    (`docker exec -t` fails without one)."""
+    """`docker exec` of agent with args in the agent container, with this run's env; tty
+    when stdin is a terminal (`docker exec -t` fails without one)."""
     skip = [agent.skip_permissions] if settings.skip_permissions else []
     return [
         "docker", "exec", "-i", *(["-t"] if tty else []),
+        *(a for e in env for a in ("-e", e)),
+        *(a for f in env_files for a in ("--env-file", f)),
         "-u", USER, "-w", project.workspace, project.container,
         agent.command, *skip, *args,
     ]  # fmt: skip
@@ -242,9 +246,11 @@ def up(
     recreate: bool,
     ask: Callable[[str], bool],
     say: Callable[[str], None],
+    check_changes: bool = True,
 ) -> None:
     """Create, start or recreate (on recreate, or a change ask approves) the firewall and
-    agent with cfg (merged), then seed a new clone; a failure removes what this run created."""
+    agent with cfg (merged), then seed a new clone; a failure removes what this run created.
+    Without check_changes, existing containers count as unchanged."""
     config.write_gitconfig(project.state_dir / "gitconfig", project.main_worktree, cfg)
     images.ensure_base(project)
     run_image = images.build_project(project)
@@ -261,7 +267,10 @@ def up(
                                          private_inputs(cfg, os.environ)),
                        [run_id]),
     }  # fmt: skip
-    fw, agent = _find_both(project, specs["firewall"].argv, specs["agent"].argv)
+    if check_changes:
+        fw, agent = _find_both(project, specs["firewall"].argv, specs["agent"].argv)
+    else:
+        fw, agent = _find_both(project, None, None)
     volumes = _volumes(project, installed)
     recreate_fw, recreate_agent = _decide(project, specs, fw, agent, recreate, ask, say)
     actions = plan(fw, agent, recreate_fw, recreate_agent)
@@ -466,6 +475,35 @@ def stop(
     for container in running:
         say(f"stop {container}")
         docker.run(["docker", "stop", container])
+
+
+# the agent command: the containers running, as they are; then the agent
+
+
+def ensure_running(
+    project: Project,
+    cfg: Config,
+    *,
+    ask: Callable[[str], bool],
+    say: Callable[[str], None],
+) -> None:
+    """Create what is missing (up, with no change check), else start what is stopped;
+    applying a config change stays up's job."""
+    fw, agent = _find_both(project, None, None)
+    if "missing" in (fw.state, agent.state):
+        up(project, cfg, recreate=False, ask=ask, say=say, check_changes=False)
+    else:
+        start(project, ask=ask, say=say)
+
+
+def check_installed(project: Project, name: str) -> None:
+    """Refuse agent name unless the running agent container's image installed it."""
+    out = docker.exec_in(project.container, ["cat", "/etc/pandora/agents"])
+    if name not in out.split():
+        raise Error(
+            f"{name} is not installed in the project image: enable it in "
+            ".pandora/Dockerfile, then run `pandora up`"
+        )
 
 
 # down: remove the agent, then the firewall; the volumes only on request

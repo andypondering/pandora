@@ -5,8 +5,11 @@ Every docker call goes through here, so tests can stand a fake `docker` on PATH.
 
 import hashlib
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
+from typing import NoReturn
 
 from pandora import Error
 
@@ -80,6 +83,13 @@ def run(argv: list[str]) -> str:
     if r.returncode:
         raise Error(f"{' '.join(argv)} failed: {r.stderr.strip()}")
     return r.stdout
+
+
+def replace(argv: list[str]) -> NoReturn:
+    """Replace Pandora with a docker argv: the terminal, signals and exit code are docker's."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execvp(argv[0], argv)
 
 
 def logs(container: str) -> str:

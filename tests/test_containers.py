@@ -147,6 +147,18 @@ def test_agent_exec_argv_adds_the_skip_flag_when_set_and_no_tty_without_one():
     ]  # fmt: skip
 
 
+def test_agent_exec_argv_takes_per_run_env_before_the_container():
+    p = project()
+    argv = containers.agent_exec_argv(
+        p, AGENT, ["x"], AgentSettings(skip_permissions=False), tty=False,
+        env=["A=1", "B"], env_files=["run.env"],
+    )  # fmt: skip
+    assert argv == [
+        "docker", "exec", "-i", "-e", "A=1", "-e", "B", "--env-file", "run.env",
+        "-u", "agent", "-w", p.workspace, p.container, "agy", "x",
+    ]  # fmt: skip
+
+
 # The planner: what `up` does, from the containers' states and the recreate decisions
 
 MISSING, STOPPED, RUNNING = (

@@ -1,5 +1,5 @@
 """`up` (create, start or recreate the firewall and agent, then seed the clone), `down`,
-`start` and `stop`.
+`start`, `stop`, and what the agent command does before it runs the agent.
 
 Every collaborator is faked; the fake records what up does, in order.
 """
@@ -50,6 +50,7 @@ class Fake:
             "PID COMMAND\n1 /sbin/docker-init -- sleep infinity\n7 sleep infinity\n"
         )
         self.fail_on = ""  # an event that raises Error
+        self.installed = "agy\n"  # the agent container's /etc/pandora/agents
         for name in ("run", "remove", "inspect_container", "inspect_volume", "exec_in"):
             monkeypatch.setattr(docker, name, getattr(self, name))
         monkeypatch.setattr(
@@ -115,7 +116,7 @@ class Fake:
                 raise Error("no .git")
             return ""
         self.log("exec " + " ".join(argv))
-        return ""
+        return self.installed if argv[0] == "cat" else ""
 
 
 def up(p, *, recreate=False, answer=True, cfg=CONFIG):
@@ -466,3 +467,58 @@ def test_stop_refuses_a_container_of_another_project_before_stopping(fake, p, wh
     with pytest.raises(Error, match="belongs to /elsewhere"):
         lifecycle(containers.stop, p)
     assert fake.events == []
+
+
+# the agent command: ensure the containers run, then check the agent is installed
+
+
+def ensure(p, *, answer=True) -> list[str]:
+    asked: list[str] = []
+
+    def ask(question):
+        asked.append(question)
+        return answer
+
+    containers.ensure_running(p, CONFIG, ask=ask, say=lambda m: None)
+    return asked
+
+
+def test_ensure_running_creates_missing_containers_as_up_does(fake, p):
+    fake.git = False  # a new clone
+    assert ensure(p) == []
+    assert fake.events[-5:] == [
+        "firewall create", "docker create --name", f"docker start {p.container}",
+        "add_remote", "seed",
+    ]  # fmt: skip
+
+
+def test_ensure_running_creates_a_missing_agent_without_the_change_question(fake, p):
+    fake.has(p.firewall, changed=True)
+    assert ensure(p) == []
+    assert "firewall create" not in fake.events
+    assert "docker create --name" in fake.events
+
+
+def test_ensure_running_starts_stopped_containers_without_building(
+    fake, p, monkeypatch
+):
+    monkeypatch.setattr(images, "build_project", lambda p: pytest.fail("built"))
+    fake.has(p.firewall, running=False, changed=True)
+    fake.has(p.container, running=False, changed=True)
+    assert ensure(p) == []
+    assert fake.events == ["firewall start", f"docker start {p.container}"]
+
+
+def test_ensure_running_leaves_running_containers(fake, p, monkeypatch):
+    monkeypatch.setattr(images, "build_project", lambda p: pytest.fail("built"))
+    fake.has(p.firewall, changed=True)
+    fake.has(p.container, changed=True)
+    assert ensure(p) == []
+    assert fake.events == []
+
+
+def test_check_installed(fake, p):
+    containers.check_installed(p, "agy")
+    fake.installed = "other\n"
+    with pytest.raises(Error, match="agy is not installed.*Dockerfile.*pandora up"):
+        containers.check_installed(p, "agy")

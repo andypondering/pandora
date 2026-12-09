@@ -7,8 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from pandora import Error, __version__, cli, config, containers, project
+from pandora import Error, __version__, agents, cli, config, containers, docker, project
+from pandora.agents import Agent
 from pandora.cli import main
+from pandora.config import AgentSettings
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -149,3 +151,76 @@ def test_start_and_stop(calls, no_tty, command):
 def test_restart_is_stop_then_start(calls, no_tty):
     assert main(["restart", "--force"]) == 0
     assert calls == [("stop", PROJECT, True), ("start", PROJECT, True)]
+
+
+# the agent command
+
+AGENT = Agent(
+    name="fake", command="fake-cli", skip_permissions="--yolo", env={}, volumes={},
+    allowlist=(),
+)  # fmt: skip
+
+
+@pytest.fixture
+def agent_run(calls, monkeypatch) -> list[list[str]]:
+    """The docker argv the agent command replaces Pandora with; agent `fake` installed."""
+    replaced: list[list[str]] = []
+    monkeypatch.setattr(agents, "names", lambda: ("fake",))
+    monkeypatch.setattr(agents, "load", lambda name: AGENT)
+    monkeypatch.setattr(config, "load", lambda main_worktree, env: CONFIG)
+
+    def ensure_running(p, cfg, *, ask, say):
+        calls.append(("ensure_running", p, ask("Recreate?")))
+
+    monkeypatch.setattr(containers, "ensure_running", ensure_running)
+    monkeypatch.setattr(
+        containers, "check_installed", lambda p, name: calls.append(("installed", name))
+    )
+    monkeypatch.setattr(docker, "replace", replaced.append)
+    return replaced
+
+
+CONFIG = config.Config(agents_settings={"fake": AgentSettings(skip_permissions=True)})
+
+
+def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkeypatch):
+    monkeypatch.setattr("sys.stdin", Tty("y\n"))
+    argv = [
+        "-e",
+        "A=1",
+        "--env-file",
+        "run.env",
+        "fake",
+        "--help",
+        "-e",
+        "x",
+        "--",
+        "up",
+    ]
+    assert main(argv) == 0
+    assert calls == [("ensure_running", PROJECT, True), ("installed", "fake")]
+    assert agent_run == [[
+        "docker", "exec", "-i", "-t", "-e", "A=1", "--env-file", "run.env",
+        "-u", "agent", "-w", PROJECT.workspace, PROJECT.container,
+        "fake-cli", "--yolo", "--help", "-e", "x", "--", "up",
+    ]]  # fmt: skip
+
+
+def test_agent_command_without_a_terminal_names_up_force(agent_run, no_tty, capsys):
+    assert main(["fake"]) == 1
+    assert "pandora up --force" in capsys.readouterr().err
+    assert agent_run == []
+
+
+@pytest.mark.parametrize("argv", [["-e", "A=1", "up"], ["--env-file", "f", "stop"]])
+def test_per_run_env_only_before_an_agent(agent_run, argv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    assert exc.value.code == 2
+    assert f"unrecognized arguments: {' '.join(argv[:2])}" in capsys.readouterr().err
+
+
+def test_an_agent_named_as_a_command_is_refused(monkeypatch, capsys):
+    monkeypatch.setattr(agents, "names", lambda: ("stop",))
+    assert main(["stop"]) == 1
+    assert "stop" in capsys.readouterr().err
