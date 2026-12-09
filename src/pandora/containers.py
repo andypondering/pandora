@@ -2,9 +2,11 @@
 `down`: remove them."""
 
 import csv
+import hashlib
 import io
 import json
-from collections.abc import Callable, Iterable
+import os
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,9 +30,10 @@ def agent_create_argv(
     image_id: str,
     installed: Iterable[Agent],
     config: Config,
+    private: Iterable[str] = (),
 ) -> list[str]:
     """`docker create` of the agent container from image (whose ID is image_id), for the
-    installed agents and the merged config."""
+    installed agents and the merged config; the hash also covers private (private_inputs)."""
     installed = list(installed)
     argv = [
         "docker", "create", "--name", project.container,
@@ -43,9 +46,31 @@ def agent_create_argv(
         "-u", USER,
         *_mounts(project, installed, config.mounts),
         *_env(installed, config.env),
+        *(a for f in config.env_file for a in ("--env-file", str(f))),
     ]  # fmt: skip
     command = [image, "sleep", "infinity"]  # agents run through agent_exec_argv
-    return [*argv, *docker.hash_label(argv + command, image_id), *command]
+    label = docker.hash_label(argv + command, image_id, *private)
+    return [*argv, *label, *command]
+
+
+def private_inputs(config: Config, environ: Mapping[str, str]) -> list[str]:
+    """What the agent's env holds beyond its argv: each env file's digest, each bare
+    KEY's host value. Only in the config hash, never in the saved record."""
+    return [
+        *(f"{f} sha256:{_digest(f)}" for f in config.env_file),
+        *(
+            f"{e}={environ[e]}" if e in environ else e
+            for e in config.env
+            if "=" not in e
+        ),
+    ]
+
+
+def _digest(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as e:
+        raise Error(f"env_file {path}: {e.strerror}") from e
 
 
 def agent_exec_argv(
@@ -196,7 +221,7 @@ def describe_change(
     lines += [f"+ {a}" for a in argv if a not in old_argv]
     lines += [f"- allowlist {e}" for e in old_inputs[1:] if e not in inputs[1:]]
     lines += [f"+ allowlist {e}" for e in inputs[1:] if e not in old_inputs[1:]]
-    return lines
+    return lines or ["an env file or a host env value changed"]  # private_inputs
 
 
 # up: build, inspect, plan, ask, act; then the clone's remote and seed
@@ -232,7 +257,8 @@ def up(
                           firewall.create_argv(project, fw_image, fw_id, allowlist),
                           [fw_id, *allowlist]),
         "agent": _Spec("agent", project.container,
-                       agent_create_argv(project, run_image, run_id, installed, cfg),
+                       agent_create_argv(project, run_image, run_id, installed, cfg,
+                                         private_inputs(cfg, os.environ)),
                        [run_id]),
     }  # fmt: skip
     fw, fw_started = _find(project, specs["firewall"])

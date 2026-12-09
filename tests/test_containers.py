@@ -1,8 +1,11 @@
 """The agent container's docker arguments: create (with its config-hash label) and exec."""
 
+import hashlib
 from pathlib import Path
 
-from pandora import containers, docker
+import pytest
+
+from pandora import Error, containers, docker
 from pandora.agents import Agent
 from pandora.config import AgentSettings, Config
 from pandora.project import Project, project_key
@@ -20,6 +23,7 @@ CONFIG = Config(
         "type=bind,src=/home/u/.ssh/known_hosts,dst=/home/agent/.ssh/known_hosts,readonly",
     ),
     env=("SHARED=config",),
+    env_file=(Path("/home/u/a.env"),),
 )
 
 
@@ -56,6 +60,7 @@ def test_agent_create_argv():
         "-e", "AGY_NO_UPDATE=true", "-e", "SHARED=agent",
         "-e", "SHARED=config",  # later wins: the config overrides the agent
         "-e", "COLORTERM",  # the host's, without its value in the hash
+        "--env-file", "/home/u/a.env",
         "img", "sleep", "infinity",
     ]  # fmt: skip
 
@@ -84,6 +89,35 @@ def test_config_hash_covers_the_arguments_and_the_image_id():
     assert hash_with() == hash_with()
     assert hash_with("sha256:2") != hash_with()
     assert hash_with(config=Config(env=("SHARED=other",))) != hash_with()
+
+
+def test_config_hash_covers_the_private_inputs_but_not_the_argv():
+    def create(private: list[str]) -> list[str]:
+        return containers.agent_create_argv(
+            project(), "img", "sha256:1", [AGENT], CONFIG, private
+        )
+
+    assert hash_of(create(["x"])) != hash_of(create(["y"]))
+    assert without_hash(create(["x"])) == without_hash(create(["y"]))
+
+
+def test_private_inputs_hash_env_files_and_take_bare_keys_host_values(tmp_path):
+    env_file = tmp_path / "a.env"
+    env_file.write_text("SECRET=1\n")
+    digest = hashlib.sha256(b"SECRET=1\n").hexdigest()
+    cfg = Config(env=("SET=v", "HOST", "UNSET"), env_file=(env_file,))
+    inputs = containers.private_inputs(cfg, {"HOST": "h", "SET": "host"})
+    assert inputs == [
+        f"{env_file} sha256:{digest}",
+        "HOST=h",
+        "UNSET",  # docker leaves it unset
+    ]
+
+
+def test_private_inputs_refuse_a_missing_env_file(tmp_path):
+    cfg = Config(env_file=(tmp_path / "none.env",))
+    with pytest.raises(Error, match="none.env"):
+        containers.private_inputs(cfg, {})
 
 
 def test_config_hash_is_sha256_of_the_argv_without_it_and_the_image_id():
@@ -209,6 +243,12 @@ def test_describe_change():
         saved, ["create", "-e", "A=2", "img"], ["sha256:2", "github.com", "pypi.org"]
     )
     assert lines == ["image rebuilt", "- A=1", "+ A=2", "+ allowlist pypi.org"]
+
+
+def test_describe_change_of_private_inputs_only():
+    saved = {"argv": ["create", "img"], "inputs": ["sha256:1"]}
+    lines = containers.describe_change(saved, ["create", "img"], ["sha256:1"])
+    assert lines == ["an env file or a host env value changed"]
 
 
 def test_describe_change_without_a_record():

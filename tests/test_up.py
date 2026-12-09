@@ -209,6 +209,26 @@ def test_up_asks_before_recreating_a_changed_agent_and_shows_what_changed(fake, 
     ]  # fmt: skip
 
 
+def test_up_sees_a_changed_host_env_value(fake, p, monkeypatch):
+    cfg = dataclasses.replace(CONFIG, env=("PANDORA_TEST_HOST",))
+    argv = containers.agent_create_argv(
+        p, RUN_IMAGE, RUN_ID, [AGENT], cfg, ["PANDORA_TEST_HOST=old"]
+    )
+    fake.has(p.firewall)
+    fake.has(p.container)
+    labels = fake.containers[p.container]["Config"]["Labels"]
+    labels[docker.CONFIG_HASH_LABEL] = containers.split_hash(argv)[1]
+    containers.save_record(
+        p.state_dir / "agent.json", containers.split_hash(argv)[0], [RUN_ID]
+    )
+    monkeypatch.setenv("PANDORA_TEST_HOST", "old")
+    assert up(p, cfg=cfg) == ([], [])
+    monkeypatch.setenv("PANDORA_TEST_HOST", "new")
+    asked, said = up(p, cfg=cfg, answer=False)
+    assert len(asked) == 1
+    assert "  an env file or a host env value changed" in said
+
+
 def test_up_keeps_the_old_config_on_no(fake, p):
     fake.has(p.firewall, changed=True)
     fake.has(p.container)
