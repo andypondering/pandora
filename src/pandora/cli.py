@@ -8,7 +8,7 @@ from pandora import __version__
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pandora",
-        description="Run coding agents YOLO in a firewalled devcontainer.",
+        description="Run coding agents YOLO in a firewalled container.",
     )
     parser.add_argument("--version", action="version", version=f"pandora {__version__}")
     parser.add_subparsers(dest="command", metavar="COMMAND")

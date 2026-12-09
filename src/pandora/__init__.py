@@ -1,4 +1,4 @@
-"""Pandora: Run coding agents YOLO in a firewalled devcontainer."""
+"""Pandora: Run coding agents YOLO in a firewalled container."""
 
 # NOTE: keep in step with pyproject.toml's version (tests check it);
 # the ./pandora wrapper runs uninstalled, so importlib.metadata can't supply it.

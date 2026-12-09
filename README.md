@@ -1,6 +1,6 @@
 # Pandora
 
-Run coding agents YOLO in a firewalled devcontainer
+Run coding agents YOLO in a firewalled container
 
 # Dependencies
 
