@@ -41,8 +41,7 @@ def test_split_domains_and_ips():
 
 def ruleset() -> str:
     return firewall.ruleset(
-        ["140.82.121.4", "2001:db8::1", "140.82.121.3", "140.82.121.4"],
-        ["192.168.65.7", "fd00::53"],
+        ["140.82.121.4", "2001:db8::1", "140.82.121.3", "140.82.121.4"]
     )
 
 
@@ -60,9 +59,16 @@ def test_ruleset_sets_hold_sorted_unique_addresses():
 
 
 def test_ruleset_empty_sets_have_no_elements():
-    text = firewall.ruleset([], ["192.168.65.7"])
+    text = firewall.ruleset([])
     assert "elements" not in text
     assert "set allowed_v4 {" in text and "set allowed_v6 {" in text
+
+
+def test_ruleset_leaves_the_dns_sets_to_the_entrypoint():
+    # the firewall's entrypoint adds its resolv.conf's nameservers at every start
+    text = ruleset()
+    assert "\tset dns_v4 {\n\t\ttype ipv4_addr\n\t}\n" in text
+    assert "\tset dns_v6 {\n\t\ttype ipv6_addr\n\t}\n" in text
 
 
 def output_rules(text: str) -> list[str]:
@@ -76,10 +82,10 @@ def test_ruleset_output_chain_order():
         "type filter hook output priority filter; policy drop;",
         'oif "lo" accept',
         "ct state established,related accept",
-        "ip daddr 192.168.65.7 udp dport 53 accept",
-        "ip daddr 192.168.65.7 tcp dport 53 accept",
-        "ip6 daddr fd00::53 udp dport 53 accept",
-        "ip6 daddr fd00::53 tcp dport 53 accept",
+        "ip daddr @dns_v4 udp dport 53 accept",
+        "ip daddr @dns_v4 tcp dport 53 accept",
+        "ip6 daddr @dns_v6 udp dport 53 accept",
+        "ip6 daddr @dns_v6 tcp dport 53 accept",
         # private ranges before the allowed sets: an allowlisted private IP stays rejected
         f"ip daddr {{ {PRIVATE_V4} }} {reject}",
         f"ip6 daddr {{ fc00::/7, fe80::/10 }} {reject}",
@@ -106,11 +112,6 @@ def test_ruleset_input_and_forward_chains():
     ) in text
 
 
-def test_ruleset_refuses_no_nameserver():
-    with pytest.raises(Error, match="no nameserver"):
-        firewall.ruleset(["1.2.3.4"], [])
-
-
 # `nft -j list ruleset` checks
 
 META = {"metainfo": {"version": "1.0.9", "release_name": "x", "json_schema_version": 1}}
@@ -121,10 +122,27 @@ OTHER = [
 ]  # fmt: skip
 
 
+def dns_set(name: str, elems: list[str]) -> dict:
+    kind = "ipv4_addr" if name == "dns_v4" else "ipv6_addr"
+    body = {
+        "family": "inet",
+        "name": name,
+        "table": "pandora",
+        "type": kind,
+        "handle": 3,
+    }
+    return {
+        "set": body | ({"elem": elems} if elems else {})
+    }  # nft -j omits an empty elem
+
+
 def pandora_table(
-    policy: str = "drop", chains=("output", "input", "forward")
+    policy: str = "drop",
+    chains=("output", "input", "forward"),
+    dns=(["10.2.0.1"], ["fd00::53"]),
 ) -> list[dict]:
     objs: list[dict] = [{"table": {"family": "inet", "name": "pandora", "handle": 9}}]
+    objs += [dns_set("dns_v4", dns[0]), dns_set("dns_v6", dns[1])]
     for name in chains:
         objs.append({"chain": {"family": "inet", "table": "pandora", "name": name,
                                "handle": 1, "type": "filter", "hook": name, "prio": 0,
@@ -138,39 +156,44 @@ def listing(*objs: dict) -> dict:
     return {"nftables": [META, *objs]}
 
 
-def test_start_empty_is_accepted():
-    firewall.check_start(listing())
+NS = ("10.2.0.1", "fd00::53")  # the firewall's resolv.conf
 
 
-def test_start_with_rules_is_refused():
-    with pytest.raises(Error, match="not empty"):
-        firewall.check_start(listing(*OTHER))
+def test_loaded_is_pandora_table_with_the_nameservers():
+    firewall.check_loaded(listing(*pandora_table()), NS)
 
 
-def test_loaded_is_start_plus_pandora_table():
-    firewall.check_loaded(listing(*OTHER), listing(*OTHER, *pandora_table()))
+def test_loaded_accepts_nameservers_of_one_family():
+    firewall.check_loaded(listing(*pandora_table(dns=(["10.2.0.1"], []))), NS[:1])
 
 
-def test_loaded_refuses_changed_other_tables():
-    with pytest.raises(Error, match="other tables changed"):
-        firewall.check_loaded(listing(*OTHER), listing(*OTHER[:1], *pandora_table()))
+def test_loaded_refuses_other_tables():
+    with pytest.raises(Error, match="other tables"):
+        firewall.check_loaded(listing(*OTHER, *pandora_table()), NS)
 
 
 def test_loaded_refuses_missing_pandora_table():
     with pytest.raises(Error, match="missing chain output"):
-        firewall.check_loaded(listing(), listing())
+        firewall.check_loaded(listing(), NS)
 
 
 def test_loaded_refuses_missing_chain():
     with pytest.raises(Error, match="missing chain forward"):
-        firewall.check_loaded(
-            listing(), listing(*pandora_table(chains=("output", "input")))
-        )
+        firewall.check_loaded(listing(*pandora_table(chains=("output", "input"))), NS)
 
 
 def test_loaded_refuses_accept_policy():
     with pytest.raises(Error, match="chain output: hook output, policy accept"):
-        firewall.check_loaded(listing(), listing(*pandora_table(policy="accept")))
+        firewall.check_loaded(listing(*pandora_table(policy="accept")), NS)
+
+
+def test_loaded_refuses_dns_other_than_the_nameservers():
+    with pytest.raises(
+        Error, match=r"DNS set dns_v4 holds 1\.1\.1\.1, resolv\.conf has 10\.2\.0\.1"
+    ):
+        firewall.check_loaded(
+            listing(*pandora_table(dns=(["1.1.1.1"], ["fd00::53"]))), NS
+        )
 
 
 # Host lookups
@@ -243,10 +266,10 @@ def project() -> Project:
     return Project(main_worktree=path, here=path, key=key, state_dir=Path("/s") / key)
 
 
-def test_run_argv():
+def test_create_argv():
     p = project()
-    assert firewall.run_argv(p, "pandora-fw:1") == [
-        "docker", "run", "-d", "--name", p.firewall,
+    assert firewall.create_argv(p, "pandora-fw:1") == [
+        "docker", "create", "--name", p.firewall,
         "--label", f"pandora.project={p.main_worktree}",
         "--label", "pandora.role=firewall",
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
@@ -255,67 +278,82 @@ def test_run_argv():
     ]  # fmt: skip
 
 
-def test_dockerfile_logs_the_ruleset_log_group_to_the_blocked_log():
-    text = (images.data_dir() / "images" / "firewall" / "Dockerfile").read_text()
-    assert f"nflog:{firewall.LOG_GROUP}" in text
-    assert firewall.BLOCKED_LOG in text
+def test_entrypoint_loads_the_copied_ruleset_then_logs_its_log_group():
+    d = images.data_dir() / "images" / "firewall"
+    assert 'ENTRYPOINT ["pandora-firewall"]' in (d / "Dockerfile").read_text()
+    script = (d / "pandora-firewall").read_text()
+    assert firewall.RULES in script
+    assert f"nflog:{firewall.LOG_GROUP}" in script
+    assert firewall.BLOCKED_LOG in script
 
 
 class FakeDocker:
-    """Stands in for pandora.docker: records calls; nft lists empty, then our table."""
+    """Stands in for pandora.docker: records calls; once started, nft lists our table."""
 
-    def __init__(self, monkeypatch, fail_load: bool = False):
-        self.calls: list[tuple] = []
-        self.loaded = ""
-        self.fail_load = fail_load
-        for name in ("run", "exec_in", "remove"):
+    def __init__(self, monkeypatch, exits: bool = False):
+        self.calls: list[str] = []
+        self.started = False
+        self.exits = exits  # the entrypoint fails: the container is not running
+        for name in ("run", "exec_in", "remove", "inspect_container", "logs"):
             monkeypatch.setattr(firewall.docker, name, getattr(self, name))
 
     def run(self, argv):
-        self.calls.append(("run", argv[-1]))
-        return "id"
+        self.calls.append(" ".join(argv))
+        self.started |= argv[1] == "start"
+        return ""
 
     def remove(self, container):
-        self.calls.append(("remove", container))
+        self.calls.append(f"remove {container}")
+
+    def inspect_container(self, name):
+        return {"State": {"Running": self.started and not self.exits}}
+
+    def logs(self, container):
+        return "pandora-firewall: no nameserver in /etc/resolv.conf"
 
     def exec_in(self, container, argv, *, user="agent", stdin=None):
-        assert user == "root"
-        self.calls.append(("exec", " ".join(argv)))
-        if argv[:2] == ["nft", "-f"]:
-            if self.fail_load:
-                raise Error("nft: syntax error")
-            self.loaded = stdin
-            return ""
-        if argv[:2] == ["nft", "-j"]:
-            return json.dumps(listing(*(pandora_table() if self.loaded else [])))
+        assert user == "root" and self.started
+        self.calls.append("exec " + " ".join(argv))
+        if argv == ["nft", "-j", "list", "ruleset"]:
+            return json.dumps(listing(*pandora_table(dns=(["10.2.0.1"], []))))
         if argv == ["cat", "/etc/resolv.conf"]:
             return "nameserver 10.2.0.1\n"
         raise AssertionError(argv)
 
 
-def test_start_resolves_then_loads_and_checks(monkeypatch, fake_dns):
+def project_in(tmp_path) -> Project:
+    return dataclasses.replace(project(), state_dir=tmp_path / "state")
+
+
+def test_start_creates_copies_the_ruleset_in_starts_and_checks(
+    monkeypatch, fake_dns, tmp_path
+):
     fake = FakeDocker(monkeypatch)
-    firewall.start(project(), ["api.github.com"], "pandora-fw:1")
+    p = project_in(tmp_path)
+    firewall.start(p, ["api.github.com"], "pandora-fw:1")
+    rules = p.state_dir / "firewall.nft"
+    assert rules.read_text() == firewall.ruleset(["140.82.121.6"])
     assert fake.calls == [
-        ("run", "pandora-fw:1"),
-        ("exec", "nft -j list ruleset"),
-        ("exec", "cat /etc/resolv.conf"),
-        ("exec", "nft -f -"),
-        ("exec", "nft -j list ruleset"),
+        " ".join(firewall.create_argv(p, "pandora-fw:1")),
+        f"docker cp {rules} {p.firewall}:{firewall.RULES}",
+        f"docker start {p.firewall}",
+        "exec nft -j list ruleset",
+        "exec cat /etc/resolv.conf",
     ]
-    assert fake.loaded == firewall.ruleset(["140.82.121.6"], ["10.2.0.1"])
 
 
-def test_start_resolves_before_creating_the_container(monkeypatch, fake_dns):
+def test_start_resolves_before_creating_the_container(monkeypatch, fake_dns, tmp_path):
     fake = FakeDocker(monkeypatch)
     with pytest.raises(Error, match="cannot resolve"):
-        firewall.start(project(), ["nope.example.com"], "pandora-fw:1")
+        firewall.start(project_in(tmp_path), ["nope.example.com"], "pandora-fw:1")
     assert fake.calls == []
 
 
-def test_start_removes_the_firewall_when_loading_fails(monkeypatch, fake_dns):
-    fake = FakeDocker(monkeypatch, fail_load=True)
-    p = project()
-    with pytest.raises(Error, match="syntax error"):
+def test_start_removes_a_firewall_that_exits(monkeypatch, fake_dns, tmp_path):
+    fake = FakeDocker(monkeypatch, exits=True)
+    p = project_in(tmp_path)
+    with pytest.raises(
+        Error, match="the firewall exited: pandora-firewall: no nameserver"
+    ):
         firewall.start(p, [], "pandora-fw:1")
-    assert fake.calls[-1] == ("remove", p.firewall)
+    assert fake.calls[-1] == f"remove {p.firewall}"

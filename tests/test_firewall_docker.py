@@ -6,12 +6,13 @@ joined to its netns with no capabilities (as the agent's). The probe image is te
 so the firewall image carries no probe tools.
 """
 
+import json
 import subprocess
 import time
 
 import pytest
 
-from pandora import Error, docker, firewall, images
+from pandora import docker, firewall, images
 from pandora.project import Project, project_key
 
 pytestmark = pytest.mark.docker
@@ -100,13 +101,33 @@ def test_agent_cannot_change_the_rules(fw):
     assert not reaches(fw.container, "example.com", 443)
 
 
-def test_load_refuses_a_ruleset_that_is_not_empty(tmp_path, fw_image):
+def test_entrypoint_refuses_a_ruleset_that_is_not_empty(fw):
+    # run it again: pandora's table is already loaded
+    r = sh("docker", "exec", fw.firewall, "pandora-firewall", check=False)
+    assert r.returncode != 0 and "not empty" in r.stderr
+
+
+def test_plain_docker_start_reloads_the_rules(fw):
+    # a stopped netns loses its rules: the entrypoint must load them again
+    sh("docker", "stop", "-t", "1", fw.container, fw.firewall)
+    sh("docker", "start", fw.firewall)
+    sh("docker", "start", fw.container)
+    resolv_conf = sh("docker", "exec", fw.firewall, "cat", "/etc/resolv.conf").stdout
+    listing = json.loads(
+        sh("docker", "exec", fw.firewall, "nft", "-j", "list", "ruleset").stdout
+    )
+    firewall.check_loaded(listing, firewall.nameservers(resolv_conf))
+    assert reaches(fw.container, "github.com", 443)
+    assert not reaches(fw.container, "example.com", 443)
+
+
+def test_firewall_without_its_ruleset_exits(tmp_path, fw_image):
     p = make_project(tmp_path)
-    docker.run(firewall.run_argv(p, fw_image))
+    sh(*firewall.create_argv(p, fw_image))
     try:
-        sh("docker", "exec", p.firewall, "nft", "add", "table", "ip", "planted")
-        with pytest.raises(Error, match="not empty"):
-            firewall.load(p.firewall, [])
+        sh("docker", "start", p.firewall)
+        sh("docker", "wait", p.firewall)
+        assert f"no {firewall.RULES}" in docker.logs(p.firewall)
     finally:
         docker.remove(p.firewall)
 

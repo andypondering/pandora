@@ -167,6 +167,7 @@ def test_build_project_then_uid_image(tmp_path, monkeypatch):
 
 
 def test_firewall_build_argv():
-    assert images.firewall_build_argv() == [
-        "docker", "build", "--pull", "-t", "pandora-fw:1", "-",
+    d = images.data_dir() / "images" / "firewall"
+    assert images.firewall_build_argv() == [  # its dir is the context: the entrypoint script
+        "docker", "build", "--pull", "-t", "pandora-fw:1", str(d),
     ]  # fmt: skip

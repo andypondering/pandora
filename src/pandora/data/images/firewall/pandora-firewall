@@ -1,0 +1,35 @@
+#!/bin/sh
+# pandora-firewall: the firewall container's entrypoint, at every container start.
+# A stopped container's netns loses its rules, so a plain `docker start` must reload them:
+# refuse a netns that already has rules, then load the ruleset pandora copied in
+# (firewall.py's RULES) with this start's resolv.conf nameservers added to its DNS sets, in
+# one transaction. Then log rejected packets (nflog group 1, firewall.py's LOG_GROUP): if the
+# reader dies, the container stops and the agent loses its network (fails closed).
+# Any failure exits before the log reader starts: the agent's netns is left with no rules,
+# but an agent can only join a running firewall.
+set -eu
+rules=/etc/pandora/firewall.nft
+fail() {
+  echo "pandora-firewall: $*" >&2
+  exit 1
+}
+
+[ -f "$rules" ] || fail "no $rules"
+[ -z "$(nft list ruleset)" ] || fail "the ruleset is not empty before loading pandora's"
+v4='' v6=''
+while read -r key value _; do
+  [ "$key" = nameserver ] || continue
+  case $value in
+  *:*) v6="$v6${v6:+, }$value" ;;
+  *) v4="$v4${v4:+, }$value" ;;
+  esac
+done </etc/resolv.conf
+[ -n "$v4$v6" ] || fail "no nameserver in /etc/resolv.conf"
+{
+  cat "$rules"
+  [ -z "$v4" ] || echo "add element inet pandora dns_v4 { $v4 }"
+  [ -z "$v6" ] || echo "add element inet pandora dns_v6 { $v6 }"
+} | nft -f - || fail "loading $rules failed"
+
+# -Z root: Debian's tcpdump drops to its own user by default, which needs SETUID/SETGID
+exec tcpdump -Z root -i nflog:1 -n -l -tttt >/var/log/pandora/blocked.log

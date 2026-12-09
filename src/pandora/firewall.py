@@ -1,17 +1,20 @@
 """The firewall's pure parts: what it allows, its nftables ruleset, and checks of what nft lists.
 
 The allowlist is pandora's base list (empty), each installed agent's and the merged config's.
-The ruleset is one `table inet pandora` loaded atomically in the firewall container: output allows
-loopback, replies, DNS to the firewall's nameservers and the allowed addresses, rejects private
-ranges (even allowlisted ones) and logs then rejects the rest; input and forward drop.
-check_start/check_loaded verify `nft -j list ruleset` before and after loading it.
-start() runs the firewall container and loads the ruleset into it from the host.
-Host lookups: domains resolve once, on the host, when the firewall loads.
+The ruleset is one `table inet pandora`: output allows loopback, replies, DNS to the
+firewall's nameservers and the allowed addresses, rejects private ranges (even allowlisted
+ones) and logs then rejects the rest; input and forward drop.
+start() creates the firewall container, copies the ruleset in and starts it: its entrypoint
+loads the ruleset at every container start (a stopped netns loses its rules), adding that
+start's resolv.conf nameservers to the DNS sets in the same transaction. check_loaded then
+verifies `nft -j list ruleset`.
+Host lookups: domains resolve once, on the host, when the firewall is created.
 """
 
 import ipaddress
 import json
 import socket
+import time
 from collections.abc import Iterable
 from importlib.resources import files
 from typing import Any
@@ -22,7 +25,11 @@ from pandora.project import Project
 
 TABLE = "pandora"
 LOG_GROUP = 1  # nflog group the firewall's blocked-packet reader listens on
-BLOCKED_LOG = "/var/log/pandora/blocked.log"  # in the firewall container; its Dockerfile writes it
+BLOCKED_LOG = "/var/log/pandora/blocked.log"  # in the firewall container; its entrypoint writes it
+RULES = (
+    "/etc/pandora/firewall.nft"  # in the firewall container; its entrypoint loads it
+)
+LOAD_POLLS, LOAD_POLL_SECONDS = 100, 0.05  # wait for the entrypoint to load the ruleset
 CHAINS = ("output", "input", "forward")  # each hooks the netfilter hook of its name
 PRIVATE_V4 = (
     "10.0.0.0/8",
@@ -94,11 +101,9 @@ def nameservers(resolv_conf: str) -> tuple[str, ...]:
     return tuple(found)
 
 
-def ruleset(addresses: Iterable[str], nameservers: Iterable[str]) -> str:
-    """The nftables ruleset allowing addresses (resolved allowlist) and DNS to nameservers."""
-    nameservers = list(nameservers)
-    if not nameservers:
-        raise Error("no nameserver to allow DNS to")
+def ruleset(addresses: Iterable[str]) -> str:
+    """The nftables ruleset allowing addresses (resolved allowlist); DNS goes to the sets
+    dns_v4/dns_v6, which the firewall's entrypoint fills from its resolv.conf."""
     v4, v6 = _by_version(addresses)
     replies = "ct state established,related accept"
     output = [
@@ -106,8 +111,8 @@ def ruleset(addresses: Iterable[str], nameservers: Iterable[str]) -> str:
         'oif "lo" accept',
         replies,
         *(
-            f"{_family(ns)} daddr {ns} {proto} dport 53 accept"
-            for ns in nameservers
+            f"{family} daddr @dns_{version} {proto} dport 53 accept"
+            for family, version in (("ip", "v4"), ("ip6", "v6"))
             for proto in ("udp", "tcp")
         ),
         # before the allowed sets: an allowlisted private address stays rejected (TODO)
@@ -124,6 +129,8 @@ def ruleset(addresses: Iterable[str], nameservers: Iterable[str]) -> str:
             f"table inet {TABLE} {{\n",
             _set("allowed_v4", "ipv4_addr", v4),
             _set("allowed_v6", "ipv6_addr", v6),
+            _set("dns_v4", "ipv4_addr", []),
+            _set("dns_v6", "ipv6_addr", []),
             _chain("output", output),
             _chain("input", input_),
             _chain("forward", [_base("forward")]),  # nothing in the netns should route
@@ -132,10 +139,11 @@ def ruleset(addresses: Iterable[str], nameservers: Iterable[str]) -> str:
     )
 
 
-def run_argv(project: Project, image: str) -> list[str]:
-    """`docker run` of the firewall container on Docker's default bridge; only it has NET_ADMIN."""
+def create_argv(project: Project, image: str) -> list[str]:
+    """`docker create` of the firewall container on Docker's default bridge; only it has
+    NET_ADMIN."""
     return [
-        "docker", "run", "-d", "--name", project.firewall,
+        "docker", "create", "--name", project.firewall,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
         "--label", "pandora.role=firewall",
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
@@ -145,28 +153,39 @@ def run_argv(project: Project, image: str) -> list[str]:
 
 
 def start(project: Project, allowlist: Iterable[str], image: str) -> None:
-    """Run the firewall container and load the ruleset for allowlist (composed); on any
-    failure, remove the container."""
-    addresses = allowed_addresses(
-        allowlist
+    """Create the firewall container with the ruleset for allowlist (composed) in it, start
+    it and check what its entrypoint loaded; on any failure, remove the container."""
+    rules = project.state_dir / "firewall.nft"
+    text = ruleset(
+        allowed_addresses(allowlist)
     )  # before the container: nothing to clean up
-    docker.run(run_argv(project, image))
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    rules.write_text(text)
+    docker.run(create_argv(project, image))
     try:
-        load(project.firewall, addresses)
+        docker.run(["docker", "cp", str(rules), f"{project.firewall}:{RULES}"])
+        docker.run(["docker", "start", project.firewall])
+        listing = _wait_loaded(project.firewall)
+        resolv_conf = docker.exec_in(
+            project.firewall, ["cat", "/etc/resolv.conf"], user="root"
+        )
+        check_loaded(listing, nameservers(resolv_conf))
     except Error:
         docker.remove(project.firewall)
         raise
 
 
-def load(container: str, addresses: Iterable[str]) -> None:
-    """Load the ruleset into the running firewall container, checking nft's ruleset before
-    and after."""
-    before = _list_ruleset(container)
-    check_start(before)
-    resolv_conf = docker.exec_in(container, ["cat", "/etc/resolv.conf"], user="root")
-    text = ruleset(addresses, nameservers(resolv_conf))
-    docker.exec_in(container, ["nft", "-f", "-"], user="root", stdin=text)
-    check_loaded(before, _list_ruleset(container))
+def _wait_loaded(container: str) -> dict[str, Any]:
+    """The ruleset listing once the entrypoint has loaded pandora's table (atomically)."""
+    for _ in range(LOAD_POLLS):
+        state = docker.inspect_container(container)
+        if not (state and state["State"]["Running"]):
+            raise Error(f"the firewall exited: {docker.logs(container)}")
+        listing = _list_ruleset(container)
+        if any(_table_of(o) == ("inet", TABLE) for o in _objects(listing)):
+            return listing
+        time.sleep(LOAD_POLL_SECONDS)
+    raise Error("the firewall did not load its ruleset in time")
 
 
 def _list_ruleset(container: str) -> dict[str, Any]:
@@ -175,21 +194,13 @@ def _list_ruleset(container: str) -> dict[str, Any]:
     )
 
 
-def check_start(listing: dict[str, Any]) -> None:
-    """Refuse a firewall whose netns already has rules: pandora's must be the only ones."""
-    if _objects(listing):
-        raise Error(
-            "the firewall container's ruleset is not empty before loading pandora's"
-        )
-
-
-def check_loaded(start: dict[str, Any], after: dict[str, Any]) -> None:
-    """after must be start plus pandora's table, whose base chains drop by default."""
-    ours = [o for o in _objects(after) if _table_of(o) == ("inet", TABLE)]
-    others = [o for o in _objects(after) if _table_of(o) != ("inet", TABLE)]
-    if others != _objects(start):
-        raise Error("loading the firewall: other tables changed")
-    chains = {c["name"]: c for o in ours if (c := o.get("chain"))}
+def check_loaded(listing: dict[str, Any], nameservers: Iterable[str]) -> None:
+    """listing must hold only pandora's table: base chains that drop by default, and DNS sets
+    holding exactly the nameservers."""
+    objects = _objects(listing)
+    if any(_table_of(o) != ("inet", TABLE) for o in objects):
+        raise Error("loading the firewall: the netns has other tables")
+    chains = {c["name"]: c for o in objects if (c := o.get("chain"))}
     for name in CHAINS:
         chain = chains.get(name)
         if chain is None:
@@ -198,6 +209,14 @@ def check_loaded(start: dict[str, Any], after: dict[str, Any]) -> None:
             raise Error(
                 f"loading the firewall: chain {name}: "
                 f"hook {chain.get('hook')}, policy {chain.get('policy')}"
+            )
+    sets = {b["name"]: b.get("elem", []) for o in objects if (b := o.get("set"))}
+    for name, want in zip(("dns_v4", "dns_v6"), _by_version(nameservers), strict=True):
+        have = sorted(str(e) for e in sets.get(name, []))
+        if have != want:
+            raise Error(
+                f"loading the firewall: DNS set {name} holds {', '.join(have) or 'nothing'}, "
+                f"resolv.conf has {', '.join(want) or 'nothing'}"
             )
 
 
@@ -227,10 +246,6 @@ def _by_version(addresses: Iterable[str]) -> tuple[list[str], list[str]]:
     return [str(a) for a in ips if a.version == 4], [
         str(a) for a in ips if a.version == 6
     ]
-
-
-def _family(address: str) -> str:
-    return "ip" if ipaddress.ip_address(address).version == 4 else "ip6"
 
 
 def _set(name: str, kind: str, elements: list[str]) -> str:

@@ -10,6 +10,7 @@ import subprocess
 from pandora import Error
 
 BUILD_ERROR_LINES = 30  # of a failed build's output, in its error
+LOG_LINES = 10  # of an exited container's output, in its error
 PROJECT_LABEL = (
     "pandora.project"  # the main worktree's path; decides which project owns it
 )
@@ -43,11 +44,20 @@ def exec_in(
 
 
 def run(argv: list[str]) -> str:
-    """Run a `docker run` argv (e.g. -d); return its stdout."""
+    """Run a docker argv (`docker run -d`, `create`, `cp`, `start`, ...); return its stdout."""
     r = subprocess.run(argv, check=False, capture_output=True, text=True)
     if r.returncode:
         raise Error(f"{' '.join(argv)} failed: {r.stderr.strip()}")
     return r.stdout
+
+
+def logs(container: str) -> str:
+    """The end of the container's output (stdout and stderr), for an error message."""
+    r = subprocess.run(
+        ["docker", "logs", "--tail", str(LOG_LINES), container],
+        check=False, capture_output=True, text=True,
+    )  # fmt: skip
+    return (r.stdout + r.stderr).strip()
 
 
 def remove(container: str) -> None:

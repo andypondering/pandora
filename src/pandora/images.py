@@ -95,15 +95,13 @@ def build_project(project: Project) -> str:
 
 
 def firewall_build_argv() -> list[str]:
-    """`docker build` of the firewall image (Dockerfile on stdin); --pull for Debian's updates."""
-    return ["docker", "build", "--pull", "-t", FIREWALL_TAG, "-"]
+    """`docker build` of the firewall image from its dir; --pull for Debian's updates."""
+    context = data_dir() / "images" / "firewall"
+    return ["docker", "build", "--pull", "-t", FIREWALL_TAG, str(context)]
 
 
 def build_firewall() -> str:
-    docker.build(
-        firewall_build_argv(),
-        (data_dir() / "images" / "firewall" / "Dockerfile").read_text(),
-    )
+    docker.build(firewall_build_argv())
     return FIREWALL_TAG
 
 
