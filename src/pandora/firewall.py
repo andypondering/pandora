@@ -139,29 +139,36 @@ def ruleset(addresses: Iterable[str]) -> str:
     )
 
 
-def create_argv(project: Project, image: str) -> list[str]:
+def create_argv(
+    project: Project, image: str, image_id: str, allowlist: Iterable[str]
+) -> list[str]:
     """`docker create` of the firewall container on Docker's default bridge; only it has
-    NET_ADMIN."""
-    return [
+    NET_ADMIN. Its config hash covers allowlist (composed) as well as image_id."""
+    argv = [
         "docker", "create", "--name", project.firewall,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
         "--label", "pandora.role=firewall",
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
         "--security-opt", "no-new-privileges", "--init",
-        image,
     ]  # fmt: skip
+    # the entries, not their resolved addresses: a CDN's rotation must not force a recreate
+    return [*argv, *docker.hash_label([*argv, image], image_id, *allowlist), image]
 
 
-def start(project: Project, allowlist: Iterable[str], image: str) -> None:
-    """Create the firewall container with the ruleset for allowlist (composed) in it, start
-    it and check what its entrypoint loaded; on any failure, remove the container."""
+def start(
+    project: Project, allowlist: Iterable[str], image: str, image_id: str
+) -> None:
+    """Create the firewall container from image (ID image_id) with the ruleset for allowlist
+    (composed) in it, start it and check what its entrypoint loaded; on any failure, remove
+    the container."""
+    allowlist = list(allowlist)
     rules = project.state_dir / "firewall.nft"
     text = ruleset(
         allowed_addresses(allowlist)
     )  # before the container: nothing to clean up
     rules.parent.mkdir(parents=True, exist_ok=True)
     rules.write_text(text)
-    docker.run(create_argv(project, image))
+    docker.run(create_argv(project, image, image_id, allowlist))
     try:
         docker.run(["docker", "cp", str(rules), f"{project.firewall}:{RULES}"])
         docker.run(["docker", "start", project.firewall])

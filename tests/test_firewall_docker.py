@@ -50,7 +50,7 @@ def fw(tmp_path, fw_image):
     """A started firewall allowing github.com, with a probe joined to its netns (as the
     agent's, at p.container); both removed after."""
     p = make_project(tmp_path)
-    firewall.start(p, ["github.com"], fw_image)
+    firewall.start(p, ["github.com"], fw_image, docker.image_id(fw_image))
     sh("docker", "run", "-d", "--name", p.container, f"--network=container:{p.firewall}",
        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
        PROBE_IMAGE, "sleep", "infinity")  # fmt: skip
@@ -123,7 +123,7 @@ def test_plain_docker_start_reloads_the_rules(fw):
 
 def test_firewall_without_its_ruleset_exits(tmp_path, fw_image):
     p = make_project(tmp_path)
-    sh(*firewall.create_argv(p, fw_image))
+    sh(*firewall.create_argv(p, fw_image, docker.image_id(fw_image), []))
     try:
         sh("docker", "start", p.firewall)
         sh("docker", "wait", p.firewall)

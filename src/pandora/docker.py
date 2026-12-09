@@ -1,9 +1,11 @@
 """The docker CLI, as Pandora calls it: inspecting objects, running and removing containers,
-running commands in a container and building images.
+running commands in a container and building images; the config-hash label of what a
+container was created from.
 
 Every docker call goes through here, so tests can stand a fake `docker` on PATH.
 """
 
+import hashlib
 import json
 import subprocess
 
@@ -14,6 +16,20 @@ LOG_LINES = 10  # of an exited container's output, in its error
 PROJECT_LABEL = (
     "pandora.project"  # the main worktree's path; decides which project owns it
 )
+CONFIG_HASH_LABEL = (
+    "pandora.config-hash"  # what a container was created from: see config_hash
+)
+
+
+def config_hash(argv: list[str], *inputs: str) -> str:
+    """sha256 of a create argv (without this label) and what else decides the container, such
+    as its image ID; `up` recreates a container whose label differs."""
+    return hashlib.sha256(json.dumps([argv, *inputs]).encode()).hexdigest()
+
+
+def hash_label(argv: list[str], *inputs: str) -> list[str]:
+    """The config-hash label options for argv and inputs (see config_hash)."""
+    return ["--label", f"{CONFIG_HASH_LABEL}={config_hash(argv, *inputs)}"]
 
 
 def inspect_container(name: str) -> dict | None:
@@ -24,6 +40,11 @@ def inspect_container(name: str) -> dict | None:
 def inspect_volume(name: str) -> dict | None:
     """The volume's inspect data, or None when there is no such volume."""
     return _inspect(["volume", "inspect", name])
+
+
+def image_id(image: str) -> str:
+    """The ID of a local image (a tag or an ID); refuses a missing one."""
+    return run(["docker", "image", "inspect", "-f", "{{.Id}}", image]).strip()
 
 
 def exec_in(

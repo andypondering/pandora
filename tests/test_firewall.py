@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pandora import Error, agents, firewall, images
+from pandora import Error, agents, docker, firewall, images
 from pandora.project import Project, project_key
 
 PRIVATE_V4 = "10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16"
@@ -268,14 +268,25 @@ def project() -> Project:
 
 def test_create_argv():
     p = project()
-    assert firewall.create_argv(p, "pandora-fw:1") == [
+    argv = [
         "docker", "create", "--name", p.firewall,
         "--label", f"pandora.project={p.main_worktree}",
         "--label", "pandora.role=firewall",
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
         "--security-opt", "no-new-privileges", "--init",
-        "pandora-fw:1",
     ]  # fmt: skip
+    # the allowlist as composed, not its addresses: a CDN's rotation forces no recreate
+    hashed = docker.config_hash([*argv, "pandora-fw:1"], "sha256:1", "github.com")
+    assert firewall.create_argv(p, "pandora-fw:1", "sha256:1", ["github.com"]) == [
+        *argv, "--label", f"pandora.config-hash={hashed}", "pandora-fw:1",
+    ]  # fmt: skip
+
+
+def test_create_argv_hash_changes_with_the_allowlist():
+    def argv(allowlist):
+        return firewall.create_argv(project(), "pandora-fw:1", "sha256:1", allowlist)
+
+    assert argv(["github.com"]) != argv(["github.com", "pypi.org"])
 
 
 def test_entrypoint_loads_the_copied_ruleset_then_logs_its_log_group():
@@ -330,11 +341,13 @@ def test_start_creates_copies_the_ruleset_in_starts_and_checks(
 ):
     fake = FakeDocker(monkeypatch)
     p = project_in(tmp_path)
-    firewall.start(p, ["api.github.com"], "pandora-fw:1")
+    firewall.start(p, ["api.github.com"], "pandora-fw:1", "sha256:1")
     rules = p.state_dir / "firewall.nft"
     assert rules.read_text() == firewall.ruleset(["140.82.121.6"])
     assert fake.calls == [
-        " ".join(firewall.create_argv(p, "pandora-fw:1")),
+        " ".join(
+            firewall.create_argv(p, "pandora-fw:1", "sha256:1", ["api.github.com"])
+        ),
         f"docker cp {rules} {p.firewall}:{firewall.RULES}",
         f"docker start {p.firewall}",
         "exec nft -j list ruleset",
@@ -345,7 +358,9 @@ def test_start_creates_copies_the_ruleset_in_starts_and_checks(
 def test_start_resolves_before_creating_the_container(monkeypatch, fake_dns, tmp_path):
     fake = FakeDocker(monkeypatch)
     with pytest.raises(Error, match="cannot resolve"):
-        firewall.start(project_in(tmp_path), ["nope.example.com"], "pandora-fw:1")
+        firewall.start(
+            project_in(tmp_path), ["nope.example.com"], "pandora-fw:1", "sha256:1"
+        )
     assert fake.calls == []
 
 
@@ -355,5 +370,5 @@ def test_start_removes_a_firewall_that_exits(monkeypatch, fake_dns, tmp_path):
     with pytest.raises(
         Error, match="the firewall exited: pandora-firewall: no nameserver"
     ):
-        firewall.start(p, [], "pandora-fw:1")
+        firewall.start(p, [], "pandora-fw:1", "sha256:1")
     assert fake.calls[-1] == f"remove {p.firewall}"
