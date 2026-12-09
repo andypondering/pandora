@@ -107,7 +107,7 @@ def ruleset(addresses: Iterable[str]) -> str:
             for family, version in (("ip", "v4"), ("ip6", "v6"))
             for proto in ("udp", "tcp")
         ),
-        # before the allowed sets: an allowlisted private address stays rejected (TODO)
+        # before the allowed sets: an allowlisted private address stays rejected
         f"ip daddr {{ {', '.join(PRIVATE_V4)} }} {REJECT}",
         f"ip6 daddr {{ {', '.join(PRIVATE_V6)} }} {REJECT}",
         "ip daddr @allowed_v4 accept",

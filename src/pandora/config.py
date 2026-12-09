@@ -206,7 +206,6 @@ def _check_top_keys(data: dict[str, Any], kind: Kind) -> None:
 
 
 def _team_refusal(what: str) -> str:
-    # TODO: a better explanation, possibly a threat-model write-up
     return (
         f"{what} is not allowed in the team config: the agent can change this file "
         "through commits you merge, and could use it to leak your secrets or host files; "

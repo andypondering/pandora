@@ -59,7 +59,6 @@ def build_base(variant: str, *, pull: bool = True) -> str:
 def ensure_base(project: Project) -> None:
     """Build the project Dockerfile's base when it is a missing Pandora base (no pull)."""
     # else docker build would look for it on Docker Hub
-    # TODO: devs build and push Pandora's images to a registry; users only pull them
     variant = _VARIANT_OF.get(_from_image(project))
     if variant and docker.inspect_image(_from_image(project)) is None:
         build_base(variant, pull=False)

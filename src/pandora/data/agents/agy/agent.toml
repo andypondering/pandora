@@ -8,6 +8,6 @@ AGY_CLI_DISABLE_AUTO_UPDATE = "true"
 # Per-project volumes `pandora-<key>-agy-<name>`; install.sh creates the mount points.
 [volumes]
 config = "/home/agent/.gemini"  # settings, sessions (antigravity-cli/brain/), customizations
-auth = "/home/agent/.config/antigravity" # NOTE: sign-in lands here with no keyring
-                                         # (empirical observation)
-                                         # the docs name only the keyring.
+# NOTE: with no keyring in the container, sign-in lands here (observed; agy's docs name
+# only the keyring)
+auth = "/home/agent/.config/antigravity"
