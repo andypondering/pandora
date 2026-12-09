@@ -1,6 +1,6 @@
 """The firewall's pure parts: what it allows, its nftables ruleset, and checks of what nft lists.
 
-The allowlist is pandora's base list (empty), each installed agent's and the merged config's.
+The allowlist is Pandora's base list (empty), each installed agent's and the merged config's.
 The ruleset is one `table inet pandora`: output allows loopback, replies, DNS to the
 firewall's nameservers and the allowed addresses, rejects private ranges (even allowlisted
 ones) and logs then rejects the rest; input and forward drop.
@@ -176,7 +176,7 @@ def start(project: Project, allowlist: Iterable[str], image: str) -> None:
 
 
 def _wait_loaded(container: str) -> dict[str, Any]:
-    """The ruleset listing once the entrypoint has loaded pandora's table (atomically)."""
+    """The ruleset listing once the entrypoint has loaded Pandora's table (atomically)."""
     for _ in range(LOAD_POLLS):
         state = docker.inspect_container(container)
         if not (state and state["State"]["Running"]):
@@ -195,7 +195,7 @@ def _list_ruleset(container: str) -> dict[str, Any]:
 
 
 def check_loaded(listing: dict[str, Any], nameservers: Iterable[str]) -> None:
-    """listing must hold only pandora's table: base chains that drop by default, and DNS sets
+    """listing must hold only Pandora's table: base chains that drop by default, and DNS sets
     holding exactly the nameservers."""
     objects = _objects(listing)
     if any(_table_of(o) != ("inet", TABLE) for o in objects):

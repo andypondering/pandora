@@ -1,7 +1,7 @@
 #!/bin/sh
 # pandora-install-agent <name> <version|latest>: run as root in a project Dockerfile.
 # Installs a shipped agent with its install.sh and records its name in /etc/pandora/agents,
-# where pandora learns which agents the built image holds.
+# where Pandora learns which agents the built image holds.
 set -eu
 [ $# -eq 2 ] || { echo "usage: pandora-install-agent <name> <version|latest>" >&2; exit 2; }
 case "$1" in

@@ -39,7 +39,7 @@ def test_main_worktree_from_its_top(tmp_path):
 
 def test_git_calls_are_hardened(tmp_path, git_calls):
     main = repo(tmp_path / "proj")
-    git_calls.clear()  # only pandora's own calls
+    git_calls.clear()  # only Pandora's own calls
     locate(main)
     assert git_calls and all(c[: len(HOST_GIT)] == list(HOST_GIT) for c in git_calls)
 

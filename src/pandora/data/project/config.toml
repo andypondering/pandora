@@ -1,4 +1,4 @@
-# pandora container config
+# Pandora container config
 
 [firewall]
 # Domains and IP addresses the agent may reach, added to the machine's and the agents' own.

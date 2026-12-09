@@ -1,4 +1,4 @@
-"""The docker CLI, as pandora calls it: inspecting objects, running and removing containers,
+"""The docker CLI, as Pandora calls it: inspecting objects, running and removing containers,
 running commands in a container and building images.
 
 Every docker call goes through here, so tests can stand a fake `docker` on PATH.

@@ -102,7 +102,7 @@ def test_agent_cannot_change_the_rules(fw):
 
 
 def test_entrypoint_refuses_a_ruleset_that_is_not_empty(fw):
-    # run it again: pandora's table is already loaded
+    # run it again: Pandora's table is already loaded
     r = sh("docker", "exec", fw.firewall, "pandora-firewall", check=False)
     assert r.returncode != 0 and "not empty" in r.stderr
 

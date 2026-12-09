@@ -1,4 +1,4 @@
-"""Tests for pandora's images: base and `-uid` builds, the project Dockerfile."""
+"""Tests for Pandora's images: base and `-uid` builds, the project Dockerfile."""
 
 from pathlib import Path
 

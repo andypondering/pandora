@@ -108,7 +108,7 @@ def seeded(host: Path) -> tuple[Project, Path]:
     return p, Path(os.environ["FAKE_DOCKER_STATE"]).parent / "volume" / "proj"
 
 
-# --- the host's pandora remote ---
+# --- the host's `pandora` remote ---
 
 
 def test_add_remote_writes_settings_once(env):

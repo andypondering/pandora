@@ -1,6 +1,6 @@
 # The `-uid` image: the project image with user `agent` at the host user's UID/GID, so files
 # in `rw` mounts get the host user as owner and its `0600` files are readable through `ro` ones.
-# pandora builds it as `pandora-<key>-uid`; no build context (Dockerfile on stdin).
+# Pandora builds it as `pandora-<key>-uid`; no build context (Dockerfile on stdin).
 # Ref devcontainers, with the same rules:
 # - another user has NEW_UID: no change;
 # - another group has NEW_GID: keep agent's old GID.

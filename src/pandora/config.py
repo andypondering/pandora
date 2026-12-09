@@ -1,6 +1,6 @@
 """Machine and project config: load, validate and merge.
 
-Machine config: `config.toml` in pandora's config dir, trusted and host only.
+Machine config: `config.toml` in Pandora's config dir, trusted and host only.
 Project config: `.pandora/config.toml`, team-shared; only allowlist and env.
 merge() unions the allowlists; the project's env overrides the machine's.
 A missing file gives the defaults; unknown keys are refused.
@@ -87,7 +87,7 @@ def merge(machine: MachineConfig, project: ProjectConfig) -> MachineConfig:
 
 def write_gitconfig(path: Path, main_worktree: Path, machine: MachineConfig) -> None:
     """Write the agent's git identity to path: user.name and user.email as host git
-    resolves them in main_worktree, unless pandora's [git] overrides them."""
+    resolves them in main_worktree, unless Pandora's [git] overrides them."""
     name = machine.git_name or _host_git_config(main_worktree, "user.name", "name")
     email = machine.git_email or _host_git_config(main_worktree, "user.email", "email")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,7 +113,7 @@ def _host_git_config(main_worktree: Path, key: str, override: str) -> str:
     if r.returncode or not value:  # an empty value fails later, at commit
         raise Error(
             f"{key} is not set in git for {main_worktree}; "
-            f"set it, or [git] {override} in pandora's config.toml"
+            f"set it, or [git] {override} in Pandora's config.toml"
         )
     return value
 

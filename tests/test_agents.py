@@ -1,4 +1,4 @@
-"""Tests for agent definitions: the shipped ones load and hold what pandora relies on."""
+"""Tests for agent definitions: the shipped ones load and hold what Pandora relies on."""
 
 import pytest
 

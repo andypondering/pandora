@@ -1,7 +1,7 @@
 #!/bin/sh
 # pandora-firewall: the firewall container's entrypoint, at every container start.
 # A stopped container's netns loses its rules, so a plain `docker start` must reload them:
-# refuse a netns that already has rules, then load the ruleset pandora copied in
+# refuse a netns that already has rules, then load the ruleset Pandora copied in
 # (firewall.py's RULES) with this start's resolv.conf nameservers added to its DNS sets, in
 # one transaction. Then log rejected packets (nflog group 1, firewall.py's LOG_GROUP): if the
 # reader dies, the container stops and the agent loses its network (fails closed).
@@ -15,7 +15,7 @@ fail() {
 }
 
 [ -f "$rules" ] || fail "no $rules"
-[ -z "$(nft list ruleset)" ] || fail "the ruleset is not empty before loading pandora's"
+[ -z "$(nft list ruleset)" ] || fail "the ruleset is not empty before loading Pandora's"
 v4='' v6=''
 while read -r key value _; do
   [ "$key" = nameserver ] || continue

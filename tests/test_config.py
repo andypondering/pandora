@@ -264,7 +264,7 @@ def test_gitconfig_from_host_identity(tmp_path, repo):
 def test_gitconfig_git_calls_are_hardened(tmp_path, repo, git_calls):
     git_set("--global", "user.name", "A")
     git_set("--global", "user.email", "a@b.c")
-    git_calls.clear()  # only pandora's own calls
+    git_calls.clear()  # only Pandora's own calls
     write_gitconfig(tmp_path / "gitconfig", repo, MachineConfig())
     assert git_calls and all(c[: len(HOST_GIT)] == list(HOST_GIT) for c in git_calls)
 

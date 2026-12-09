@@ -1,4 +1,4 @@
-"""Project identity: which main worktree pandora serves, and the names derived from it.
+"""Project identity: which main worktree Pandora serves, and the names derived from it.
 
 A project is a git repo's main worktree; its linked worktrees, anywhere on the host,
 share its containers and clone. The project key `<dir>-<hash>` names the containers, the
@@ -20,7 +20,7 @@ from pandora import HOST_GIT, Error
 @dataclass(frozen=True)
 class Project:
     main_worktree: Path
-    here: Path  # the worktree pandora was run in: the main one or a linked one
+    here: Path  # the worktree Pandora was run in: the main one or a linked one
     key: str
     state_dir: Path
 
@@ -75,7 +75,7 @@ def project_key(main_worktree: Path) -> str:
 
 
 def state_home() -> Path:
-    """pandora's host state dir; a relative $XDG_STATE_HOME is ignored, per XDG spec."""
+    """Pandora's host state dir; a relative $XDG_STATE_HOME is ignored, per XDG spec."""
     xdg = os.environ.get("XDG_STATE_HOME", "")
     base = Path(xdg) if os.path.isabs(xdg) else Path.home() / ".local" / "state"
     return base / "pandora"

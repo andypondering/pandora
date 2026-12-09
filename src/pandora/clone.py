@@ -62,7 +62,7 @@ def transport(project: Project) -> Callable[[Project, str], list[str]]:
 def add_remote(project: Project) -> None:
     """Add the `pandora` remote to the host repo; refuse one that points elsewhere."""
     if shutil.which(HELPER) is None:
-        raise Error(f"{HELPER} is not on PATH; install it next to pandora (see README)")
+        raise Error(f"{HELPER} is not on PATH; install it next to `pandora` (see README)")
     url = dict(remote_settings(project))[f"remote.{REMOTE}.url"]
     current = _host_git(project, "config", "--get", f"remote.{REMOTE}.url", check=False)
     if current == url:
@@ -70,7 +70,7 @@ def add_remote(project: Project) -> None:
     if current:
         raise Error(
             f"remote {REMOTE!r} already exists in {project.main_worktree} with URL {current}; "
-            f"rename or remove it, pandora needs it for {url}"
+            f"rename or remove it, Pandora needs it for {url}"
         )
     for key, value in remote_settings(project):
         _host_git(project, "config", "--add", key, value)
@@ -146,7 +146,7 @@ def _check_owner(project: Project, kind: str, labels: dict | None) -> None:
     owner = (labels or {}).get(docker.PROJECT_LABEL)
     if owner != str(project.main_worktree):
         raise Error(
-            f"{kind} {getattr(project, kind)} belongs to {owner or 'no pandora project'}, "
+            f"{kind} {getattr(project, kind)} belongs to {owner or 'no Pandora project'}, "
             f"not {project.main_worktree}"
         )
 

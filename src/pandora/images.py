@@ -1,4 +1,4 @@
-"""pandora's images: the base images, the project Dockerfile, the `-uid` and firewall images.
+"""Pandora's images: the base images, the project Dockerfile, the `-uid` and firewall images.
 
 Base images `pandora:1-debian` (= `pandora:1`) and `pandora:1-arch`
 build from the package's `data/` dir.

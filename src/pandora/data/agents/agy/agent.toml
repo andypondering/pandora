@@ -1,4 +1,4 @@
-# agy, Google's Antigravity CLI: how pandora installs and runs it.
+# agy, Google's Antigravity CLI: how Pandora installs and runs it.
 command = "agy"
 skip_permissions = "--dangerously-skip-permissions"
 

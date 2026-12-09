@@ -1,5 +1,5 @@
-# pandora's firewall image `pandora-fw:1`: owns the agent's network namespace and its rules.
-# Nothing here comes from a project. pandora copies the ruleset in before the first start;
+# Pandora's firewall image `pandora-fw:1`: owns the agent's network namespace and its rules.
+# Nothing here comes from a project. Pandora copies the ruleset in before the first start;
 # the entrypoint loads it at every start, then runs the blocked-packet log reader.
 # Built with this dir as context.
 # debian:13-slim, as pandora:1: Docker stores the shared base layer once, and nft (whose

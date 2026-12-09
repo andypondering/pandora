@@ -1,5 +1,5 @@
 # Project
-pandora - run coding agents YOLO in a firewalled devcontainer.
+Pandora - run coding agents YOLO in a firewalled devcontainer.
 
 # Stack
 - Python >= 3.11

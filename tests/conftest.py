@@ -1,4 +1,4 @@
-"""Shared fixtures: recording the git commands pandora runs on the host; the default base image."""
+"""Shared fixtures: recording the git commands Pandora runs on the host; the default base image."""
 
 import subprocess
 
