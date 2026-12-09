@@ -1,4 +1,6 @@
-"""Docker tests for `up` and `down`: real images, firewall, agent container, clone and helper.
+"""Docker tests for the lifecycle (`up`, `down`, `start`, `stop`, the agent command's
+`ensure_running`) and the pass-through commands: real images, firewall, agent container,
+clone and helper.
 
 Docker tests are slow: `uv run pytest -m docker` to run these.
 The project image is the default base image with no agents.
@@ -7,11 +9,12 @@ The project image is the default base image with no agents.
 import dataclasses
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from pandora import containers, docker, images
+from pandora import Error, containers, docker, images, passthrough
 from pandora.config import Config
 from pandora.project import Project, locate
 
@@ -78,6 +81,18 @@ def down(p: Project, *, volumes=False) -> list[str]:
     return asked
 
 
+def asking(answer=True) -> tuple[list[str], list[str], dict]:
+    """asked, said, and the ask/say keywords that record into them."""
+    asked: list[str] = []
+    said: list[str] = []
+
+    def ask(question):
+        asked.append(question)
+        return answer
+
+    return asked, said, {"ask": ask, "say": said.append}
+
+
 def in_clone(p: Project, *args: str) -> str:
     return sh("docker", "exec", "-u", "agent", p.container,
               "git", "-C", p.workspace, *args)  # fmt: skip
@@ -90,6 +105,10 @@ def agent_commit(p: Project, msg: str) -> None:
 def running(container: str) -> bool:
     out = sh("docker", "inspect", "-f", "{{.State.Running}}", container, check=False)
     return out == "true"
+
+
+def container_id(container: str) -> str:
+    return sh("docker", "inspect", "-f", "{{.Id}}", container)
 
 
 def interfaces(container: str) -> set[str]:
@@ -162,3 +181,118 @@ def test_down_keeps_volumes_and_down_volumes_removes_them(project):
     asked = down(p, volumes=True)
     assert len(asked) == 1 and p.volume in asked[0]
     assert docker.inspect_volume(p.volume) is None
+
+
+# start, stop, restart: the containers as they are, kept
+
+
+def test_stop_then_start_keeps_the_containers_and_the_clone(project):
+    p = project
+    up(p)
+    agent_commit(p, "agent")
+    ids = {c: container_id(c) for c in (p.container, p.firewall)}
+
+    _, said, kw = asking()
+    containers.stop(p, **kw)
+    assert said == [f"stop {p.container}", f"stop {p.firewall}"]  # the agent first
+    assert not running(p.container) and not running(p.firewall)
+
+    _, said, kw = asking()
+    containers.start(p, **kw)
+    assert said == ["start firewall", "start agent"]
+    assert running(p.firewall) and running(p.container)
+    assert {c: container_id(c) for c in ids} == ids  # not recreated
+    assert "eth0" in interfaces(p.container)
+    assert in_clone(p, "log", "-1", "--format=%s") == "agent"
+
+
+def test_restart_is_stop_then_start(project):
+    p = project
+    up(p)
+    for step in (containers.stop, containers.start):  # as the CLI's restart
+        step(p, **asking()[2])
+    assert running(p.firewall) and running(p.container)
+    assert "eth0" in interfaces(p.container)
+
+
+def test_stop_and_start_on_stopped_and_missing_containers(project):
+    p = project
+    _, said, kw = asking()
+    containers.stop(p, **kw)  # missing: nothing to do
+    assert said == []
+    with pytest.raises(Error, match="not created: run `pandora up`"):
+        containers.start(p, **asking()[2])
+
+
+# the agent command: ensure_running on missing, stopped and running containers
+
+
+def test_ensure_running_creates_missing_containers(project):
+    p = project
+    containers.ensure_running(p, CONFIG, **asking()[2])
+    assert running(p.firewall) and running(p.container)
+    assert in_clone(p, "rev-parse", "origin/main") == git(
+        p.main_worktree, "rev-parse", "main"
+    )
+
+
+def test_ensure_running_starts_stopped_containers_without_a_change_check(project):
+    p = project
+    up(p)
+    sh("docker", "stop", "-t", "1", p.container, p.firewall)
+    changed = dataclasses.replace(CONFIG, env=("PANDORA_TEST=1",))
+    asked, said, kw = asking()
+    containers.ensure_running(p, changed, **kw)
+    assert asked == [] and said == ["start firewall", "start agent"]
+    assert "PANDORA_TEST" not in sh("docker", "exec", p.container, "env")  # up's job
+
+
+def test_ensure_running_leaves_running_containers(project):
+    p = project
+    up(p)
+    asked, said, kw = asking()
+    containers.ensure_running(p, CONFIG, **kw)
+    assert asked == [] and said == []
+
+
+def test_an_agent_not_in_the_image_is_refused(project):
+    p = project
+    up(p)
+    with pytest.raises(Error, match="agy is not installed in the project image"):
+        containers.check_installed(p, "agy")
+
+
+# pass-through: cp ownership, the blocked log
+
+
+def test_cp_in_keeps_the_host_owner_which_is_agent(project, tmp_path):
+    p = project
+    up(p)
+    src = tmp_path / "note.txt"
+    src.write_text("hi")
+    sh(*passthrough.cp_argv(p, [str(src), ":/tmp/note.txt"]))
+    owner = sh("docker", "exec", p.container, "stat", "-c", "%U:%G", "/tmp/note.txt")
+    assert owner == "agent:agent"
+    sh(
+        "docker",
+        "exec",
+        "-u",
+        "agent",
+        p.container,
+        "sh",
+        "-c",
+        "echo x >> /tmp/note.txt",
+    )
+
+
+def test_blocked_shows_a_blocked_syn(project):
+    p = project
+    up(p)
+    sh("docker", "exec", p.container, "curl", "-s", "-m", "3", "https://example.com",
+       check=False)  # fmt: skip
+    for _ in range(50):  # the log reader writes a moment after the reject
+        log = sh(*passthrough.blocked_argv(p, follow=False, lines=None))
+        if ".443: Flags [S]" in log:
+            break
+        time.sleep(0.1)
+    assert ".443: Flags [S]" in log
