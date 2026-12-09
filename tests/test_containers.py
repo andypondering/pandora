@@ -46,7 +46,7 @@ def test_agent_create_argv():
         "--label", "pandora.role=agent",
         "--network", f"container:{p.firewall}",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--init",
-        "-u", "agent", "-w", p.workspace,
+        "-u", "agent",
         "--mount", f"type=volume,src={p.volume},dst=/workspaces",
         "--mount", f"type=bind,src={p.state_dir}/gitconfig,dst=/home/agent/.gitconfig,readonly",
         "--mount", "type=bind,src=/home/u/.ssh/known_hosts,dst=/home/agent/.ssh/known_hosts,readonly",

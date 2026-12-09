@@ -23,7 +23,7 @@ def test_uid_image_name():
 def test_uid_build_argv():
     p = project()
     assert uid_build_argv(p, (1001, 1002)) == [
-        "docker", "build", "-t", p.uid_image,
+        "docker", "build", "--provenance=false", "-t", p.uid_image,
         "--build-arg", f"BASE_IMAGE={p.image}",
         "--build-arg", "NEW_UID=1001",
         "--build-arg", "NEW_GID=1002",
@@ -75,7 +75,7 @@ def test_uid_dockerfile_ships_as_package_data():
 def test_base_build_argv(variant, tags):
     data = images.data_dir()
     assert images.base_build_argv(variant) == [
-        "docker", "build", "--pull", *tags,
+        "docker", "build", "--provenance=false", "--pull", *tags,
         "-f", str(data / "images" / variant / "Dockerfile"), str(data),
     ]  # fmt: skip
 
@@ -140,7 +140,7 @@ def test_project_build_argv(tmp_path):
     p = project_with_dockerfile(tmp_path)
     ctx = p.main_worktree / ".pandora"
     assert images.project_build_argv(p) == [  # no --build-arg: the Dockerfile's ARGs rule
-        "docker", "build", "-t", p.image,
+        "docker", "build", "--provenance=false", "-t", p.image,
         "--label", f"pandora.project={p.main_worktree}",
         "-f", str(ctx / "Dockerfile"), str(ctx),
     ]  # fmt: skip
@@ -169,7 +169,7 @@ def test_build_project_then_uid_image(tmp_path, monkeypatch):
 def test_firewall_build_argv():
     d = images.data_dir() / "images" / "firewall"
     assert images.firewall_build_argv() == [  # its dir is the context: the entrypoint script
-        "docker", "build", "--pull", "-t", "pandora-fw:1", str(d),
+        "docker", "build", "--provenance=false", "--pull", "-t", "pandora-fw:1", str(d),
     ]  # fmt: skip
 
 

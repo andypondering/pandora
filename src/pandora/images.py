@@ -22,6 +22,10 @@ BASE_IDS = (1000, 1000)  # agent's UID/GID in the base images
 BASE_TAGS = {"debian": "pandora:1-debian", "arch": "pandora:1-arch"}
 DEFAULT_VARIANT, DEFAULT_TAG = "debian", "pandora:1"
 FIREWALL_TAG = "pandora-fw:1"
+# WARN: keep --provenance=false while building with BuildKit. On the containerd image store
+# its default provenance attestation holds the build time, so every rebuild gets a new image
+# ID, and up (which compares IDs) recreates unchanged agents.
+BUILD = ["docker", "build", "--provenance=false"]
 _VARIANT_OF = {DEFAULT_TAG: DEFAULT_VARIANT} | {t: v for v, t in BASE_TAGS.items()}
 
 
@@ -40,7 +44,7 @@ def base_build_argv(variant: str, *, pull: bool = True) -> list[str]:
     tags = [DEFAULT_TAG] if variant == DEFAULT_VARIANT else []
     tags.append(BASE_TAGS[variant])
     return [
-        "docker", "build", *(["--pull"] if pull else []),
+        *BUILD, *(["--pull"] if pull else []),
         *(a for t in tags for a in ("-t", t)),
         "-f", str(data / "images" / variant / "Dockerfile"), str(data),
     ]  # fmt: skip
@@ -108,7 +112,7 @@ def project_build_argv(project: Project) -> list[str]:
     if not dockerfile.is_file():
         raise Error(f"no {dockerfile}")
     return [
-        "docker", "build", "-t", project.image,
+        *BUILD, "-t", project.image,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
         "-f", str(dockerfile), str(ctx),
     ]  # fmt: skip
@@ -124,8 +128,7 @@ def firewall_build_argv(*, pull: bool = True) -> list[str]:
     """`docker build` of the firewall image from its dir; pull for Debian's updates."""
     context = data_dir() / "images" / "firewall"
     return [
-        "docker",
-        "build",
+        *BUILD,
         *(["--pull"] if pull else []),
         "-t",
         FIREWALL_TAG,
@@ -160,7 +163,7 @@ def uid_build_argv(project: Project, ids: tuple[int, int]) -> list[str] | None:
         return None
     uid, gid = ids
     return [
-        "docker", "build", "-t", project.uid_image,
+        *BUILD, "-t", project.uid_image,
         "--build-arg", f"BASE_IMAGE={project.image}",
         "--build-arg", f"NEW_UID={uid}",
         "--build-arg", f"NEW_GID={gid}",

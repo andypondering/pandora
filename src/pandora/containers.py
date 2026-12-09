@@ -38,7 +38,9 @@ def agent_create_argv(
         "--label", "pandora.role=agent",
         "--network", f"container:{project.firewall}",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--init",
-        "-u", USER, "-w", project.workspace,
+        # no -w: docker would make the missing clone dir root-owned, and the seed would fail;
+        # execs pass -w
+        "-u", USER,
         *_mounts(project, installed, config.mounts),
         *_env(installed, config.env),
     ]  # fmt: skip
