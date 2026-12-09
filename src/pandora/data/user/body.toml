@@ -1,0 +1,22 @@
+# Host files for the agent container: `docker run --mount` values. The agent can change a
+# mount that is not readonly.
+# mounts = ["type=bind,src=~/x,dst=/opt/x,readonly"]
+
+# Environment variables for the agent container: KEY=value, or KEY for this host's value.
+# env = ["KEY=value", "KEY"]
+# Your env comes after each agent definition's own, so it wins.
+{agents_env}
+# Env files for the agent container: `docker run --env-file` values.
+# env_file = ["~/.config/pandora/agent.env"]
+
+# Domains and IP addresses the agent may reach, added to the others'.
+# [firewall]
+# allowlist = [
+#     "example.com",
+{agents_firewall}# ]
+
+# The agent's git identity. Default: host git's user.name and user.email in the project.
+# [git]
+# name = "Your Name (agent)"
+# email = "you@example.com"
+{agent_sections}

@@ -1,5 +1,7 @@
 """Tests for agent definitions: the shipped ones load and hold what Pandora relies on."""
 
+import re
+
 import pytest
 
 from pandora import Error, agents, config
@@ -35,6 +37,31 @@ def test_shipped_definitions_are_well_formed(name):
     a = agents.load(name)
     assert all(p.startswith("/home/agent/") for p in a.volumes.values())
     assert agents.install_script(name).read_text().startswith("#!/bin/sh")
+
+
+@pytest.mark.parametrize("name", agents.names())
+@pytest.mark.parametrize("part", ["env", "firewall", "section"])
+def test_shipped_config_snippets_load_uncommented(tmp_path, name, part):
+    """A snippet's example lines (`# key = ...`, `# [table]`, allowlist entries `#     "x",`)
+    load in the machine config."""
+    snippet = agents.config_snippet(name, part)
+    example = re.compile(r"# (\[[\w-]+\](?: +#.*)?|[\w-]+ = .*|    \".*)")
+    lines = [m[1] for m in map(example.fullmatch, snippet.splitlines()) if m]
+    assert lines, f"{name}'s config-{part}.toml has no example line"
+    if (
+        part == "firewall"
+    ):  # entries of the template's allowlist, safe to uncomment whole
+        whole = [
+            line.removeprefix("#").removeprefix(" ") for line in snippet.splitlines()
+        ]
+        lines = ["[firewall]", "allowlist = [", *whole, "]"]
+    path = tmp_path / "config.toml"
+    path.write_text("\n".join(lines) + "\n")
+    config.load_file(path, "machine", {"HOME": "/h"}, tmp_path)
+
+
+def test_missing_config_snippet_is_empty():
+    assert agents.config_snippet("no-such-agent", "env") == ""
 
 
 def test_unknown_agent_is_refused():

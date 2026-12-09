@@ -9,7 +9,7 @@ passes ARGS to the agent untouched.
 import argparse
 import os
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TextIO
 
@@ -43,6 +43,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="env file for this agent run only (before the agent's name)",
     )  # fmt: skip
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    sub.add_parser(
+        "init", help="write the project's and Pandora's config files when missing"
+    ).set_defaults(run=_init)
 
     up = sub.add_parser(
         "up", help="build, create, start or recreate the containers; seed the clone"
@@ -185,6 +189,43 @@ def _say(message: str) -> None:
 
 def _ask(args: argparse.Namespace) -> Callable[[str], bool]:
     return asker(force=args.force, stdin=sys.stdin, stderr=sys.stderr)
+
+
+def _init(args: argparse.Namespace) -> None:
+    init_files(project.locate(Path.cwd()).main_worktree, os.environ, _say)
+
+
+def init_files(
+    main_worktree: Path, env: Mapping[str, str], say: Callable[[str], None]
+) -> None:
+    """Write each missing config file, the machine's first: it holds the Dockerfile's
+    base_image and agents. Says what it wrote and skipped."""
+    machine = config.config_dir(env) / "config.toml"
+    if not machine.exists():
+        _write(machine, config.machine_template())
+        say(
+            f"wrote Pandora's machine config {machine} (base_image and agents for init)"
+        )
+    cfg = config.load_file(machine, "machine", env, main_worktree)
+    dockerfile = images.project_dockerfile(cfg.base_image, cfg.agents)
+    pandora = main_worktree / ".pandora"
+    for name, text in (
+        ("Dockerfile", dockerfile),
+        ("config.toml", config.project_template()),
+        ("config.local.toml", config.local_template()),
+        (".gitignore", f"{config.LOCAL_FILE.name}\n"),
+    ):
+        path = pandora / name
+        if path.exists():
+            say(f"skipped {path} (exists)")
+            continue
+        _write(path, text)
+        say(f"wrote {path}")
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
 
 
 def _up(args: argparse.Namespace) -> None:

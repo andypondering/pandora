@@ -27,6 +27,14 @@ MAIN = Path("/repo")  # the main worktree relative paths resolve from
 def fake_agent(monkeypatch):
     """A test-only agent, so agent keys are tested without real agent definitions."""
     monkeypatch.setattr(config, "KNOWN_AGENTS", ("fake",))
+    monkeypatch.setattr(config.agents, "config_snippet", lambda n, part: SNIPPETS[part])
+
+
+SNIPPETS = {  # the fake agent's config-<part>.toml
+    "env": '# fake: let it update itself\n# env = ["FAKE_UPDATE=on"]\n',
+    "firewall": '#     "fake.example",  # fake: updates\n',
+    "section": "# [fake]\n# skip_permissions = false  # fake's own note\n",
+}
 
 
 def write(tmp_path: Path, text: str) -> Path:
@@ -484,3 +492,78 @@ def test_project_template_env_example(tmp_path):
         '# env = ["KEY=value"]', 'env = ["KEY=value"]'
     )
     assert load_team(tmp_path, text).env == ("KEY=value",)
+
+
+# The machine and local templates `init` writes
+
+
+def uncomment(text: str, line: str) -> str:
+    assert f"# {line}\n" in text
+    return text.replace(f"# {line}\n", f"{line}\n")
+
+
+def test_machine_template_loads_as_defaults(tmp_path):
+    assert load_text(tmp_path, config.machine_template()) == Config()
+
+
+def test_machine_template_lists_valid_agents():
+    assert '# agents = ["fake"]\nagents = []\n' in config.machine_template()
+
+
+def test_local_template_loads_as_empty(tmp_path):
+    assert load_text(tmp_path, config.local_template(), "local") == Config()
+
+
+def test_local_template_has_no_machine_only_key():
+    assert "base_image" not in config.local_template()
+    assert "agents =" not in config.local_template()
+
+
+@pytest.mark.parametrize("kind", ["machine", "local"])
+def test_user_template_examples_load(tmp_path, kind):
+    text = config.machine_template() if kind == "machine" else config.local_template()
+    for line in (
+        'mounts = ["type=bind,src=~/x,dst=/opt/x,readonly"]',
+        'env = ["KEY=value", "KEY"]',
+        'env_file = ["~/.config/pandora/agent.env"]',
+        "[fake]",
+        "skip_permissions = false  # fake's own note",
+    ):
+        text = uncomment(text, line)
+    cfg = load_text(tmp_path, text, kind)
+    assert cfg.mounts == ("type=bind,src=/home/u/x,dst=/opt/x,readonly",)
+    assert cfg.env == ("KEY=value", "KEY")
+    assert cfg.env_file == (Path("/home/u/.config/pandora/agent.env"),)
+    assert cfg.agent_settings("fake") == AgentSettings(skip_permissions=False)
+
+
+@pytest.mark.parametrize("kind", ["machine", "local"])
+def test_user_template_firewall_and_git_examples_load(tmp_path, kind):
+    text = config.machine_template() if kind == "machine" else config.local_template()
+    for line in ("[firewall]", "allowlist = [", '    "example.com",', "]", "[git]",
+                 'name = "Your Name (agent)"', 'email = "you@example.com"'):  # fmt: skip
+        text = uncomment(text, line)
+    cfg = load_text(tmp_path, text, kind)
+    assert cfg.allowlist == ("example.com",)
+    assert (cfg.git_name, cfg.git_email) == ("Your Name (agent)", "you@example.com")
+
+
+def test_user_template_agent_allowlist_entries_load(tmp_path):
+    text = config.local_template()
+    for line in (
+        "[firewall]",
+        "allowlist = [",
+        '    "fake.example",  # fake: updates',
+        "]",
+    ):
+        text = uncomment(text, line)
+    assert load_text(tmp_path, text, "local").allowlist == ("fake.example",)
+
+
+@pytest.mark.parametrize("template", ["machine_template", "local_template"])
+def test_user_templates_paste_agent_snippets(template):
+    text = getattr(config, template)()
+    assert '# env = ["KEY=value", "KEY"]\n' in text
+    assert text.index(SNIPPETS["env"]) < text.index("# env_file")  # top level
+    assert f'#     "example.com",\n{SNIPPETS["firewall"]}# ]\n' in text  # list entries
+    assert text.endswith("\n\n" + SNIPPETS["section"])  # after every other table

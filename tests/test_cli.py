@@ -299,3 +299,86 @@ def test_config_text_before_a_build():
         "installed agents: unknown (the project image is not built)"
         in text.splitlines()
     )
+
+
+# init
+
+
+@pytest.fixture
+def fresh(tmp_path, monkeypatch) -> tuple[Path, dict[str, str]]:
+    """A new repo with an isolated git config, and an env with no machine config yet."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "host-gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    main = tmp_path / "proj"
+    subprocess.run(["git", "init", "-q", str(main)], check=True)
+    return main, {"HOME": str(tmp_path), "PANDORA_CONFIG_DIR": str(tmp_path / "m")}
+
+
+def run_init(main: Path, env: dict[str, str]) -> list[str]:
+    said: list[str] = []
+    cli.init_files(main, env, said.append)
+    return said
+
+
+def test_init_writes_every_file(fresh):
+    main, env = fresh
+    machine = Path(env["PANDORA_CONFIG_DIR"]) / "config.toml"
+    said = run_init(main, env)
+    assert machine.read_text() == config.machine_template()
+    pandora = main / ".pandora"
+    assert (pandora / "Dockerfile").read_text().startswith("FROM pandora:1\n")
+    assert (pandora / "config.toml").read_text() == config.project_template()
+    assert (pandora / "config.local.toml").read_text() == config.local_template()
+    assert (pandora / ".gitignore").read_text() == "config.local.toml\n"
+    assert said == [
+        f"wrote Pandora's machine config {machine} (base_image and agents for init)",
+        *(f"wrote {pandora / n}"
+          for n in ("Dockerfile", "config.toml", "config.local.toml", ".gitignore")),
+    ]  # fmt: skip
+
+
+def test_init_result_loads(fresh):
+    main, env = fresh
+    run_init(main, env)
+    assert config.load(main, env) == config.Config()  # the local file is gitignored
+
+
+def test_init_uses_machine_base_image_and_agents(fresh):
+    main, env = fresh
+    machine = Path(env["PANDORA_CONFIG_DIR"])
+    machine.mkdir()
+    (machine / "config.toml").write_text(
+        'base_image = "pandora:1-arch"\nagents = ["agy"]'
+    )
+    said = run_init(main, env)
+    text = (main / ".pandora" / "Dockerfile").read_text()
+    assert text.startswith("FROM pandora:1-arch\n")
+    assert '\nRUN pandora-install-agent agy "$PANDORA_AGENT_AGY_VERSION"\n' in text
+    assert not any("machine config" in s for s in said)  # an existing one goes unnamed
+
+
+def test_init_skips_existing_files(fresh):
+    main, env = fresh
+    (main / ".pandora").mkdir()
+    (main / ".pandora" / "Dockerfile").write_text("FROM mine\n")
+    said = run_init(main, env)
+    assert (main / ".pandora" / "Dockerfile").read_text() == "FROM mine\n"
+    assert f"skipped {main / '.pandora' / 'Dockerfile'} (exists)" in said
+
+
+def test_init_refuses_a_bad_machine_config_before_writing(fresh):
+    main, env = fresh
+    machine = Path(env["PANDORA_CONFIG_DIR"])
+    machine.mkdir()
+    (machine / "config.toml").write_text("nope = 1")
+    with pytest.raises(Error, match="unknown key nope"):
+        run_init(main, env)
+    assert not (main / ".pandora").exists()
+
+
+def test_init_command(monkeypatch, capsys):
+    got = []
+    monkeypatch.setattr(project, "locate", lambda cwd: PROJECT)
+    monkeypatch.setattr(cli, "init_files", lambda main, env, say: got.append(main))
+    assert main(["init"]) == 0
+    assert got == [PROJECT.main_worktree]

@@ -327,6 +327,32 @@ def _expand(value: str, env: Mapping[str, str], what: str) -> str:
     return expanded
 
 
+def machine_template() -> str:
+    """The machine config `init` writes when missing: the valid agents, the rest commented."""
+    valid = ", ".join(f'"{a}"' for a in KNOWN_AGENTS)
+    return _template("machine.toml").format(valid=valid, body=_user_body())
+
+
+def local_template() -> str:
+    """The `.pandora/config.local.toml` `init` writes: every key commented out."""
+    return _template("local.toml").format(body=_user_body())
+
+
+def _user_body() -> str:
+    """The keys the machine and local files share, commented, with each agent's snippets."""
+    env = "".join(agents.config_snippet(a, "env") for a in KNOWN_AGENTS)
+    firewall = "".join(agents.config_snippet(a, "firewall") for a in KNOWN_AGENTS)
+    sections = "".join(f"\n{agents.config_snippet(a, 'section')}" for a in KNOWN_AGENTS)
+    body = _template("body.toml").format(
+        agents_env=env, agents_firewall=firewall, agent_sections=sections
+    )
+    return body.rstrip("\n")  # the including template ends the file
+
+
+def _template(name: str) -> str:
+    return (files("pandora") / "data" / "user" / name).read_text()
+
+
 def project_template() -> str:
     """The `.pandora/config.toml` `init` writes: allows nothing, a GitHub example commented out."""
     return (files("pandora") / "data" / "project" / "config.toml").read_text()

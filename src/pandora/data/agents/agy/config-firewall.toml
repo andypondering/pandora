@@ -1,0 +1,6 @@
+#     # agy: turn on auto-update.
+#
+#     # 1. set AGY_CLI_DISABLE_AUTO_UPDATE=false in env above
+#     # 2. uncomment to allowlist its updater's hosts
+#     "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+#     "storage.googleapis.com",
