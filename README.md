@@ -1,59 +1,252 @@
 # Pandora
 
-Run coding agents YOLO in a firewalled container
+Run coding agents YOLO in a firewalled container.
 
-# Dependencies
+Pandora runs a coding agent with its permission prompts turned off, inside a Docker
+container whose network is limited to an allowlist, working on its own git clone of your
+repo. You get the agent's speed without handing it your machine: its work comes back as
+commits you review and merge.
 
+It closes three holes of the usual "firewall inside a dev container" setup:
+
+- **The agent can't change its firewall.** The rules live in a separate container; the
+  agent's container has no capabilities.
+- **The agent can't change how its container runs.** Pandora reads its config on the host,
+  and mounts, privileges and host secrets can't be set from the committed project config.
+- **The agent can't plant code that host git runs.** Your repo is never mounted: the agent
+  works in its own clone, and host git never opens it.
+
+Status: alpha. Supported agent: agy (Google's Antigravity CLI). Runs on Linux with rootful
+Docker Engine.
+
+## Requirements
+
+- Linux, with Docker Engine (rootful)
 - Python >= 3.11
-- Docker
 - git
 
-# Installation
+## Installation
 
 ```sh
-git clone /path/to/remote /path/to/pandora # TODO placeholder remote
-cd /path/to/pandora # TODO placeholder
+git clone /path/to/remote /path/to/pandora   # placeholder: the public URL comes later
+cd /path/to/pandora
 ln -s "$PWD/pandora" ~/.local/bin/pandora
-ln -s "$PWD/git-remote-pandora" ~/.local/bin/git-remote-pandora  # git's helper for the `pandora` remote
+ln -s "$PWD/git-remote-pandora" ~/.local/bin/git-remote-pandora
 ```
 
-# The `.pandora` directory
+Both must be on your `PATH`: `git-remote-pandora` is the git remote helper that moves
+commits between your repo and the agent's clone. Pandora has no dependencies beyond the
+Python standard library.
 
-⚠ The `.pandora/` directory holds the configuration to run the Pandora container.
-Review any changes to it before you trust the Pandora container to cage your agent.
+## Quick start
 
-Some scenarios:
-
-* You add domain names to `config.toml` allowlist to let it through the firewall.
-* `Dockerfile` changes to what you run inside the container, plus its `RUN` steps
-  at build time run without the firewall.
-* You ask the agent to help you edit Pandora config itself, at a side worktree.
-
-Pandora reads `.pandora/` from your main worktree, on the host: this is the config
-under which Pandora containers are run. The agent's clone and your other worktrees
-hold their own copies: review their changes before you merge them to main worktree.
-
-# Docker-in-docker
-
-If your project needs `docker` inside Pandora, you may mount a Docker socket
-in the machine config's `[mounts]`. Gotchas:
-
-- Containers started through it run beside Pandora's, not inside it: they
-  bypass the Pandora firewall.
-- Access to the socket is root on the Docker host: the agent can start a
-  privileged container or mount any host path, escaping the container and the
-  read-only git protection.
-- `docker run -v` paths are resolved on the Docker host, not in the Pandora
-  container.
-
-TODO: full instructions for Docker-in-Docker.
-
-# Development
-
-- [uv](https://docs.astral.sh/uv/)
+In your repo (it needs at least one commit):
 
 ```sh
-uv run pytest      # tests
-uv run ty check    # typecheck
-uv run ruff check  # lint
+pandora init
 ```
+
+This writes `.pandora/` (a Dockerfile, the team's `config.toml`, your gitignored
+`config.local.toml`) and, if missing, your machine config `~/.config/pandora/config.toml`.
+
+Enable the agent in `.pandora/Dockerfile` by uncommenting its lines:
+
+```dockerfile
+ARG PANDORA_AGENT_AGY_VERSION=latest
+RUN pandora-install-agent agy "$PANDORA_AGENT_AGY_VERSION"
+```
+
+Allow the domains your project needs in `.pandora/config.toml` (the agent's own are allowed
+already):
+
+```toml
+[firewall]
+allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
+```
+
+Run the agent:
+
+```sh
+pandora agy
+```
+
+The first run builds the images, creates the containers, seeds the agent's clone with your
+branches and tags, and adds a `pandora` remote to your repo. Sign in when the agent asks;
+the sign-in persists for this project.
+
+Take the agent's work back, and send it yours, with plain git:
+
+```sh
+git fetch pandora                  # the agent's branches, as pandora/*
+git log -p main..pandora/main      # review
+git merge pandora/main
+git push pandora                   # your branches, into the agent's origin/*
+```
+
+## How it works
+
+```
+host                                  Docker
+──────────────────────────            ─────────────────────────────────────────────
+pandora CLI ── reads .pandora/        firewall container   owns the network namespace,
+   │           and your config           (NET_ADMIN)       nftables allowlist
+   │                                         │
+your repo ── git fetch/push pandora   agent container      --network container:<firewall>
+   │                                     (no capabilities) the agent, in /workspaces/<repo>
+git-remote-pandora ── docker exec ──▶    │
+                                      volume: the agent's clone; volumes: its sign-in
+```
+
+- **[security.md](docs/security.md)**: the threat model, what Pandora trusts, what it leaves
+  to you.
+- **[firewall.md](docs/firewall.md)**: a separate firewall container owns the agent's
+  network.
+- **[git.md](docs/git.md)**: clone mode and the `pandora` remote.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `pandora AGENT [ARGS...]` | makes sure the containers run, then runs the agent |
+| `init` | writes the project's and your config files when missing |
+| `up [--recreate] [--force]` | builds, creates, starts or recreates the containers; seeds the clone |
+| `down [-v] [--force]` | removes the containers; with `-v`, the project's volumes too |
+| `start`, `stop`, `restart` | starts, stops or restarts the containers, keeping them |
+| `build [--no-cache]` | builds the project image |
+| `config` | prints the effective config |
+| `blocked [-f] [-n N]` | the firewall's blocked-packet log |
+| `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
+
+Details: [cli.md](docs/cli.md).
+
+## Configuration
+
+| File | Who writes it | May hold |
+|---|---|---|
+| `~/.config/pandora/config.toml` | you | everything |
+| `.pandora/config.toml`, committed | your team | the allowlist, and `KEY=VAL` env |
+| `.pandora/config.local.toml`, gitignored | you | everything but `base_image` and `agents` |
+| `.pandora/Dockerfile`, committed | your team | the base image, the agents, your project's build steps |
+
+Mounts, host env values and env files are refused in the committed `config.toml`: the
+agent can change that file through commits you merge. Details:
+[config.md](docs/config.md), [images.md](docs/images.md), [agents.md](docs/agents.md).
+
+## Common tasks
+
+**Allow a domain.** Add it to an allowlist, then `pandora up`; Pandora shows the change and
+asks to recreate the containers.
+
+**Apply config changes.** `pandora up`. The agent command and `start` never rebuild or
+recreate: they use the containers as they are.
+
+**After a reboot.** The containers are stopped. `pandora agy` (or `start`, or `up`) starts
+them again.
+
+**See what the firewall blocked.** `pandora blocked -f`.
+
+**A domain stopped working.** Its CDN moved to addresses the firewall didn't resolve.
+`pandora up --recreate` resolves the allowlist again ([firewall.md](docs/firewall.md)).
+
+**Give the agent a secret or an ignored file.** Env, env files, or a read-only mount outside
+the clone plus a symlink: [dev-env.md](docs/dev-env.md).
+
+```toml
+# .pandora/config.local.toml
+env = ["OPENAI_API_KEY"]   # your shell's value
+mounts = ["type=bind,src=~/.config/myproject,dst=/opt/config,readonly"]
+```
+
+**Copy files in or out.**
+
+```sh
+pandora cp ./data.json :/workspaces/myproject/data.json
+pandora cp :/workspaces/myproject/report.html .
+```
+
+**Open a shell in the agent's container.** `pandora exec bash`.
+
+**Update the agent.** `pandora build --no-cache`, then `pandora up`
+([agents.md](docs/agents.md)).
+
+**Start over.** `pandora down -v` removes the containers and the project's volumes: the
+clone (with any commits you haven't fetched) and the agent's sign-in. It asks first.
+
+## Your responsibilities
+
+Pandora's protections are structural and ask nothing of you per run. What they can't cover
+is yours. Details: [security.md](docs/security.md).
+
+**Review `.pandora/` changes.** `.pandora/` holds the config Pandora runs its containers
+with, and Pandora applies your main worktree's copy as-is at every `up`, with no approval
+step. Review changes to it before you trust it to cage your agent:
+
+- an allowlist entry lets the agent send data to that domain;
+- `Dockerfile` changes what runs in the container, and its `RUN` steps run at build time
+  **without the firewall**;
+- changes arrive through the agent's commits you merge, your other worktrees, teammates, or
+  a repo you clone. If you have the agent edit Pandora's config, review its commits before
+  merging.
+
+**Review the agent's commits** as a pull request from an untrusted contributor: build
+scripts, test config, `.gitattributes`, CI files are code you will run.
+
+**Choose what you hand the agent.** Anything it can read can leave through an allowlisted
+domain: give it dev-only, scoped credentials. And know what these choices give away:
+
+- a **read-write mount** lets the agent write that host path ([dev-env.md](docs/dev-env.md));
+- a **Docker socket mount** is root on the Docker host, and containers started through it
+  bypass the firewall ([dev-env.md](docs/dev-env.md#docker-inside-pandora));
+- **`protocol.pandora.allow always`**, set globally, lets any repo's `.gitmodules` reach your
+  Pandora clones: set it per repo ([git.md](docs/git.md#submodules)).
+
+## Limits
+
+- **Allowed domains accept anything** the agent sends, and DNS to the resolver is open
+  (tunnelling).
+- **Filtering is by IP address**, resolved once when the firewall is created: a CDN's other
+  sites on the same addresses are reachable, and rotated addresses are blocked until
+  `up --recreate`.
+- **Every branch's whole history** reaches the agent, including secrets committed once and
+  deleted since.
+- **Only commits travel** between your repo and the clone; other files are copied by hand.
+- **Moving or renaming your repo** gives it a new, empty clone: fetch first.
+- **One agent so far** (agy); Linux with rootful Docker Engine only.
+- **Sign-in is per project.**
+- **Submodules are not seeded** into the clone.
+
+## Development
+
+For working on Pandora itself. Dev tools run through [uv](https://docs.astral.sh/uv/);
+Pandora itself needs only Python's standard library (`./pandora` runs from the checkout).
+
+```sh
+uv run pytest              # unit tests: no Docker needed
+uv run pytest -m docker    # Docker tests: slow; a Linux host with rootful Docker Engine
+uv run ty check            # typecheck
+uv run ruff check          # lint
+```
+
+Layout:
+
+| Path | Holds |
+|---|---|
+| `pandora`, `git-remote-pandora` | sh wrappers that run the Python package from the checkout |
+| `src/pandora/cli.py` | argument parsing, dispatch |
+| `src/pandora/project.py` | the project: main worktree, key, names, state dir |
+| `src/pandora/config.py` | config files: load, validate, merge; templates |
+| `src/pandora/containers.py` | the agent container's arguments; `up`, `down`, `start`, `stop` |
+| `src/pandora/firewall.py` | allowlist, ruleset, the firewall container and its checks |
+| `src/pandora/images.py` | base, project, `-uid` and firewall image builds |
+| `src/pandora/clone.py`, `remote.py` | clone mode: the `pandora` remote, seeding, the remote helper |
+| `src/pandora/passthrough.py` | `exec`, `cp`, `top`, `ps`, `blocked` |
+| `src/pandora/docker.py` | every docker call, and the labels Pandora sets |
+| `src/pandora/agents.py`, `data/agents/` | agent definitions, as data ([agents.md](docs/agents.md#how-a-definition-is-built)) |
+| `src/pandora/data/` | Dockerfiles, the firewall's entrypoint, config templates |
+
+Most logic is pure (it takes and returns plain data) and is unit-tested without Docker;
+the `-m docker` tests cover images, the firewall's behaviour, clone mode and the lifecycle
+against a real daemon.
+
+Keep `__version__` in `src/pandora/__init__.py` in step with `pyproject.toml`'s version (a
+test checks it).
