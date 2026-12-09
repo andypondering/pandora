@@ -1,0 +1,150 @@
+# Configuration
+
+Three TOML files, merged in this order:
+
+| File | Who writes it | May hold |
+|---|---|---|
+| machine: `~/.config/pandora/config.toml` | you | every key |
+| team: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) | `[firewall] allowlist`; `env` as `KEY=VAL` only |
+| local: `.pandora/config.local.toml`, gitignored | you | every key but `base_image` and `agents` |
+
+`pandora init` writes the ones that are missing, with every key shown as a comment, plus
+`.pandora/Dockerfile` and `.pandora/.gitignore`. A teammate who clones the repo runs
+`pandora init` to get their own local file.
+
+- The machine config's dir is `$PANDORA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/pandora`, else
+  `~/.config/pandora`.
+- Pandora reads `.pandora/` from your **main worktree**, whichever worktree you run it in,
+  never from the agent's clone.
+- Unknown keys are refused, naming the file.
+
+## Why the team file is limited
+
+The team file is committed: the agent can change it through commits you merge, and so can a
+teammate. A mount, a host env value (bare `KEY`) or an env file there would pull your files
+or secrets into the container, and an allowlist entry would let them leave. So those keys
+are refused in the team file:
+
+```
+pandora: .../.pandora/config.toml: mounts is not allowed in the team config: the agent can
+change this file through commits you merge, and could use it to leak your secrets or host
+files; move it to .pandora/config.local.toml (gitignored)
+```
+
+The local file sits next to the project, as `settings.local.json` sits next to Claude Code's
+`settings.json`. Pandora refuses it unless git ignores it and doesn't track it, so it can't
+be committed by accident.
+
+## Merging
+
+- **Allowlists** are unioned: no file can remove an entry another file added.
+- **`mounts`, `env`, `env_file`** are passed to Docker in file order (machine, team, local).
+  For env, Docker keeps a name's last value, so local wins. A mount target given twice is
+  Docker's error.
+- **`[git]` and agent settings**: local wins over machine.
+
+## Keys
+
+### `[firewall] allowlist`
+
+Domain names and single IP addresses the agent may reach, added to Pandora's (empty) base
+list and each installed agent's own. See [firewall.md](firewall.md).
+
+```toml
+[firewall]
+allowlist = [
+    "github.com",
+    "api.github.com",
+    "codeload.github.com",
+    "objects.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "registry.npmjs.org",
+]
+```
+
+### `env`
+
+Docker's `-e` forms. A bare `KEY` takes the value from the environment you run `pandora`
+in, and is refused in the team file.
+
+```toml
+env = ["NODE_ENV=development", "OPENAI_API_KEY"]
+```
+
+### `env_file`
+
+Files passed to `docker create --env-file`. `~` and `$VAR` expand; relative paths resolve
+from the main worktree. Pandora never parses them. The format is Docker's, not dotenv's:
+`KEY=VAL` lines, values taken literally (no quotes stripped, no `export`, no multi-line
+values), `#` comments, a bare `KEY` for the host's value.
+
+```toml
+env_file = ["~/.config/pandora/myproject.env"]
+```
+
+### `mounts`
+
+Docker `--mount` strings, passed as written. For a bind mount, Pandora expands `~` and
+`$VAR` in the source and resolves a relative source from the main worktree; Docker checks
+the rest. A missing source is Docker's error (`--mount` never creates it).
+
+```toml
+mounts = [
+    "type=bind,src=~/.config/myproject,dst=/opt/config,readonly",
+    "type=volume,src=myproject-cache,dst=/home/agent/.cache",
+]
+```
+
+Docker's default is read-write: write `readonly` unless the agent must write the host path.
+Mount outside the clone (`/opt/...`, not `/workspaces/...`): see [dev-env.md](dev-env.md).
+
+### `[git]`
+
+The agent's commit identity. By default it is your `user.name` and `user.email` as host git
+resolves them in the project (repo config, `includeIf`, global); Pandora refuses to start
+without them. Override it, for example to mark the agent's commits:
+
+```toml
+[git]
+name = "Your Name (agent)"
+email = "you@example.com"
+```
+
+Pandora writes only these two values to a gitconfig in its state dir, mounted read-only at
+`/home/agent/.gitconfig`. Nothing else of your git config reaches the container.
+
+### Agent settings: `[<agent>]`
+
+```toml
+[agy]
+skip_permissions = false   # default true: run with the agent's skip-permissions flag
+```
+
+### Machine only: `base_image`, `agents`
+
+Read only by `pandora init`, to write a new project's `.pandora/Dockerfile`:
+
+```toml
+base_image = "pandora:1-arch"   # default "pandora:1" (Debian)
+agents = ["agy"]                # agents init enables; default none
+```
+
+After `init`, the project's Dockerfile is the source of truth: edit it directly
+([images.md](images.md)).
+
+## When a change takes effect
+
+Config is read at `up`. The agent command and `start` use the containers as they are.
+
+| Change | Applied by |
+|---|---|
+| allowlist | `up`: asks to recreate the firewall and agent |
+| `mounts`, `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
+| `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
+| `[git]`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it after its next start (`pandora restart`) |
+| `skip_permissions` | the next agent run |
+
+Recreating is cheap: the clone and the agents' sign-ins live in volumes. To see what `up`
+would compare against, Pandora keeps each container's create arguments in its state dir
+(`~/.local/state/pandora/<key>/agent.json`, `firewall.json`). Env file contents and host env
+values are never written there; only their hash is kept, in a container label.

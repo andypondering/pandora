@@ -1,0 +1,94 @@
+# Images
+
+| Image | Built from | When |
+|---|---|---|
+| `pandora:1` (also `pandora:1-debian`), `pandora:1-arch` | base Dockerfiles shipped with Pandora | when missing |
+| `pandora-fw:1` | the firewall Dockerfile shipped with Pandora | when missing |
+| `pandora-<key>` | your project's `.pandora/Dockerfile` | every `up` and `build` (Docker's cache decides what rebuilds) |
+| `pandora-<key>-uid` | the project image, with `agent` at your UID/GID | with the project image, when your IDs are not 1000:1000 |
+
+All are built locally; there is no registry yet. Teammates build their own.
+
+## Quick ref: Common tasks
+
+| Want | Do |
+|---|---|
+| your Dockerfile changes applied | `pandora up` (builds, then asks to recreate) |
+| a new agent release | `pandora build --no-cache`, then `pandora up` |
+| a fresh base image | `docker image rm pandora:1 pandora:1-debian` (or `pandora:1-arch`), then `pandora up` |
+| a fresh firewall image | `pandora down` (Docker won't remove an image a container uses), `docker image rm pandora-fw:1`, then `pandora up` |
+
+Pandora builds a missing base or firewall image without `--pull`. To get the distro's
+latest packages, pull the upstream image first (`docker pull debian:13-slim`, `docker pull
+archlinux:base`).
+
+## Base images
+
+One Dockerfile per variant, chosen by tag:
+
+- **`pandora:1`**: Debian 13 (slim), the default. Also tagged `pandora:1-debian`.
+- **`pandora:1-arch`**: Arch Linux. Rolling: each build gets the packages current then.
+
+Each holds common tools (bash, git, curl, jq, less, vim, nano, man pages, dnsutils/bind,
+iproute2, unzip, gnupg, poppler for PDFs), user `agent` (UID/GID 1000, home `/home/agent`),
+`/workspaces` owned by `agent`, `pandora-install-agent`, and every shipped agent's
+`install.sh`. `sudo` is installed but unusable: the agent container runs with
+`no-new-privileges`. The images stay `USER root`, so project build steps install as root;
+containers run as `agent`.
+
+To use Arch for new projects, set it in your machine config before `pandora init`:
+
+```toml
+base_image = "pandora:1-arch"
+```
+
+For an existing project, edit the `FROM` line of `.pandora/Dockerfile`. `base_image` may
+also name your own image built `FROM pandora:1`.
+
+## The project image
+
+`.pandora/Dockerfile` is the team's, committed, written once by `pandora init`:
+
+```dockerfile
+FROM pandora:1
+
+# Agents: uncomment to install.
+ARG PANDORA_AGENT_AGY_VERSION=latest
+RUN pandora-install-agent agy "$PANDORA_AGENT_AGY_VERSION"
+
+# Project build steps
+RUN apt-get update && apt-get install -y --no-install-recommends python3 nodejs \
+  && rm -rf /var/lib/apt/lists/*
+```
+
+- The build context is `.pandora/`, read from your main worktree.
+- Pandora passes no build args: the Dockerfile says everything.
+- **Build steps run without the firewall**, with the build's network. Review changes to this
+  file ([security.md](security.md#review-pandora-changes)).
+- Put tools the project always needs here, not in a running container: anything installed
+  by hand outside the volumes is lost when the container is recreated.
+
+## The `-uid` image
+
+The base images create `agent` as 1000:1000. When your host user has other IDs, Pandora
+builds `pandora-<key>-uid` on top of the project image, with `agent` moved to your UID/GID,
+the way dev containers' `updateRemoteUserUID` does. Then files the agent writes in a
+read-write mount are yours, your `0600` files are readable through a read-only mount, and
+`pandora cp` into the container keeps files editable by the agent.
+
+It follows dev containers' rules:
+
+- another user in the image already has your UID: no change;
+- another group has your GID: `agent` keeps its GID;
+- you are root: no change.
+
+The committed Dockerfile holds nothing machine-specific; the `-uid` image is built on each
+machine.
+
+## Gotcha: provenance and image IDs
+
+`up` decides whether the agent container changed by comparing image IDs. With BuildKit on
+the containerd image store (Docker 29's default), the default provenance attestation holds
+the build time, so an unchanged rebuild would get a new ID. Pandora builds with
+`--provenance=false`. If you build a Pandora image yourself with plain `docker build`, the
+next `up` sees a new image and asks to recreate.

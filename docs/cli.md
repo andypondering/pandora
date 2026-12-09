@@ -1,0 +1,160 @@
+# Commands
+
+```
+pandora [-e KEY[=VAL]] [--env-file FILE] AGENT [ARGS...]
+pandora COMMAND [OPTIONS]
+```
+
+Every command works on the project of the current directory: the git repo it is in, from
+any of its worktrees. Pandora follows docker compose's commands and their meanings where it
+can.
+
+| Command | Does |
+|---|---|
+| `pandora AGENT [ARGS...]` | makes sure the containers run, then runs the agent in the clone |
+| `init` | writes the project's and your config files when missing |
+| `up [--recreate] [--force]` | builds, creates, starts or recreates the firewall and agent; seeds the clone |
+| `down [-v] [--force]` | removes both containers; with `-v`, the project's volumes too |
+| `start [--force]` | starts the containers as they are |
+| `stop [--force]` | stops the containers, keeping them |
+| `restart [--force]` | `stop`, then `start` |
+| `build [--no-cache]` | builds the project image |
+| `config` | prints the effective config |
+| `blocked [-f] [-n N]` | the firewall's blocked-packet log |
+| `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
+
+## Running an agent
+
+```sh
+pandora agy                          # an interactive session
+pandora agy --help                   # every word after the name goes to the agent
+pandora -e DEBUG=1 agy               # env for this run only: before the agent's name
+pandora --env-file ./run.env agy
+```
+
+Each installed agent definition is a command. Before running the agent, Pandora makes sure
+the containers run, without rebuilding or checking for config changes:
+
+- **missing** containers are created as `up` does (build, create, seed);
+- **stopped** ones are started as `start` does;
+- **running** ones are left alone.
+
+Then it `docker exec`s the agent as user `agent` in the clone, with its skip-permissions
+flag unless you turned that off ([agents.md](agents.md)). Several sessions can run side by
+side. The agent's exit code is Pandora's.
+
+Applying a config change is `up`'s job: the agent command never recreates a container. An
+agent not installed in the project image is refused.
+
+`-e` and `--env-file` take Docker's forms (`KEY=VAL`, a bare `KEY` for your shell's value)
+and apply to that one `docker exec`. Other commands refuse them.
+
+## Lifecycle
+
+`up` and `down` create and remove; `start`, `stop` and `restart` keep the containers.
+Everything worth keeping lives in volumes, which `down` keeps unless given `-v`:
+
+| Volume | Holds |
+|---|---|
+| `pandora-<key>-repo` | the clone, at `/workspaces/<name>` |
+| `pandora-<key>-<agent>-<what>` | an agent's sign-in, settings and sessions |
+
+`down` (without `-v`) loses what `stop` keeps: tools you installed by hand in the agent
+container, its caches, and the firewall's resolved addresses.
+
+### `up`
+
+1. Builds the project image (Docker's cache decides what rebuilds), and the base and
+   firewall images if they are missing ([images.md](images.md)).
+2. Compares each container with what it would create now: image, arguments, mounts, env,
+   env files' contents, the allowlist. A changed container is shown with its changes, and
+   Pandora asks before recreating it. Say no and the old containers keep running with the
+   old config.
+3. Creates what is missing, starts what is stopped, recreates what you approved. A new
+   firewall means a new agent container too: it joins the firewall's namespace by ID.
+4. Adds the `pandora` remote to your repo and seeds a new clone ([git.md](git.md)).
+
+On failure, `up` removes the containers it created in that run; volumes always stay.
+
+- `--recreate`: recreate both containers, changed or not. This also resolves the
+  allowlist's domains again.
+- `--force`: answer yes to every question: recreate changed containers, stop running
+  agent sessions.
+
+### `down`
+
+Removes the agent and firewall containers. With `-v`, also every volume labelled as this
+project's (the clone and the agents' volumes, also those of agents since removed). Pandora
+lists them and asks first: they hold the clone's unfetched commits and the agents' sign-ins.
+`--force` answers yes.
+
+### `start`, `stop`, `restart`
+
+- `start` starts the firewall (checking its ruleset), then the agent. No build, no change
+  check. Missing containers are refused: run `pandora up`. An agent that kept running while
+  its firewall was stopped has lost its network; `start` restarts it.
+- `stop` stops the agent, then the firewall. Missing or stopped containers are fine.
+- `restart` is `stop`, then `start`. Like compose's `restart`, it ignores config changes and
+  keeps the firewall's resolved addresses: use `up` or `up --recreate`.
+
+After a reboot the containers are stopped (no restart policy): `start`, `up` or the agent
+command brings them back.
+
+### Questions and `--force`
+
+Pandora asks before it stops running agent sessions (it lists them), recreates changed
+containers, or removes volumes. Questions are `[y/N]` on the terminal. Without a terminal,
+Pandora refuses and names the fix: `--force` for `up`, `down`, `start`, `stop` and
+`restart`; for the agent command, which has no flags of its own, run `pandora up --force`
+first.
+
+## Building
+
+```sh
+pandora build                        # the project image (and its -uid image)
+pandora build --no-cache             # every layer again: how a new agent version arrives
+pandora up                           # then apply it: up sees the new image and asks
+```
+
+## Inspecting
+
+```sh
+pandora config                       # project, containers, image, agents, allowlist, mounts, env
+pandora ps                           # docker ps of the project's containers
+pandora ps -a --format '{{.Names}} {{.Status}}'
+pandora top                          # processes in the agent container (running sessions)
+pandora blocked -f                   # follow the firewall's blocked-packet log
+```
+
+`config` prints the merged config of the three files ([config.md](config.md)) and the
+allowlist the firewall gets. Before the first build it can't know the installed agents.
+
+## Docker pass-through
+
+`exec`, `cp`, `top` and `ps` are Docker's commands with the project's container filled in.
+Every other word goes to Docker as-is, and Docker's exit code is Pandora's.
+
+```sh
+pandora exec bash                    # a shell in the clone, as agent
+pandora exec -u root bash            # your options come after Pandora's: docker keeps yours
+pandora exec git log --oneline
+pandora cp ./notes.md :/workspaces/myproject/notes.md   # copy in
+pandora cp :/workspaces/myproject/out.csv .             # copy out
+```
+
+- `exec` adds `-i`, `-t` (when stdin is a terminal), `-u agent` and `-w <clone>`.
+- `cp`: `:PATH` names a path in the agent container. Container paths are Docker's: give them
+  absolute. A copy in adds `-a`, so the files keep your ownership, which is `agent`'s
+  ([images.md](images.md#the--uid-image)); without it they would be root's and the agent could
+  not edit them.
+- `ps` filters by the project's label; Docker's flags (`-a`, `--format`) work as usual.
+- For anything else (`logs`, `inspect`, `stats`, ...), use `docker` with the container name
+  `pandora ps` shows.
+
+`exec`, `cp` and `top` need the agent container running: Docker's own error says so.
+
+## Output and errors
+
+- Errors print as `pandora: <message>` on stderr, exit code 1.
+- Progress goes to stderr, so `config` and `ps` output stays clean on stdout.
+- An agent's or a pass-through command's exit code passes through.
