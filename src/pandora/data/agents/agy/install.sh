@@ -4,25 +4,35 @@
 # outside $HOME, so neither the agent nor a home volume can replace it.
 # The manifest names only the latest release: a version it has moved past fails.
 # Also creates agent.toml's volume mount points, owned by agent (a new volume copies them).
+# TODO: investigate and handle agy's quirks: no pinning (a pinned version breaks the build at
+# the first cache miss after a new release), and what its self-updater does with this
+# root-owned binary when auto-update is on (it runs as `agent`).
 set -eu
 WANT=${1:?usage: install.sh <version|latest>}
 BASE=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests
 case "$(uname -m)" in
-    x86_64|amd64) arch=amd64 ;;
-    aarch64|arm64) arch=arm64 ;;
-    *) echo "agy: unsupported architecture $(uname -m)" >&2; exit 1 ;;
+x86_64 | amd64) arch=amd64 ;;
+aarch64 | arm64) arch=arm64 ;;
+*)
+  echo "agy: unsupported architecture $(uname -m)" >&2
+  exit 1
+  ;;
 esac
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 manifest=$(curl -fsSL "$BASE/linux_$arch.json")
-key() {  # NOTE: the manifest is flat JSON; Google's script parses it with the same sed
-    printf '%s\n' "$manifest" | sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
+key() { # NOTE: the manifest is flat JSON; Google's script parses it with the same sed
+  printf '%s\n' "$manifest" | sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 }
 version=$(key version) url=$(key url) sha512=$(key sha512)
-[ -n "$url" ] && [ -n "$sha512" ] || { echo "agy: malformed manifest" >&2; exit 1; }
+[ -n "$url" ] && [ -n "$sha512" ] || {
+  echo "agy: malformed manifest" >&2
+  exit 1
+}
 if [ "$WANT" != latest ] && [ "$WANT" != "$version" ]; then
-    echo "agy: wanted $WANT, the manifest has $version; build again" >&2; exit 1
+  echo "agy: wanted $WANT, the manifest has $version; build again" >&2
+  exit 1
 fi
 
 curl -fsSL "$url" -o "$tmp/agy.tar.gz"

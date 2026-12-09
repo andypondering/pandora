@@ -1,11 +1,10 @@
-"""Tests for pandora's images: base and `-uid` builds, the project Dockerfile, version args."""
+"""Tests for pandora's images: base and `-uid` builds, the project Dockerfile."""
 
-import dataclasses
 from pathlib import Path
 
 import pytest
 
-from pandora import Error, agents, images
+from pandora import Error, images
 from pandora.images import run_image, uid_build_argv
 from pandora.project import Project, project_key
 
@@ -100,14 +99,14 @@ def test_base_context_keeps_agent_data_out():
     assert "agents/*/agent.toml" in ignored
 
 
-# Project Dockerfile and agent version build args
+# Project Dockerfile
 
 
 def test_project_dockerfile_enables_chosen_agents():
     assert images.project_dockerfile("pandora:1-arch", ["agy"]) == (
         "FROM pandora:1-arch\n"
         "\n"
-        "# Agents: uncomment to install. pandora passes each *_VERSION (latest at build time).\n"
+        "# Agents: uncomment to install.\n"
         "ARG PANDORA_AGENT_AGY_VERSION=latest\n"
         'RUN pandora-install-agent agy "$PANDORA_AGENT_AGY_VERSION"\n'
         "\n"
@@ -127,44 +126,6 @@ def test_project_dockerfile_refuses_unknown_agent():
         images.project_dockerfile("pandora:1", ["nope"])
 
 
-def test_build_args():
-    assert images.build_args({"agy": "1.2.3", "my-agent": "latest"}) == [
-        "--build-arg", "PANDORA_AGENT_AGY_VERSION=1.2.3",
-        "--build-arg", "PANDORA_AGENT_MY_AGENT_VERSION=latest",
-    ]  # fmt: skip
-
-
-def fake_fetch(monkeypatch, body: bytes) -> list[str]:
-    urls: list[str] = []
-
-    def fetch(url: str) -> bytes:
-        urls.append(url)
-        return body
-
-    monkeypatch.setattr(images, "_fetch", fetch)
-    return urls
-
-
-def test_latest_version_reads_the_manifest(monkeypatch):
-    urls = fake_fetch(monkeypatch, b'{"version": "1.2.3", "url": "u", "sha512": "s"}')
-    agy = agents.load("agy")
-    assert images.latest_version(agy) == "1.2.3"
-    assert urls == [agy.version_source.removeprefix("manifest:")]
-
-
-@pytest.mark.parametrize("body", [b"not json", b"{}", b'{"version": ""}', b"[]"])
-def test_latest_version_refuses_malformed_manifest(monkeypatch, body):
-    fake_fetch(monkeypatch, body)
-    with pytest.raises(Error, match="agy: malformed version manifest"):
-        images.latest_version(agents.load("agy"))
-
-
-def test_latest_version_refuses_unknown_source_kind():
-    agy = dataclasses.replace(agents.load("agy"), version_source="npm:x")
-    with pytest.raises(Error, match="agy: unknown version source 'npm:x'"):
-        images.latest_version(agy)
-
-
 # Project image build
 
 
@@ -178,10 +139,9 @@ def project_with_dockerfile(tmp_path) -> Project:
 def test_project_build_argv(tmp_path):
     p = project_with_dockerfile(tmp_path)
     ctx = p.main_worktree / ".pandora"
-    assert images.project_build_argv(p, {"agy": "1.2.3"}) == [
+    assert images.project_build_argv(p) == [  # no --build-arg: the Dockerfile's ARGs rule
         "docker", "build", "-t", p.image,
         "--label", f"pandora.project={p.main_worktree}",
-        "--build-arg", "PANDORA_AGENT_AGY_VERSION=1.2.3",
         "-f", str(ctx / "Dockerfile"), str(ctx),
     ]  # fmt: skip
 
@@ -189,12 +149,11 @@ def test_project_build_argv(tmp_path):
 def test_project_build_refuses_missing_dockerfile(tmp_path):
     p = project(str(tmp_path / "proj"))
     with pytest.raises(Error, match=r"no .*\.pandora/Dockerfile"):
-        images.project_build_argv(p, {})
+        images.project_build_argv(p)
 
 
 def test_build_project_then_uid_image(tmp_path, monkeypatch):
     p = project_with_dockerfile(tmp_path)
-    fake_fetch(monkeypatch, b'{"version": "1.2.3"}')
     monkeypatch.setattr(images, "host_ids", lambda: (1001, 1001))
     built: list[list[str]] = []
     monkeypatch.setattr(
@@ -202,7 +161,7 @@ def test_build_project_then_uid_image(tmp_path, monkeypatch):
     )
     assert images.build_project(p) == p.uid_image
     assert built == [
-        images.project_build_argv(p, {"agy": "1.2.3"}),
+        images.project_build_argv(p),
         uid_build_argv(p, (1001, 1001)),
     ]
 

@@ -1,11 +1,9 @@
 # agy, Google's Antigravity CLI: how pandora installs and runs it.
 command = "agy"
 skip_permissions = "--dangerously-skip-permissions"
-# The latest release's manifest ("version", "url", "sha512"); install.sh reads it too.
-version_source = "manifest:https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json"
 
 [env]
-AGY_CLI_DISABLE_AUTO_UPDATE = "true"  # pandora's rebuild upgrades it
+AGY_CLI_DISABLE_AUTO_UPDATE = "true"
 
 # Per-project volumes `pandora-<key>-agy-<name>`; install.sh creates the mount points.
 [volumes]

@@ -67,7 +67,10 @@ def test_build_project_without_agents(project_factory):
 
 def test_version_arg_reaches_the_install(project_factory):
     p = project_factory(["agy"])
+    dockerfile = p.main_worktree / ".pandora" / "Dockerfile"
+    pinned = dockerfile.read_text().replace("_VERSION=latest", "_VERSION=0.0.0")
+    dockerfile.write_text(pinned)
     with pytest.raises(
         Error, match="wanted 0.0.0"
-    ):  # install.sh's message reaches the user
-        docker.build(images.project_build_argv(p, {"agy": "0.0.0"}))
+    ):  # the Dockerfile's ARG reaches install.sh, whose message reaches the user
+        images.build_project(p)

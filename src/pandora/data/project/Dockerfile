@@ -1,5 +1,5 @@
 FROM {base_image}
 
-# Agents: uncomment to install. pandora passes each *_VERSION (latest at build time).
+# Agents: uncomment to install.
 {agents}
 # Project build steps

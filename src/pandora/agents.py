@@ -1,9 +1,10 @@
 """Agent definitions, shipped as package data in `data/agents/<name>/`.
 
 Each holds:
-- `agent.toml` (command, skip-permissions flag, version source, env, volumes)
+- `agent.toml` (command, skip-permissions flag, env, volumes)
 - `allowlist` (runtime domains, read on the host for the firewall)
-- `install.sh` (run as root at image build by `pandora-install-agent`).
+- `install.sh` (run as root at image build by `pandora-install-agent`),
+  given the project Dockerfile's `PANDORA_AGENT_<NAME>_VERSION`.
 """
 
 import tomllib
@@ -15,8 +16,7 @@ from typing import Any
 
 from pandora import Error
 
-VERSION_KINDS = ("manifest",)  # manifest:<url>: JSON with the latest "version"
-_KEYS = {"command", "skip_permissions", "version_source", "env", "volumes"}
+_KEYS = {"command", "skip_permissions", "env", "volumes"}
 _DIR = Path(str(files("pandora") / "data" / "agents"))
 
 
@@ -25,7 +25,6 @@ class Agent:
     name: str
     command: str
     skip_permissions: str  # the flag that skips its approval prompts
-    version_source: str
     env: Mapping[str, str]
     volumes: Mapping[
         str, str
@@ -47,7 +46,6 @@ def load(name: str) -> Agent:
         name=name,
         command=data["command"],
         skip_permissions=data["skip_permissions"],
-        version_source=data["version_source"],
         env=data.get("env", {}),
         volumes=data.get("volumes", {}),
         allowlist=parse_allowlist((d / "allowlist").read_text()),
