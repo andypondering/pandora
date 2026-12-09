@@ -69,8 +69,16 @@ def calls(monkeypatch) -> list[tuple]:
     def down(p, *, volumes, ask, say):
         recorded.append(("down", p, volumes, ask("Remove?")))
 
+    def lifecycle(name):
+        def run(p, *, ask, say):
+            recorded.append((name, p, ask(f"{name}?")))
+
+        monkeypatch.setattr(containers, name, run)
+
     monkeypatch.setattr(containers, "up", up)
     monkeypatch.setattr(containers, "down", down)
+    lifecycle("start")
+    lifecycle("stop")
     return recorded
 
 
@@ -130,3 +138,14 @@ def test_unknown_arguments_are_argparse_errors(argv, capsys):
     with pytest.raises(SystemExit) as exc:
         main(argv)
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("command", ["start", "stop"])
+def test_start_and_stop(calls, no_tty, command):
+    assert main([command, "--force"]) == 0
+    assert calls == [(command, PROJECT, True)]
+
+
+def test_restart_is_stop_then_start(calls, no_tty):
+    assert main(["restart", "--force"]) == 0
+    assert calls == [("stop", PROJECT, True), ("start", PROJECT, True)]

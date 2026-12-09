@@ -43,6 +43,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="stop running agent sessions, and with -v remove the volumes, without asking",
     )  # fmt: skip
     down.set_defaults(run=_down)
+
+    start = sub.add_parser("start", help="start the containers as they are")
+    start.add_argument(
+        "--force", action="store_true",
+        help="restart an agent whose firewall had stopped, stopping its sessions, "
+        "without asking",
+    )  # fmt: skip
+    start.set_defaults(run=_start)
+
+    stop = sub.add_parser("stop", help="stop the containers, keeping them")
+    stop.add_argument(
+        "--force", action="store_true",
+        help="stop running agent sessions without asking",
+    )  # fmt: skip
+    stop.set_defaults(run=_stop)
+
+    restart = sub.add_parser(
+        "restart", help="stop, then start the containers (config changes need up)"
+    )
+    restart.add_argument(
+        "--force", action="store_true",
+        help="stop running agent sessions without asking",
+    )  # fmt: skip
+    restart.set_defaults(run=_restart)
     return parser
 
 
@@ -99,3 +123,18 @@ def _up(args: argparse.Namespace) -> None:
 def _down(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
     containers.down(p, volumes=args.volumes, ask=_ask(args), say=_say)
+
+
+def _start(args: argparse.Namespace) -> None:
+    p = project.locate(Path.cwd())
+    containers.start(p, ask=_ask(args), say=_say)
+
+
+def _stop(args: argparse.Namespace) -> None:
+    p = project.locate(Path.cwd())
+    containers.stop(p, ask=_ask(args), say=_say)
+
+
+def _restart(args: argparse.Namespace) -> None:
+    _stop(args)
+    _start(args)

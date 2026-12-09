@@ -261,10 +261,7 @@ def up(
                                          private_inputs(cfg, os.environ)),
                        [run_id]),
     }  # fmt: skip
-    fw, fw_started = _find(project, specs["firewall"])
-    agent, agent_started = _find(project, specs["agent"])
-    if agent.state == fw.state == "running" and fw_started > agent_started:
-        agent = Found("running", agent.changed, detached=True)
+    fw, agent = _find_both(project, specs["firewall"].argv, specs["agent"].argv)
     volumes = _volumes(project, installed)
     recreate_fw, recreate_agent = _decide(project, specs, fw, agent, recreate, ask, say)
     actions = plan(fw, agent, recreate_fw, recreate_agent)
@@ -273,14 +270,30 @@ def up(
     _act(project, specs, actions, volumes, allowlist, fw_image, fw_id, say)
 
 
-def _find(project: Project, spec: _Spec) -> tuple[Found, str]:
-    """The container's Found and its start time; refuses one of another project."""
-    data = _inspect_owned(project, spec.container)
+def _find_both(
+    project: Project, fw_argv: list[str] | None, agent_argv: list[str] | None
+) -> tuple[Found, Found]:
+    """The firewall's and the agent's Found, changed against the create argvs given (none:
+    never changed); refuses a container of another project."""
+    fw, fw_started = _find(project, project.firewall, fw_argv)
+    agent, agent_started = _find(project, project.container, agent_argv)
+    if agent.state == fw.state == "running" and fw_started > agent_started:
+        agent = Found("running", agent.changed, detached=True)
+    return fw, agent
+
+
+def _find(
+    project: Project, container: str, argv: list[str] | None
+) -> tuple[Found, str]:
+    """The container's Found and its start time."""
+    data = _inspect_owned(project, container)
     if data is None:
         return Found("missing"), ""
     labels = data["Config"].get("Labels") or {}
     state = "running" if data["State"]["Running"] else "stopped"
-    changed = labels.get(docker.CONFIG_HASH_LABEL) != split_hash(spec.argv)[1]
+    changed = (
+        argv is not None and labels.get(docker.CONFIG_HASH_LABEL) != split_hash(argv)[1]
+    )
     return Found(state, changed), data["State"].get("StartedAt", "")
 
 
@@ -378,10 +391,8 @@ def _act(
                 docker.run(spec.argv)
                 created.append(spec.container)
                 docker.run(["docker", "start", spec.container])
-            elif which == "firewall":
-                firewall.start_checked(project)
             else:
-                docker.run(["docker", verb, spec.container])
+                _start(project, verb, which)
             if verb == "create":
                 save_record(
                     _record(project, spec), split_hash(spec.argv)[0], spec.inputs
@@ -392,6 +403,14 @@ def _act(
         for container in reversed(created):
             docker.remove(container)
         raise
+
+
+def _start(project: Project, verb: str, which: str) -> None:
+    """A start or restart action: the firewall's start is checked."""
+    if which == "firewall":
+        firewall.start_checked(project)
+    else:
+        docker.run(["docker", verb, project.container])
 
 
 def _record(project: Project, spec: _Spec) -> Path:
@@ -411,6 +430,42 @@ def _seed_if_new(project: Project) -> None:
     except Error:
         docker.exec_in(project.container, ["rm", "-rf", git_dir])
         raise
+
+
+# start and stop: the containers as they are; stop keeps them
+
+
+def start(
+    project: Project, *, ask: Callable[[str], bool], say: Callable[[str], None]
+) -> None:
+    """Start the firewall, then the agent, as created: no build, no change check; a
+    running agent whose firewall had stopped is restarted (after the session question)."""
+    fw, agent = _find_both(project, None, None)
+    if "missing" in (fw.state, agent.state):
+        raise Error("the containers are not created: run `pandora up`")
+    actions = plan(fw, agent, recreate_fw=False, recreate_agent=False)
+    if stops_agent(actions, agent):
+        _confirm_sessions(project, ask)
+    for verb, which in actions:
+        say(f"{verb} {which}")
+        _start(project, verb, which)
+
+
+def stop(
+    project: Project, *, ask: Callable[[str], bool], say: Callable[[str], None]
+) -> None:
+    """Stop the agent, then the firewall, keeping them; asks before stopping sessions."""
+    found = [
+        (c, data)
+        for c in (project.container, project.firewall)
+        if (data := _inspect_owned(project, c)) is not None
+    ]
+    running = [c for c, data in found if data["State"]["Running"]]
+    if project.container in running:
+        _confirm_sessions(project, ask)
+    for container in running:
+        say(f"stop {container}")
+        docker.run(["docker", "stop", container])
 
 
 # down: remove the agent, then the firewall; the volumes only on request

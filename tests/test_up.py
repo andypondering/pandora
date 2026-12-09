@@ -1,4 +1,5 @@
-"""`up` (create, start or recreate the firewall and agent, then seed the clone) and `down`.
+"""`up` (create, start or recreate the firewall and agent, then seed the clone), `down`,
+`start` and `stop`.
 
 Every collaborator is faked; the fake records what up does, in order.
 """
@@ -370,3 +371,98 @@ def test_down_volumes_without_volumes_asks_nothing(fake, p):
     fake.has(p.container)
     assert down(p, volumes=True) == []
     assert fake.events[-1] == f"remove {p.container}"
+
+
+# start: as they are, no build or change check; stop: agent, then firewall
+
+
+def lifecycle(fn, p, *, answer=True) -> list[str]:
+    asked: list[str] = []
+
+    def ask(question):
+        asked.append(question)
+        return answer
+
+    fn(p, ask=ask, say=lambda m: None)
+    return asked
+
+
+def test_start_starts_stopped_containers_firewall_first_without_building(
+    fake, p, monkeypatch
+):
+    monkeypatch.setattr(images, "build_project", lambda p: pytest.fail("built"))
+    fake.has(p.firewall, running=False, changed=True)  # a change is up's to apply
+    fake.has(p.container, running=False, changed=True)
+    assert lifecycle(containers.start, p) == []
+    assert fake.events == ["firewall start", f"docker start {p.container}"]
+
+
+def test_start_leaves_running_containers(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    assert lifecycle(containers.start, p) == []
+    assert fake.events == []
+
+
+@pytest.mark.parametrize("which", ["firewall", "container"])
+def test_start_refuses_a_missing_container(fake, p, which):
+    fake.has(getattr(p, which), running=False)
+    with pytest.raises(Error, match="pandora up"):
+        lifecycle(containers.start, p)
+    assert fake.events == []
+
+
+def test_start_restarts_an_agent_whose_firewall_stopped_after_asking(fake, p):
+    fake.has(p.firewall, running=False)
+    fake.has(p.container)
+    fake.top += "9 agy --yolo\n"
+    assert len(lifecycle(containers.start, p)) == 1
+    assert fake.events == ["firewall start", f"docker restart {p.container}"]
+
+
+def test_start_restarts_a_detached_agent(fake, p):
+    fake.has(p.firewall, started="2026-12-09T11:00:00Z")
+    fake.has(p.container, started="2026-12-09T10:00:00Z")
+    lifecycle(containers.start, p)
+    assert fake.events == [f"docker restart {p.container}"]
+
+
+def test_start_refuses_a_container_of_another_project(fake, p):
+    fake.has(p.firewall, owner="/elsewhere")
+    fake.has(p.container)
+    with pytest.raises(Error, match="belongs to /elsewhere"):
+        lifecycle(containers.start, p)
+
+
+def test_stop_asks_then_stops_the_agent_then_the_firewall(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    fake.top += "9 agy --yolo\n"
+    assert len(lifecycle(containers.stop, p)) == 1
+    assert fake.events == [f"docker stop {p.container}", f"docker stop {p.firewall}"]
+
+
+def test_stop_stops_nothing_on_no(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    fake.top += "9 agy --yolo\n"
+    with pytest.raises(Error, match="nothing changed"):
+        lifecycle(containers.stop, p, answer=False)
+    assert fake.events == []
+
+
+def test_stop_skips_missing_and_stopped_containers(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container, running=False)
+    assert lifecycle(containers.stop, p) == []
+    assert fake.events == [f"docker stop {p.firewall}"]
+
+
+@pytest.mark.parametrize("which", ["firewall", "container"])
+def test_stop_refuses_a_container_of_another_project_before_stopping(fake, p, which):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    fake.has(getattr(p, which), owner="/elsewhere")
+    with pytest.raises(Error, match="belongs to /elsewhere"):
+        lifecycle(containers.stop, p)
+    assert fake.events == []
