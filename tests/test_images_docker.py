@@ -1,8 +1,6 @@
 """Docker smoke tests for the `-uid` image: IDs, owners and devcontainers' skip rules.
 
 Docker tests are slow: `uv run pytest -m docker` to run these.
-The stand-in project image is the default base image plus a user at UID 1500, a group at GID
-1600 and a file in agent's home: the clashes devcontainers' rules handle.
 """
 
 import subprocess
@@ -15,6 +13,7 @@ from pandora.project import Project, project_key
 
 pytestmark = pytest.mark.docker
 
+# the project image: the clashes devcontainers' rules handle
 STAND_IN = f"""\
 FROM {images.DEFAULT_TAG}
 RUN touch /home/agent/f && chown agent:agent /home/agent/f \

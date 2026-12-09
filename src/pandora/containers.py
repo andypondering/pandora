@@ -1,15 +1,4 @@
-"""The agent container's docker arguments, built only from Pandora's code and the machine config.
-
-agent_create_argv(): `docker create` joining the firewall's netns, with no capabilities and no
-new privileges; mounts the clone's volume, the state dir's gitconfig (ro), the machine's mounts
-(ro) and each installed agent's per-project volumes; its main process only sleeps (agents run
-through agent_exec_argv). It carries a config-hash label: the hash of its arguments and the
-image ID, which `up` compares to detect a changed config.
-up(): builds the images, inspects both containers, plans with plan() (a pure decision table),
-asks before recreating a changed container or stopping agent sessions, acts, then adds the
-host's `pandora` remote and seeds a new clone. A failed up removes the containers it created
-and keeps volumes. Each create's argv is saved in the state dir to show what changed later.
-"""
+"""The agent container's docker arguments, and `up`: bring the firewall and agent up."""
 
 import csv
 import io
@@ -52,7 +41,7 @@ def agent_create_argv(
         *_mounts(project, installed, config.mounts),
         *_env(installed, config.env),
     ]  # fmt: skip
-    command = [image, "sleep", "infinity"]
+    command = [image, "sleep", "infinity"]  # agents run through agent_exec_argv
     return [*argv, *docker.hash_label(argv + command, image_id), *command]
 
 
@@ -120,9 +109,8 @@ def _env(installed: list[Agent], env: Mapping[str, str]) -> list[str]:
 class Found:
     state: str  # "missing", "stopped" or "running"
     changed: bool = False  # its config-hash label differs from what up would create
-    detached: bool = (
-        False  # a running agent whose firewall started after it: only lo left
-    )
+    # a running agent whose firewall started after it: only lo left
+    detached: bool = False
 
 
 Action = tuple[str, str]  # (create|start|restart|remove, firewall|agent)
@@ -148,9 +136,8 @@ def plan(
         actions.append(("create", "agent"))
     elif agent.state == "stopped":
         actions.append(("start", "agent"))
-    elif (
-        fw.state == "stopped" or agent.detached
-    ):  # only lo left; a restart rejoins the netns
+    elif fw.state == "stopped" or agent.detached:
+        # only lo left; a restart rejoins the netns
         actions.append(("restart", "agent"))
     return actions
 
@@ -228,9 +215,8 @@ def up(
     ask: Callable[[str], bool],
     say: Callable[[str], None],
 ) -> None:
-    """Bring the project's firewall and agent up with cfg (merged config): create what is
-    missing, start what is stopped, recreate on recreate or a change ask approves; then
-    seed a new clone. On failure, remove the containers this run created; keep volumes."""
+    """Create, start or recreate (on recreate, or a change ask approves) the firewall and
+    agent with cfg (merged), then seed a new clone; a failure removes what this run created."""
     config.write_gitconfig(project.state_dir / "gitconfig", project.main_worktree, cfg)
     images.ensure_base(project)
     run_image = images.build_project(project)
@@ -364,7 +350,7 @@ def _act(
                 )
         clone.add_remote(project)
         _seed_if_new(project)
-    except Error:
+    except Error:  # volumes stay: they may hold the agent's work
         for container in reversed(created):
             docker.remove(container)
         raise

@@ -2,12 +2,6 @@
 
 Machine config: `config.toml` in Pandora's config dir, trusted and host only.
 Project config: `.pandora/config.toml`, team-shared; only allowlist and env.
-merge() unions the allowlists; the project's env overrides the machine's.
-A missing file gives the defaults; unknown keys are refused.
-write_gitconfig() writes the container's gitconfig from the project's git identity.
-project_template() is the `.pandora/config.toml` `init` writes.
-
-Mounts paths can use env vars: host paths expand `~` and `$VAR`/`${VAR}`.
 """
 
 import ipaddress
@@ -119,6 +113,7 @@ def _host_git_config(main_worktree: Path, key: str, override: str) -> str:
 
 
 def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T:
+    """The parsed file at path; the defaults when it is missing."""
     try:
         data = tomllib.loads(path.read_text())
     except FileNotFoundError:

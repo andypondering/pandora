@@ -1,10 +1,6 @@
-"""Agent definitions, shipped as package data in `data/agents/<name>/`.
+"""Agent definitions: package data in `data/agents/<name>/`.
 
-Each holds:
-- `agent.toml` (command, skip-permissions flag, env, volumes)
-- `allowlist` (runtime domains, read on the host for the firewall)
-- `install.sh` (run as root at image build by `pandora-install-agent`),
-  given the project Dockerfile's `PANDORA_AGENT_<NAME>_VERSION`.
+Each holds `agent.toml`, its runtime `allowlist` and its `install.sh`.
 """
 
 import tomllib
@@ -26,10 +22,9 @@ class Agent:
     command: str
     skip_permissions: str  # the flag that skips its approval prompts
     env: Mapping[str, str]
-    volumes: Mapping[
-        str, str
-    ]  # <what> -> container path; volume pandora-<key>-<name>-<what>
-    allowlist: tuple[str, ...]
+    # <what> -> container path; volume pandora-<key>-<name>-<what>
+    volumes: Mapping[str, str]
+    allowlist: tuple[str, ...]  # runtime domains, read on the host for the firewall
 
 
 def names() -> tuple[str, ...]:
@@ -53,6 +48,7 @@ def load(name: str) -> Agent:
 
 
 def install_script(name: str) -> Path:
+    """Run as root at image build by `pandora-install-agent`, with the version ARG's value."""
     return _DIR / name / "install.sh"
 
 

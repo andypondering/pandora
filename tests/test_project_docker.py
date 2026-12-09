@@ -1,7 +1,6 @@
 """Docker smoke tests for the project image: built from `.pandora/`, labelled, agents installed.
 
-Docker tests are slow: `uv run pytest -m docker` to run these. They build the default base
-image (pulling Debian), then project images on it, installing agy from its release manifest.
+Docker tests are slow: `uv run pytest -m docker` to run these.
 """
 
 import subprocess
@@ -53,9 +52,7 @@ def test_build_project_with_agy(project_factory):
                f'{{{{index .Config.Labels "{docker.PROJECT_LABEL}"}}}}', p.image)  # fmt: skip
     assert label == str(p.main_worktree)
     assert sh("docker", "run", "--rm", image, "cat", "/etc/pandora/agents") == "agy"
-    uid = sh(
-        "docker", "run", "--rm", "-u", "agent", image, "id", "-u"
-    )  # §8: runs as agent
+    uid = sh("docker", "run", "--rm", "-u", "agent", image, "id", "-u")
     assert uid == str(images.host_ids()[0])
 
 
@@ -70,7 +67,6 @@ def test_version_arg_reaches_the_install(project_factory):
     dockerfile = p.main_worktree / ".pandora" / "Dockerfile"
     pinned = dockerfile.read_text().replace("_VERSION=latest", "_VERSION=0.0.0")
     dockerfile.write_text(pinned)
-    with pytest.raises(
-        Error, match="wanted 0.0.0"
-    ):  # the Dockerfile's ARG reaches install.sh, whose message reaches the user
+    # the Dockerfile's ARG reaches install.sh, whose message reaches the user
+    with pytest.raises(Error, match="wanted 0.0.0"):
         images.build_project(p)

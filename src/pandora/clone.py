@@ -1,8 +1,7 @@
 """Clone mode: the agent works in its own clone, in a volume; the host repo is never mounted.
 
-The host reaches the clone through a git remote `pandora` (URL `pandora::<key>`) and
-git-remote-pandora, which runs git's transport programs inside a container: `docker exec`
-while the agent runs, else a throwaway offline container on the volume.
+The host reaches the clone through the git remote `pandora`, URL `pandora::<key>`,
+which goes to `git-remote-pandora`.
 
 Ref behaviour: agent cloning host machine repo ~= human cloning remote repo.
 """
@@ -101,9 +100,8 @@ def seed(project: Project) -> None:
     docker.exec_in(project.container, ["git", "init", "-q", ws])
     in_clone("config", "remote.origin.url", ORIGIN_PLACEHOLDER)
     in_clone("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
-    _host_git(
-        project, "push", "-q", REMOTE
-    )  # through the helper: push refspecs fill origin/*
+    # via the helper; push refspecs fill origin/*
+    _host_git(project, "push", "-q", REMOTE)
     if branch:
         in_clone(
             "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{branch}"

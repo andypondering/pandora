@@ -1,9 +1,6 @@
 """Docker behaviour tests for the firewall: what the agent's network namespace can reach.
 
-Docker tests are slow: `uv run pytest -m docker` to run these. They build `pandora-fw:1`
-(pulling debian:13-slim), start a firewall allowing github.com, and probe from a container
-joined to its netns with no capabilities (as the agent's). The probe image is test-only,
-so the firewall image carries no probe tools.
+Docker tests are slow: `uv run pytest -m docker` to run these.
 """
 
 import json
@@ -32,6 +29,7 @@ def make_project(tmp_path) -> Project:
     return Project(main_worktree=path, here=path, key=key, state_dir=tmp_path / key)
 
 
+# test-only, so the firewall image carries no probe tools
 PROBE_IMAGE = "pandora-test-probe"
 PROBE_DOCKERFILE = """FROM debian:13-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -42,7 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
 @pytest.fixture(scope="session")
 def fw_image() -> str:
     sh("docker", "build", "-q", "-t", PROBE_IMAGE, "-", input=PROBE_DOCKERFILE)
-    return images.build_firewall()
+    return images.build_firewall()  # --pull: fetches debian:13-slim
 
 
 @pytest.fixture

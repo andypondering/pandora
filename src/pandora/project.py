@@ -1,10 +1,7 @@
 """Project identity: which main worktree Pandora serves, and the names derived from it.
 
 A project is a git repo's main worktree; its linked worktrees, anywhere on the host,
-share its containers and clone. The project key `<dir>-<hash>` names the containers, the
-project image and the host state dir (`$XDG_STATE_HOME/pandora/<key>`).
-
-Requires: git to read from `rev-parse`.
+share its containers and clone.
 """
 
 import hashlib
@@ -68,9 +65,8 @@ def project_key(main_worktree: Path) -> str:
         re.sub(r"[^a-z0-9._-]+", "-", main_worktree.name.lower()).lstrip("._-")
         or "project"
     )
-    digest = hashlib.sha256(
-        str(main_worktree).encode()
-    ).hexdigest()  # ref: devcontainer vsc-<basename dir>-<hash>
+    # ref: devcontainer vsc-<basename dir>-<hash>
+    digest = hashlib.sha256(str(main_worktree).encode()).hexdigest()
     return f"{name}-{digest}"
 
 

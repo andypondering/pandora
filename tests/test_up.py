@@ -1,7 +1,6 @@
 """`up`: create, start or recreate the firewall and agent containers, then seed the clone.
 
-Every collaborator (images, docker, firewall, clone, gitconfig) is faked; the fake records
-what up does, in order.
+Every collaborator is faked; the fake records what up does, in order.
 """
 
 import dataclasses

@@ -4,6 +4,7 @@ Git starts the helper for a `pandora::<key>` URL, asks its capabilities, then se
 `connect git-upload-pack` (fetch) or `connect git-receive-pack` (push). After the
 helper's blank-line reply, the same stdin/stdout carry the pack protocol, so the
 helper execs the transport program in a container on them (clone.transport).
+
 Git runs the helper in the repo's top dir: the project comes from there, never the URL.
 """
 
@@ -37,7 +38,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def serve(stdin: BinaryIO, stdout: BinaryIO) -> str | None:
-    """Answer git's commands until `connect <service>`; return the service, None if git ends."""
+    """Answer git's commands until `connect <service>`; return the service, None if git ends.
+    After our blank-line reply to connect, the pack protocol follows on the same stdin/stdout."""
     while line := stdin.readline():
         # WARN: readline must not read past the connect line: the pack data after it belongs
         # to the transport program. Safe, as git waits for our reply before sending any.

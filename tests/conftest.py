@@ -24,5 +24,5 @@ def git_calls(monkeypatch) -> list[list[str]]:
 
 @pytest.fixture(scope="session")
 def default_base() -> str:
-    """The default base image, built once per run (Docker tests only)."""
+    """The default base image, built once per run with --pull (Docker tests only)."""
     return images.build_base(images.DEFAULT_VARIANT)

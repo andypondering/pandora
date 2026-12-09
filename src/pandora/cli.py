@@ -1,7 +1,4 @@
-"""Command-line interface: argument parsing and dispatch to subcommands.
-
-No subcommands yet; without one, Pandora prints its help.
-"""
+"""Command-line interface: argument parsing and dispatch to subcommands."""
 
 import argparse
 

@@ -1,8 +1,6 @@
 """Docker smoke tests for the base images, per variant: user, tools, agents, sudo blocked.
 
-Docker tests are slow: `uv run pytest -m docker` to run these. They build `pandora:1-debian`
-(= `pandora:1`) and `pandora:1-arch` from the shipped Dockerfiles (pulling the distros)
-and install agy from its release manifest.
+Docker tests are slow: `uv run pytest -m docker` to run these.
 """
 
 import subprocess
@@ -41,12 +39,14 @@ def image_id(tag: str) -> str:
 
 @pytest.fixture(scope="session", params=VARIANTS)
 def base(request) -> str:
+    """Each base image, built with --pull (fetches the distro)."""
     return images.build_base(request.param)
 
 
 @pytest.fixture(scope="session")
 def with_agy(base):
-    """The base image plus agy, installed twice (the record keeps one line); removed after."""
+    """The base image plus agy (from its release manifest), installed twice (the record keeps
+    one line); removed after."""
     tag = f"pandora-test-{base.replace(':', '-')}-agy"
     subprocess.run(
         ["docker", "build", "-q", "-t", tag, "-"],

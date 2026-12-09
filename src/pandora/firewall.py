@@ -1,14 +1,6 @@
-"""The firewall's pure parts: what it allows, its nftables ruleset, and checks of what nft lists.
+"""The firewall: its allowlist, nftables ruleset, container, and checks of what it loaded.
 
-The allowlist is Pandora's base list (empty), each installed agent's and the merged config's.
-The ruleset is one `table inet pandora`: output allows loopback, replies, DNS to the
-firewall's nameservers and the allowed addresses, rejects private ranges (even allowlisted
-ones) and logs then rejects the rest; input and forward drop.
-start() creates the firewall container, copies the ruleset in and starts it: its entrypoint
-loads the ruleset at every container start (a stopped netns loses its rules), adding that
-start's resolv.conf nameservers to the DNS sets in the same transaction. check_loaded then
-verifies `nft -j list ruleset`. start_checked() restarts an existing one, with the same checks.
-Host lookups: domains resolve once, on the host, when the firewall is created.
+Domains resolve once, on the host, when the firewall is created.
 """
 
 import ipaddress
@@ -26,9 +18,9 @@ from pandora.project import Project
 TABLE = "pandora"
 LOG_GROUP = 1  # nflog group the firewall's blocked-packet reader listens on
 BLOCKED_LOG = "/var/log/pandora/blocked.log"  # in the firewall container; its entrypoint writes it
-RULES = (
-    "/etc/pandora/firewall.nft"  # in the firewall container; its entrypoint loads it
-)
+# in the firewall container; its entrypoint loads it at every start (a stopped netns
+# loses its rules)
+RULES = "/etc/pandora/firewall.nft"
 LOAD_POLLS, LOAD_POLL_SECONDS = 100, 0.05  # wait for the entrypoint to load the ruleset
 CHAINS = ("output", "input", "forward")  # each hooks the netfilter hook of its name
 PRIVATE_V4 = (
@@ -103,7 +95,7 @@ def nameservers(resolv_conf: str) -> tuple[str, ...]:
 
 def ruleset(addresses: Iterable[str]) -> str:
     """The nftables ruleset allowing addresses (resolved allowlist); DNS goes to the sets
-    dns_v4/dns_v6, which the firewall's entrypoint fills from its resolv.conf."""
+    dns_v4/dns_v6, which the entrypoint fills from resolv.conf in the same transaction."""
     v4, v6 = _by_version(addresses)
     replies = "ct state established,related accept"
     output = [
@@ -158,14 +150,12 @@ def create_argv(
 def start(
     project: Project, allowlist: Iterable[str], image: str, image_id: str
 ) -> None:
-    """Create the firewall container from image (ID image_id) with the ruleset for allowlist
-    (composed) in it, start it and check what its entrypoint loaded; on any failure, remove
-    the container."""
+    """Create the firewall with the ruleset for allowlist (composed), start it and check
+    what it loaded; on any failure, remove it."""
     allowlist = list(allowlist)
     rules = project.state_dir / "firewall.nft"
-    text = ruleset(
-        allowed_addresses(allowlist)
-    )  # before the container: nothing to clean up
+    # before the container: nothing to clean up
+    text = ruleset(allowed_addresses(allowlist))
     rules.parent.mkdir(parents=True, exist_ok=True)
     rules.write_text(text)
     docker.run(create_argv(project, image, image_id, allowlist))

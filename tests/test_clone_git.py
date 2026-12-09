@@ -1,8 +1,4 @@
-"""Tests for clone mode with real git and a stand-in docker: remote, seeding, helper routes.
-
-A fake `docker` on PATH plays the container: `exec`/`run` run the command locally with
-`/workspaces` mapped to a temp dir; `inspect` answers from a JSON state file.
-"""
+"""Tests for clone mode with real git and a stand-in docker: remote, seeding, helper routes."""
 
 import json
 import os
@@ -17,6 +13,8 @@ from pandora.project import Project, locate
 
 ROOT = Path(__file__).resolve().parent.parent  # holds the git-remote-pandora wrapper
 
+# Plays the container: exec/run run locally, /workspaces mapped to a temp dir;
+# inspect answers from a JSON state file.
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json, os, sys
 state = json.load(open(os.environ["FAKE_DOCKER_STATE"]))
