@@ -1,0 +1,275 @@
+"""`up`: create, start or recreate the firewall and agent containers, then seed the clone.
+
+Every collaborator (images, docker, firewall, clone, gitconfig) is faked; the fake records
+what up does, in order.
+"""
+
+import dataclasses
+from pathlib import Path
+
+import pytest
+
+from pandora import Error, clone, config, containers, docker, firewall, images
+from pandora.agents import Agent
+from pandora.config import MachineConfig
+from pandora.project import Project, project_key
+
+AGENT = Agent(
+    name="agy", command="agy", skip_permissions="--yolo", env={},
+    volumes={"config": "/home/agent/.gemini"}, allowlist=("agy.example.com",),
+)  # fmt: skip
+CONFIG = MachineConfig(allowlist=("github.com",))
+RUN_IMAGE, RUN_ID, FW_ID = "run-img", "sha256:run", "sha256:fw"
+
+
+def project(tmp_path) -> Project:
+    path = Path("/home/u/code/proj")
+    key = project_key(path)
+    return Project(main_worktree=path, here=path, key=key, state_dir=tmp_path / key)
+
+
+def fw_argv(p: Project, cfg: MachineConfig = CONFIG) -> list[str]:
+    allowlist = firewall.compose(cfg.allowlist, [AGENT])
+    return firewall.create_argv(p, images.FIREWALL_TAG, FW_ID, allowlist)
+
+
+def agent_argv(p: Project, cfg: MachineConfig = CONFIG) -> list[str]:
+    return containers.agent_create_argv(p, RUN_IMAGE, RUN_ID, [AGENT], cfg)
+
+
+class Fake:
+    """The docker world up sees: containers by name, volumes, whether the clone exists."""
+
+    def __init__(self, monkeypatch, p: Project):
+        self.p = p
+        self.events: list[str] = []
+        self.containers: dict[str, dict] = {}
+        self.volumes: dict[str, str] = {}  # name -> owner
+        self.git = True  # the clone has <ws>/.git
+        self.top = (
+            "PID COMMAND\n1 /sbin/docker-init -- sleep infinity\n7 sleep infinity\n"
+        )
+        self.fail_on = ""  # an event that raises Error
+        for name in ("run", "remove", "inspect_container", "inspect_volume", "exec_in"):
+            monkeypatch.setattr(docker, name, getattr(self, name))
+        monkeypatch.setattr(
+            docker, "image_id", lambda i: RUN_ID if i == RUN_IMAGE else FW_ID
+        )
+        monkeypatch.setattr(config, "write_gitconfig", lambda *a: self.log("gitconfig"))
+        monkeypatch.setattr(images, "ensure_base", lambda p: self.log("ensure_base"))
+        monkeypatch.setattr(images, "build_project", lambda p: RUN_IMAGE)
+        monkeypatch.setattr(images, "ensure_firewall", lambda: images.FIREWALL_TAG)
+        monkeypatch.setattr(images, "installed_agents", lambda i: (AGENT,))
+        monkeypatch.setattr(firewall, "start", self.firewall_start)
+        monkeypatch.setattr(
+            firewall, "start_checked", lambda p: self.log("firewall start")
+        )
+        monkeypatch.setattr(clone, "add_remote", lambda p: self.log("add_remote"))
+        monkeypatch.setattr(clone, "seed", lambda p: self.log("seed"))
+
+    def log(self, event: str) -> None:
+        self.events.append(event)
+        if self.fail_on and event.startswith(self.fail_on):
+            raise Error(f"failed: {event}")
+
+    def has(self, name, *, running=True, changed=False, started="2026-12-09T10:00:00Z",
+            owner=None):  # fmt: skip
+        argv = fw_argv(self.p) if name == self.p.firewall else agent_argv(self.p)
+        self.containers[name] = {
+            "State": {"Running": running, "StartedAt": started},
+            "Config": {"Labels": {
+                docker.PROJECT_LABEL: owner or str(self.p.main_worktree),
+                docker.CONFIG_HASH_LABEL: "old" if changed else containers.split_hash(argv)[1],
+            }},
+        }  # fmt: skip
+
+    def firewall_start(self, p, allowlist, image, image_id):
+        self.log("firewall create")
+        assert list(allowlist) == ["agy.example.com", "github.com"]
+        self.has(p.firewall)
+
+    def run(self, argv):
+        if argv[1] == "top":
+            return self.top
+        self.log(" ".join(argv[:3]) if argv[1] == "create" else " ".join(argv))
+        if argv[1] == "create":
+            self.has(argv[3], running=False)
+        return ""
+
+    def remove(self, name):
+        self.log(f"remove {name}")
+        self.containers.pop(name, None)
+
+    def inspect_container(self, name):
+        return self.containers.get(name)
+
+    def inspect_volume(self, name):
+        owner = self.volumes.get(name)
+        return None if owner is None else {"Labels": {docker.PROJECT_LABEL: owner}}
+
+    def exec_in(self, container, argv, *, user="agent", stdin=None):
+        if argv[0] == "test":
+            if not self.git:
+                raise Error("no .git")
+            return ""
+        self.log("exec " + " ".join(argv))
+        return ""
+
+
+def up(p, *, recreate=False, answer=True, cfg=CONFIG):
+    asked: list[str] = []
+    said: list[str] = []
+
+    def ask(question):
+        asked.append(question)
+        return answer
+
+    containers.up(p, cfg, recreate=recreate, ask=ask, say=said.append)
+    return asked, said
+
+
+@pytest.fixture
+def p(tmp_path):
+    return project(tmp_path)
+
+
+@pytest.fixture
+def fake(monkeypatch, p):
+    return Fake(monkeypatch, p)
+
+
+def volume_create(p, name):
+    return (
+        f"docker volume create --label {docker.PROJECT_LABEL}={p.main_worktree} {name}"
+    )
+
+
+def test_up_creates_everything_then_seeds_a_new_clone(fake, p):
+    fake.git = False
+    asked, _ = up(p)
+    assert asked == []
+    assert fake.events == [
+        "gitconfig", "ensure_base",
+        volume_create(p, p.volume),
+        volume_create(p, containers.agent_volume(p, "agy", "config")),
+        "firewall create",
+        "docker create --name",
+        f"docker start {p.container}",
+        "add_remote", "seed",
+    ]  # fmt: skip
+    assert containers.load_record(p.state_dir / "agent.json") == {
+        "argv": containers.split_hash(agent_argv(p))[0], "inputs": [RUN_ID],
+    }  # fmt: skip
+    fw_record = containers.load_record(p.state_dir / "firewall.json")
+    assert fw_record and fw_record["inputs"] == [FW_ID, "agy.example.com", "github.com"]
+
+
+def test_up_leaves_running_unchanged_containers_and_an_existing_clone(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    fake.volumes = {p.volume: str(p.main_worktree)}
+    fake.volumes[containers.agent_volume(p, "agy", "config")] = str(p.main_worktree)
+    asked, _ = up(p)
+    assert asked == []
+    assert fake.events == ["gitconfig", "ensure_base", "add_remote"]
+
+
+def test_up_starts_stopped_containers_firewall_first(fake, p):
+    fake.has(p.firewall, running=False)
+    fake.has(p.container, running=False)
+    up(p)
+    assert fake.events[-3:] == [
+        "firewall start", f"docker start {p.container}", "add_remote",
+    ]  # fmt: skip
+
+
+def test_up_restarts_an_agent_detached_from_a_restarted_firewall(fake, p):
+    fake.has(p.firewall, started="2026-12-09T11:00:00Z")
+    fake.has(p.container, started="2026-12-09T10:00:00Z")
+    up(p)
+    assert f"docker restart {p.container}" in fake.events
+
+
+def test_up_asks_before_recreating_a_changed_agent_and_shows_what_changed(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container, changed=True)
+    old = dataclasses.replace(CONFIG, env={"A": "1"})
+    containers.save_record(
+        p.state_dir / "agent.json",
+        containers.split_hash(agent_argv(p, old))[0],
+        [RUN_ID],
+    )
+    asked, said = up(p)
+    assert "  - A=1" in said
+    assert len(asked) == 1 and "ecreate" in asked[0]
+    assert fake.events[-4:] == [
+        f"remove {p.container}", "docker create --name", f"docker start {p.container}",
+        "add_remote",
+    ]  # fmt: skip
+
+
+def test_up_keeps_the_old_config_on_no(fake, p):
+    fake.has(p.firewall, changed=True)
+    fake.has(p.container)
+    asked, said = up(p, answer=False)
+    assert len(asked) == 1
+    assert any("old config" in s for s in said)
+    assert not any(e.startswith(("remove", "firewall")) for e in fake.events)
+
+
+def test_up_recreate_recreates_both_without_asking(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container, running=False)
+    asked, _ = up(p, recreate=True)
+    assert asked == []
+    assert [e for e in fake.events if e.startswith(("remove", "firewall"))] == [
+        f"remove {p.container}", f"remove {p.firewall}", "firewall create",
+    ]  # fmt: skip
+
+
+def test_up_asks_before_stopping_agent_sessions_and_stops_nothing_on_no(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    fake.top += "9 agy --yolo\n"
+    with pytest.raises(Error, match="nothing changed"):
+        up(p, recreate=True, answer=False)
+    assert not any(e.startswith("remove") for e in fake.events)
+
+
+def test_up_asks_no_session_question_when_none_run(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    asked, _ = up(p, recreate=True)
+    assert asked == []
+
+
+def test_up_removes_what_it_created_on_failure_and_keeps_volumes(fake, p):
+    fake.fail_on = f"docker start {p.container}"
+    with pytest.raises(Error, match="failed"):
+        up(p)
+    assert fake.events[-2:] == [f"remove {p.container}", f"remove {p.firewall}"]
+    assert not any("volume rm" in e for e in fake.events)
+
+
+def test_up_removes_a_failed_seed_so_the_next_up_reseeds(fake, p):
+    fake.git = False
+    fake.fail_on = "seed"
+    with pytest.raises(Error, match="failed: seed"):
+        up(p)
+    assert fake.events[-3:] == [
+        f"exec rm -rf {p.workspace}/.git", f"remove {p.container}", f"remove {p.firewall}",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("which", ["firewall", "container"])
+def test_up_refuses_a_container_of_another_project(fake, p, which):
+    fake.has(getattr(p, which), owner="/elsewhere")
+    with pytest.raises(Error, match="belongs to /elsewhere"):
+        up(p)
+    assert fake.events == ["gitconfig", "ensure_base"]
+
+
+def test_up_refuses_a_volume_of_another_project(fake, p):
+    fake.volumes = {p.volume: "/elsewhere"}
+    with pytest.raises(Error, match=f"volume {p.volume} belongs to /elsewhere"):
+        up(p)

@@ -108,3 +108,107 @@ def test_agent_exec_argv_adds_the_skip_flag_when_set_and_no_tty_without_one():
         "docker", "exec", "-i", "-u", "agent", "-w", p.workspace, p.container,
         "agy", "--yolo", "x",
     ]  # fmt: skip
+
+
+# The planner: what `up` does, from the containers' states and the recreate decisions
+
+MISSING, STOPPED, RUNNING = (
+    containers.Found(s) for s in ("missing", "stopped", "running")
+)
+
+
+def plan(fw, agent, recreate_fw=False, recreate_agent=False):
+    return containers.plan(fw, agent, recreate_fw, recreate_agent)
+
+
+def test_plan_creates_both_when_missing():
+    assert plan(MISSING, MISSING) == [("create", "firewall"), ("create", "agent")]
+
+
+def test_plan_leaves_both_running():
+    assert plan(RUNNING, RUNNING) == []
+
+
+def test_plan_starts_the_stopped_firewall_first():
+    assert plan(STOPPED, STOPPED) == [("start", "firewall"), ("start", "agent")]
+
+
+def test_plan_restarts_an_agent_whose_firewall_was_stopped():
+    # a joined container keeps only lo once its firewall stops; starting the firewall again
+    # does not reconnect it
+    assert plan(STOPPED, RUNNING) == [("start", "firewall"), ("restart", "agent")]
+
+
+def test_plan_recreates_the_agent_with_a_new_firewall():
+    # docker joins the firewall's netns by ID: the old agent can never start again
+    assert plan(RUNNING, RUNNING, recreate_fw=True) == [
+        ("remove", "agent"), ("remove", "firewall"),
+        ("create", "firewall"), ("create", "agent"),
+    ]  # fmt: skip
+    assert plan(MISSING, STOPPED) == [
+        ("remove", "agent"), ("create", "firewall"), ("create", "agent"),
+    ]  # fmt: skip
+
+
+def test_plan_recreates_only_the_agent():
+    assert plan(RUNNING, RUNNING, recreate_agent=True) == [
+        ("remove", "agent"), ("create", "agent"),
+    ]  # fmt: skip
+
+
+def test_stops_agent():
+    assert containers.stops_agent([("remove", "agent")], RUNNING)
+    assert containers.stops_agent([("restart", "agent")], RUNNING)
+    assert not containers.stops_agent([("remove", "agent")], STOPPED)
+    assert not containers.stops_agent([("start", "firewall")], RUNNING)
+
+
+def test_sessions_skips_init_and_the_main_sleep():
+    top = (
+        "PID   COMMAND\n"
+        "4021  /sbin/docker-init -- sleep infinity\n"
+        "4040  sleep infinity\n"
+        "5011  agy --dangerously-skip-permissions\n"
+        "5100  bash\n"
+    )
+    assert containers.sessions(top) == ["agy --dangerously-skip-permissions", "bash"]
+
+
+def test_plan_restarts_an_agent_detached_from_a_restarted_firewall():
+    detached = containers.Found("running", detached=True)
+    assert plan(RUNNING, detached) == [("restart", "agent")]
+
+
+# What changed: the record of what a container was created from
+
+
+def test_split_hash():
+    argv = containers.agent_create_argv(project(), "img", "sha256:1", [AGENT], CONFIG)
+    assert containers.split_hash(argv) == (without_hash(argv), hash_of(argv))
+
+
+def test_record_round_trip(tmp_path):
+    path = tmp_path / "state" / "agent.json"
+    containers.save_record(path, ["docker", "create"], ["sha256:1"])
+    assert containers.load_record(path) == {
+        "argv": ["docker", "create"],
+        "inputs": ["sha256:1"],
+    }
+    assert containers.load_record(tmp_path / "none.json") is None
+
+
+def test_describe_change():
+    saved = {
+        "argv": ["create", "-e", "A=1", "img"],
+        "inputs": ["sha256:1", "github.com"],
+    }
+    lines = containers.describe_change(
+        saved, ["create", "-e", "A=2", "img"], ["sha256:2", "github.com", "pypi.org"]
+    )
+    assert lines == ["image rebuilt", "- A=1", "+ A=2", "+ allowlist pypi.org"]
+
+
+def test_describe_change_without_a_record():
+    assert containers.describe_change(None, ["x"], ["sha256:1"]) == [
+        "config changed (no record of the previous one)"
+    ]
