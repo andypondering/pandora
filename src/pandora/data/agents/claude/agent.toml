@@ -1,11 +1,8 @@
 # claude, Anthropic's Claude Code: how Pandora installs and runs it.
 command = "claude"
-# --settings: skips the confirmation the skip flag asks for; a run's own --settings comes later
-skip_permissions = [
-  "--dangerously-skip-permissions",
-  "--settings",
-  '{"skipDangerousModePermissionPrompt":true}',
-]
+# NOTE: the flag's one-time warning is answered in the user's settings, not here: claude keeps
+# only the last --settings, so one from Pandora would be lost to the user's (docs/agents/claude.md)
+skip_permissions = ["--dangerously-skip-permissions"]
 
 [env]
 # the volume holds .claude.json too (else in ~, lost with the container)

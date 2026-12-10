@@ -35,11 +35,8 @@ def test_agy():
 def test_claude():
     a = agents.load("claude")
     assert a.command == "claude"
-    assert a.skip_permissions == (
-        "--dangerously-skip-permissions",
-        "--settings",
-        '{"skipDangerousModePermissionPrompt":true}',
-    )
+    # its warning's answer lives in the user's settings, not passed by Pandora
+    assert a.skip_permissions == ("--dangerously-skip-permissions",)
     assert a.env == {
         "CLAUDE_CONFIG_DIR": "/home/agent/.claude",
         "DISABLE_AUTOUPDATER": "1",

@@ -42,16 +42,23 @@ than in `~`, where a recreate would lose it.
 
 The firewall allows claude's runtime domain automatically: `api.anthropic.com`, which also
 serves sign-in and token refresh. Claude's telemetry hosts stay blocked and show up in
-`pandora blocked`. If a sign-in ever fails, look there first: allowing
-`platform.claude.com` (named in Anthropic's docs for the sign-in's token exchange) is the
-first thing to try.
+`pandora blocked`. `platform.claude.com`, which Anthropic's docs name for the sign-in's
+token exchange, is reachable too: it shares `api.anthropic.com`'s address (the firewall
+filters by address). If a sign-in ever fails, look in `pandora blocked` first: allowing
+`platform.claude.com` is the first thing to try.
 
 ## Permission prompts
 
-Pandora runs claude with
-`--dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}'`:
-the setting skips the warning claude shows before it obeys the flag. To get the prompts
-back, in your machine config or the project's local file:
+Pandora runs claude with `--dangerously-skip-permissions`. Before it obeys the flag, claude
+shows a warning once and asks you to accept it. Your answer is saved as
+`"skipDangerousModePermissionPrompt": true` in `~/.claude/settings.json`, in the project's
+volume, so each project asks once.
+
+**If you bring your own `settings.json`** (below), put that key in it: then claude never asks,
+and never needs to write to your file. The same goes for a `--settings` you pass to claude:
+claude keeps only the last `--settings` it is given, whole.
+
+To get the prompts back, in your machine config or the project's local file:
 
 ```toml
 claude.skip_permissions = false
@@ -66,7 +73,7 @@ Keep your files in a folder on your host:
 ```
 /path/to/claude
 ├── CLAUDE.md        # claude's global instructions
-└── settings.json    # claude's user settings
+└── settings.json    # claude's user settings, with "skipDangerousModePermissionPrompt": true
 ```
 
 In your machine config (every project) or the project's local file; the config files
