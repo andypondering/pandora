@@ -40,14 +40,14 @@ def test_shipped_definitions_are_well_formed(name):
 
 
 @pytest.mark.parametrize("name", agents.names())
-@pytest.mark.parametrize("part", ["env", "firewall", "section"])
+@pytest.mark.parametrize("part", ["env", "firewall", "section", "files"])
 def test_shipped_config_snippets_load_uncommented(tmp_path, name, part):
-    """A snippet's example lines (`# key = ...`, `# [table]`, allowlist entries `#     "x",`)
-    load in the machine config."""
+    """A snippet's example lines (`# key = ...`, `# [table]`, list entries `#     "x",`, a
+    list's closing `# ]`) load in the machine config."""
     snippet = agents.config_snippet(name, part)
     if not snippet:
         pytest.skip(f"{name} has no config-{part}.toml")  # snippets are optional
-    example = re.compile(r"# (\[[\w-]+\](?: +#.*)?|[\w-]+ = .*|    \".*)")
+    example = re.compile(r"# (\[[\w-]+\](?: +#.*)?|[\w-]+ = .*|    \".*|\])")
     lines = [m[1] for m in map(example.fullmatch, snippet.splitlines()) if m]
     assert lines, f"{name}'s config-{part}.toml has no example line"
     if (

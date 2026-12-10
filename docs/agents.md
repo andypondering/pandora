@@ -57,6 +57,59 @@ skip_permissions = false
 
 It applies from the next agent run.
 
+## Your agent settings
+
+Bring your own agent files: mount them, then link each one where the agent looks for it.
+Keep them in a folder on your host, for example:
+
+```
+/path/to/agy
+├── AGENTS.md        # agy's global rules
+└── settings.json    # agy's settings
+```
+
+In your machine config (every project) or the project's local file. The config files
+`pandora init` writes hold this example, commented out: uncomment it and replace
+`/path/to/agy`.
+
+```toml
+mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]
+links = [
+    "/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md",
+    "/mnt/agy/settings.json:~/.gemini/antigravity-cli/settings.json",
+]
+```
+
+Then `pandora up`. It creates the container with the mount and makes the links: in the
+agent container, `~/.gemini/AGENTS.md` points at `/mnt/agy/AGENTS.md`, which is your host's
+`/path/to/agy/AGENTS.md`. `links` is shorthand for a short `ln -s` script `up` runs;
+[config.md](config.md#links) shows it.
+
+- **Mount the folder, not each file.** A single-file mount keeps the file it saw at start: an
+  editor that saves by writing a new file and renaming it leaves the container on the old
+  content. Through a folder mount, edits on your host show up at once.
+- **Link files into the agent's own dir, not over it.** agy writes sessions and logs in
+  `~/.gemini/antigravity-cli/`, so link single files there. A link path that is a real
+  directory is refused. A whole folder can be linked where nothing is yet:
+  `"/mnt/tool:~/.config/tool"`.
+- **`readonly`**: the agent can't change your host files; edit them on your host. Drop
+  `readonly` and the agent can write those host files.
+- The mount point is yours to pick; `/mnt/<name>` keeps clear of the image's own paths.
+- A link added later only needs `pandora up`; a new mount needs `up` to recreate the agent
+  container (it asks).
+
+**Known gotcha: agy asks again whether you trust the workspace.** agy saves the folders you
+trust in its `settings.json` (`trustedWorkspaces`), as you answer its "do you trust ...?"
+question. With a linked `settings.json`, that save lands in agy's own copy, not in your
+file, and the next `pandora up` links your file again: agy asks again. To avoid it, list
+the project's clone in your `settings.json`:
+
+```json
+{
+  "trustedWorkspaces": ["/workspaces/myproject"]
+}
+```
+
 ## Updates
 
 Agents in Pandora are updated by rebuilding the project image, never by updating
@@ -129,6 +182,6 @@ Definitions are data, in `src/pandora/data/agents/<name>/`:
 | `agent.toml` | `command`, the `skip_permissions` flag, `[env]`, `[volumes]` (name -> path in the container) |
 | `install.sh` | run as root at image build with the version: `install.sh <version\|latest>` |
 | `allowlist` | runtime domains, one per line; read on the host, never in the image |
-| `config-env.toml`, `config-firewall.toml`, `config-section.toml` | optional commented snippets `init` adds to the generated config files |
+| `config-env.toml`, `config-firewall.toml`, `config-files.toml`, `config-section.toml` | optional commented snippets `init` adds to the generated config files (`files`: a `mounts` and `links` example for the agent's own files) |
 
 Adding an agent to Pandora means adding such a directory; the CLI needs no change.

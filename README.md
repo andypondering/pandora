@@ -148,6 +148,9 @@ them again.
 **A domain stopped working.** Its CDN moved to addresses the firewall didn't resolve.
 `pandora up --recreate` resolves the allowlist again ([firewall.md](docs/firewall.md)).
 
+**Use your own agent settings.** Mount the folder that holds them, and link each file where
+the agent looks with `links`: [agents.md](docs/agents.md#your-agent-settings).
+
 **Give the agent a secret or an ignored file.** Env, env files, or a read-only mount outside
 the clone plus a symlink: [dev-env.md](docs/dev-env.md).
 

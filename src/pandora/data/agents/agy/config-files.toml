@@ -1,0 +1,6 @@
+# agy config example: your own /path/to/agy/{AGENTS.md,settings.json}.
+# mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]
+# links = [
+#     "/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md",
+#     "/mnt/agy/settings.json:~/.gemini/antigravity-cli/settings.json",
+# ]

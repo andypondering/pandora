@@ -125,7 +125,7 @@ Mount outside the clone (`/opt/...`, not `/workspaces/...`): see [dev-env.md](de
 
 Symlinks to make in the agent container, `"target:link"`: put a mounted file or dir where
 the agent or your project looks for it. Both paths are in the container, absolute or
-`~/...` (`~` is `/home/agent`).
+`~/...` (`~` is `/home/agent`). Example: [agents.md](agents.md#your-agent-settings).
 
 ```toml
 mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]

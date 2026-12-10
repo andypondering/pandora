@@ -34,6 +34,11 @@ SNIPPETS = {  # the fake agent's config-<part>.toml
     "env": '# fake: let it update itself\n# env = ["FAKE_UPDATE=on"]\n',
     "firewall": '#     "fake.example",  # fake: updates\n',
     "section": "# [fake]\n# skip_permissions = false  # fake's own note\n",
+    "files": (
+        "# fake: your fake files\n"
+        '# mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]\n'
+        '# links = ["/mnt/fake/rc:~/.fakerc"]\n'
+    ),
 }
 
 
@@ -598,6 +603,20 @@ def test_user_template_examples_load(tmp_path, kind):
         ("/opt/x/settings.json", "/home/agent/.config/x/settings.json"),
     )
     assert cfg.agent_settings("fake") == AgentSettings(skip_permissions=False)
+
+
+@pytest.mark.parametrize("kind", ["machine", "local"])
+def test_user_template_agent_files_example_loads(tmp_path, kind):
+    """An agent's mounts + links example, uncommented instead of the generic ones."""
+    text = config.machine_template() if kind == "machine" else config.local_template()
+    for line in (
+        'mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]',
+        'links = ["/mnt/fake/rc:~/.fakerc"]',
+    ):
+        text = uncomment(text, line)
+    cfg = load_text(tmp_path, text, kind)
+    assert cfg.mounts == ("type=bind,src=/path/to/fake,dst=/mnt/fake,readonly",)
+    assert cfg.links == (("/mnt/fake/rc", "/home/agent/.fakerc"),)
 
 
 @pytest.mark.parametrize("kind", ["machine", "local"])

@@ -376,10 +376,19 @@ def local_template() -> str:
 def _user_body() -> str:
     """The keys the machine and local files share, commented, with each agent's snippets."""
     env = "".join(agents.config_snippet(a, "env") for a in KNOWN_AGENTS)
+    # each starts with a blank line: an alternative to the generic mounts/links above
+    agent_files = "".join(
+        f"\n{agents.config_snippet(a, 'files')}"
+        for a in KNOWN_AGENTS
+        if agents.config_snippet(a, "files")
+    )
     firewall = "".join(agents.config_snippet(a, "firewall") for a in KNOWN_AGENTS)
     sections = "".join(f"\n{agents.config_snippet(a, 'section')}" for a in KNOWN_AGENTS)
     body = _template("body.toml").format(
-        agents_env=env, agents_firewall=firewall, agent_sections=sections
+        agents_env=env,
+        agents_files=agent_files,
+        agents_firewall=firewall,
+        agent_sections=sections,
     )
     return body.rstrip("\n")  # the including template ends the file
 
