@@ -10,8 +10,10 @@ skip_permissions = [
 [env]
 # the volume holds .claude.json too (else in ~, lost with the container)
 CLAUDE_CONFIG_DIR = "/home/agent/.claude"
-# self-update can't replace the root-owned binary; off, so claude doesn't try
+# Updates come by rebuilding (docs/self-update.md). AUTOUPDATER: the background updater.
+# UPDATES: `claude update` too, which would install an unused copy in ~/.local and say "updated".
 DISABLE_AUTOUPDATER = "1"
+DISABLE_UPDATES = "1"
 
 # Per-project volume `pandora-<key>-claude-config`; install.sh creates the mount point.
 [volumes]

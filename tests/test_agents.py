@@ -43,6 +43,7 @@ def test_claude():
     assert a.env == {
         "CLAUDE_CONFIG_DIR": "/home/agent/.claude",
         "DISABLE_AUTOUPDATER": "1",
+        "DISABLE_UPDATES": "1",
     }
     assert a.volumes == {"config": "/home/agent/.claude"}
     assert a.allowlist == ("api.anthropic.com",)
