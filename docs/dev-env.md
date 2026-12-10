@@ -99,6 +99,56 @@ of the container's filesystem lasts until the container is recreated (`up` after
 or `down`). Tools the project always needs belong in `.pandora/Dockerfile`
 ([images.md](images.md)).
 
+Tools that install per user need no root: `pip install --user`, `uv tool install`,
+`npm install -g --prefix ~/.local`, `cargo install`, `go install`, etc.
+They still need their registry's domains in the allowlist.
+
+## System packages and root
+
+The agent container has no `sudo`, no capabilities and `no-new-privileges`, so neither the
+agent nor anything it runs can become a privileged root. A system package or a change under
+`/etc` is yours to make, in one of two ways.
+
+### Recommended: the project image
+
+Add the step to `.pandora/Dockerfile` (or to files it copies from `.pandora/`), then
+rebuild and recreate:
+
+```dockerfile
+# .pandora/Dockerfile
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client \
+  && rm -rf /var/lib/apt/lists/*
+```
+
+```sh
+pandora up   # builds, then asks to recreate the containers
+```
+
+Build steps run as root, with the build's network, not the firewall's: package mirrors need
+no allowlist entry. The change survives recreation and reaches your team through git;
+recreating keeps the volumes (the clone and the agent's sign-in).
+
+### One-off: a privileged root shell
+
+For a quick fix you don't want to keep, open a root shell with every capability:
+
+```sh
+pandora exec --privileged -u root bash
+```
+
+Hack away. `--privileged` applies to this shell only; the agent's processes stay
+unprivileged.
+
+- **You can change the firewall.** This shell runs in the agent container, which shares the
+  firewall's network namespace, so with `NET_ADMIN` and `NET_RAW` it, and anything it
+  starts, can change the rules or send around them. Don't start a service from it, and
+  don't run anything the agent wrote (a script in the clone, a binary it could have
+  replaced); exit when done.
+- **Its traffic still goes through the firewall.** A package manager reaches its mirrors
+  only if they are in the allowlist, and an entry added for that is open to the agent too.
+  Or copy the package in with `pandora cp` and install the file.
+- **The change lasts until the container is recreated** (`up` after a change, or `down`).
+
 ## Credentials
 
 Whatever the agent can read can leave through an allowlisted domain

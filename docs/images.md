@@ -32,9 +32,10 @@ One Dockerfile per variant, chosen by tag:
 Each holds common tools (bash, git, curl, jq, less, vim, nano, man pages, dnsutils/bind,
 iproute2, unzip, gnupg, poppler for PDFs), user `agent` (UID/GID 1000, home `/home/agent`),
 `/workspaces` owned by `agent`, `pandora-install-agent`, and every shipped agent's
-`install.sh`. `sudo` is installed but unusable: the agent container runs with
-`no-new-privileges`. The images stay `USER root`, so project build steps install as root;
-containers run as `agent`.
+`install.sh`. There is no `sudo`: the agent container runs with no capabilities and
+`no-new-privileges`, so nothing in it could raise privileges. The images stay `USER root`,
+so project build steps install as root; containers run as `agent`. For system packages, see
+[dev-env.md](dev-env.md#system-packages-and-root).
 
 To use Arch for new projects, set it in your machine config before `pandora init`:
 

@@ -23,7 +23,6 @@ RUN pacman -Syu --noconfirm --needed \
     nano \
     poppler \
     procps-ng \
-    sudo \
     tzdata \
     unzip \
     vim \

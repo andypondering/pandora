@@ -136,13 +136,14 @@ Every other word goes to Docker as-is, and Docker's exit code is Pandora's.
 
 ```sh
 pandora exec bash                    # a shell in the clone, as agent
-pandora exec -u root bash            # your options come after Pandora's: docker keeps yours
+pandora exec -w /tmp bash            # your options come after Pandora's: docker keeps yours
 pandora exec git log --oneline
 pandora cp ./notes.md :/workspaces/myproject/notes.md   # copy in
 pandora cp :/workspaces/myproject/out.csv .             # copy out
 ```
 
-- `exec` adds `-i`, `-t` (when stdin is a terminal), `-u agent` and `-w <clone>`.
+- `exec` adds `-i`, `-t` (when stdin is a terminal), `-u agent` and `-w <clone>`. For a root
+  shell, see [dev-env.md](dev-env.md#system-packages-and-root).
 - `cp`: `:PATH` names a path in the agent container. Container paths are Docker's: give them
   absolute. A copy in adds `-a`, so the files keep your ownership, which is `agent`'s
   ([images.md](images.md#the--uid-image)); without it they would be root's and the agent could

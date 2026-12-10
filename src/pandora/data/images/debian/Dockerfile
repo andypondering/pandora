@@ -24,7 +24,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nano \
     poppler-utils \
     procps \
-    sudo \
     tzdata \
     unzip \
     vim \

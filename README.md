@@ -166,6 +166,11 @@ pandora cp :/workspaces/myproject/report.html .
 
 **Open a shell in the agent's container.** `pandora exec bash`.
 
+**Install a system package.** There is no `sudo` in the agent's container. Add it to
+`.pandora/Dockerfile` and run `pandora up`; for a one-off, `pandora exec --privileged -u root
+bash`, which can change the firewall: read [dev-env.md](docs/dev-env.md#system-packages-and-root)
+first.
+
 **Update the agent.** `pandora build --no-cache`, then `pandora up`
 ([agents.md](docs/agents.md)).
 

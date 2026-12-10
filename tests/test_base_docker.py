@@ -1,4 +1,4 @@
-"""Docker smoke tests for the base images, per variant: user, tools, agents, sudo blocked.
+"""Docker smoke tests for the base images, per variant: user, tools, agents, no sudo.
 
 Docker tests are slow: `uv run pytest -m docker` to run these.
 """
@@ -85,10 +85,8 @@ def test_tz_unset_is_utc_and_machine_tz_works(base):
     assert out(base, "date", "+%Z", opts=("-e", "TZ=Europe/Berlin")) in ("CET", "CEST")
 
 
-def test_sudo_present_but_blocked(base):
-    out(base, "sh", "-c", "command -v sudo")
-    r = run(base, "sudo", "-n", "true", opts=("-u", "agent", *SAFE))
-    assert r.returncode != 0
+def test_no_sudo(base):
+    assert run(base, "sh", "-c", "command -v sudo").returncode != 0
 
 
 def test_agents_runtime_data_stays_out(base):

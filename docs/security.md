@@ -49,8 +49,8 @@ How each hole closes:
 
 1. **A separate firewall container** owns the network namespace and its nftables rules.
    The agent container joins that namespace with `--cap-drop ALL` and
-   `--security-opt no-new-privileges`: it cannot change a rule, and `sudo` in the image is
-   unusable. See [firewall.md](firewall.md).
+   `--security-opt no-new-privileges`: it cannot change a rule, and nothing in it can raise
+   privileges (the base images have no `sudo`). See [firewall.md](firewall.md).
 2. **Pandora's config is read on the host.** Pandora reads `.pandora/` from your main
    worktree, never from the agent's copy. Host mounts, privileges and capabilities are never
    configurable from `.pandora/` at all; mounts, host env values and env files are refused

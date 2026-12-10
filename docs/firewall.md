@@ -60,8 +60,8 @@ agent container     pandora-<key>      --network container:<firewall>, --cap-dro
   Debian with `nftables` and `tcpdump`). Nothing in it comes from your project.
 - The agent container joins with `--network container:<firewall>`, `--cap-drop ALL` and
   `--security-opt no-new-privileges`. With no `NET_ADMIN` it cannot change a rule; with no
-  `NET_RAW` it cannot send raw packets; `sudo` is installed in the base images but cannot
-  raise privileges.
+  `NET_RAW` it cannot send raw packets; with `no-new-privileges` and no `sudo` in the base
+  images, nothing in it can raise privileges.
 
 ### The ruleset
 
