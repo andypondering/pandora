@@ -4,7 +4,6 @@
 
 # Environment variables for the agent container: KEY=value, or KEY for this host's value.
 # env = ["KEY=value", "KEY"]
-# Your env comes after each agent definition's own, so it wins.
 {agents_env}
 # Env files for the agent container: `docker run --env-file` values.
 # env_file = ["~/.config/pandora/agent.env"]
@@ -14,7 +13,7 @@
 # allowlist = [
 #     "example.com",
 {agents_firewall}# ]
-# Entries taken out of every allowlist (the team's, agents' own): exact, and final.
+# Entries taken out of every allowlist; denies are final and cannot be re-allowed.
 # denylist = ["example.org"]
 
 # The agent's git identity. Default: host git's user.name and user.email in the project.
