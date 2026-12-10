@@ -1,4 +1,5 @@
 # The base images' build context is this dir: agents' runtime data stays on the host.
-agents/*/allowlist
-agents/*/agent.toml
+# Only each agent's install.sh goes in; anything else in agents/ is host-side.
+agents/*/*
+!agents/*/install.sh
 project/

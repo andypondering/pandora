@@ -95,8 +95,8 @@ def test_unknown_base_variant_is_refused():
 
 def test_base_context_keeps_agent_data_out():
     ignored = (images.data_dir() / ".dockerignore").read_text().split()
-    assert "agents/*/allowlist" in ignored
-    assert "agents/*/agent.toml" in ignored
+    assert "agents/*/*" in ignored
+    assert "!agents/*/install.sh" in ignored  # the only agent file the image gets
 
 
 # Project Dockerfile
