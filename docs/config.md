@@ -5,7 +5,7 @@ Three TOML files, merged in this order:
 | File | Who writes it | May hold |
 |---|---|---|
 | machine: `~/.config/pandora/config.toml` | you | every key |
-| team: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) | `[firewall] allowlist`; `env` as `KEY=VAL` only |
+| team: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) | `[firewall] allowlist` and `denylist`; `env` as `KEY=VAL` only |
 | local: `.pandora/config.local.toml`, gitignored | you | every key but `base_image` and `agents` |
 
 `pandora init` writes the ones that are missing, with every key shown as a comment, plus
@@ -23,7 +23,7 @@ Three TOML files, merged in this order:
 The team file is committed: the agent can change it through commits you merge, and so can a
 teammate. A mount, a host env value (bare `KEY`) or an env file there would pull your files
 or secrets into the container, and an allowlist entry would let them leave. So those keys
-are refused in the team file:
+are refused in the team file (a `denylist` entry only takes access away, so it is allowed):
 
 ```
 pandora: .../.pandora/config.toml: mounts is not allowed in the team config: the agent can
@@ -37,7 +37,9 @@ be committed by accident.
 
 ## Merging
 
-- **Allowlists** are unioned: no file can remove an entry another file added.
+- **Allowlists and denylists** are each unioned. A denylist entry from any file takes that
+  entry out of the result, an agent's own domains included. Nothing allows a denied entry
+  again: remove it from the file that denies it.
 - **`mounts`, `env`, `env_file`** are passed to Docker in file order (machine, team, local).
   For env, Docker keeps a name's last value, so local wins. A mount target given twice is
   Docker's error.
@@ -61,6 +63,24 @@ allowlist = [
     "registry.npmjs.org",
 ]
 ```
+
+### `[firewall] denylist`
+
+Entries taken out of the allowlist: from your config files' allowlists, and from installed
+agents' own. Use it to drop an entry you don't want, such as one in the team file. Same
+form as the allowlist; matching is exact (`example.com` doesn't take out
+`api.example.com`), and an entry that matches nothing is ignored. `pandora config` lists it.
+
+```toml
+# .pandora/config.local.toml
+[firewall]
+denylist = ["registry.npmjs.org"]
+```
+
+Taking out an agent's own domain breaks that agent. `pandora blocked` logs its rejected
+connections by address and port, not domain ([firewall.md](firewall.md#quick-ref-common-tasks)).
+The firewall allows addresses, not names: a denied domain stays reachable through any
+address it shares with an allowed one ([firewall.md](firewall.md#limits)).
 
 ### `env`
 
@@ -138,7 +158,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 
 | Change | Applied by |
 |---|---|
-| allowlist | `up`: asks to recreate the firewall and agent |
+| allowlist, denylist | `up`: asks to recreate the firewall and agent |
 | `mounts`, `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `[git]`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |

@@ -124,7 +124,7 @@ Details: [cli.md](docs/cli.md).
 | File | Who writes it | May hold |
 |---|---|---|
 | `~/.config/pandora/config.toml` | you | everything |
-| `.pandora/config.toml`, committed | your team | the allowlist, and `KEY=VAL` env |
+| `.pandora/config.toml`, committed | your team | the allowlist and denylist, and `KEY=VAL` env |
 | `.pandora/config.local.toml`, gitignored | you | everything but `base_image` and `agents` |
 | `.pandora/Dockerfile`, committed | your team | the base image, the agents, your project's build steps |
 

@@ -275,7 +275,8 @@ def test_build(replaced, monkeypatch, argv, no_cache):
 
 def test_config_text():
     cfg = config.Config(
-        agents=("fake",), allowlist=("github.com",), mounts=("type=bind,src=/a,dst=/a",),
+        agents=("fake",), allowlist=("github.com",), denylist=("x.example",),
+        mounts=("type=bind,src=/a,dst=/a",),
         env=("A=1", "HOST"), git_name="Me",
     )  # fmt: skip
     text = cli.config_text(PROJECT, cfg, (AGENT,), ("base.example", "github.com"))
@@ -288,6 +289,8 @@ def test_config_text():
     assert "git: Me <from host git>" in lines
     i = lines.index("allowlist (base, agents', config's):")
     assert lines[i + 1 : i + 3] == ["  base.example", "  github.com"]
+    i = lines.index("denylist (taken out of the allowlist):")
+    assert lines[i + 1] == "  x.example"
     i = lines.index("env:")
     assert lines[i + 1 : i + 3] == ["  A=1", "  HOST"]
     assert "env_file: -" in lines
@@ -299,6 +302,7 @@ def test_config_text_before_a_build():
         "installed agents: unknown (the project image is not built)"
         in text.splitlines()
     )
+    assert "denylist (taken out of the allowlist): -" in text.splitlines()
 
 
 # init

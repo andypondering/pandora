@@ -46,6 +46,7 @@ class Config:
     base_image: str = "pandora:1"
     agents: tuple[str, ...] = ()  # the default `init` writes to a new project
     allowlist: tuple[str, ...] = ()
+    denylist: tuple[str, ...] = ()  # taken out of every allowlist, agents' included
     mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
     env: tuple[str, ...] = ()  # `docker -e` values: KEY=VAL, or KEY for the host's
     env_file: tuple[Path, ...] = ()
@@ -85,11 +86,13 @@ def load_file(
 
 
 def merge(machine: Config, team: Config, local: Config) -> Config:
-    """The three files in order: allowlists unioned, lists appended, local's settings win."""
+    """The three files in order: allow- and denylists unioned, lists appended, local's
+    settings win."""
     files = (machine, team, local)
     return replace(
         machine,
         allowlist=tuple(dict.fromkeys(e for c in files for e in c.allowlist)),
+        denylist=tuple(dict.fromkeys(e for c in files for e in c.denylist)),
         mounts=tuple(m for c in files for m in c.mounts),
         env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
         env_file=tuple(f for c in files for f in c.env_file),
@@ -182,7 +185,8 @@ def _parse(
     return Config(
         base_image=_base_image(data.get("base_image", "pandora:1")),
         agents=tuple(_agent(a) for a in _str_list(data.get("agents", []), "agents")),
-        allowlist=_allowlist(data),
+        allowlist=_firewall_list(data, "allowlist"),
+        denylist=_firewall_list(data, "denylist"),
         mounts=tuple(
             _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
         ),
@@ -218,11 +222,11 @@ def _team_refusal(what: str) -> str:
     )
 
 
-def _allowlist(data: dict[str, Any]) -> tuple[str, ...]:
+def _firewall_list(data: dict[str, Any], key: str) -> tuple[str, ...]:
     firewall = _table(data, "firewall")
-    _check_keys(firewall, {"allowlist"}, "firewall.")
-    entries = _str_list(firewall.get("allowlist", []), "allowlist")
-    return tuple(_allow_entry(e) for e in entries)
+    _check_keys(firewall, {"allowlist", "denylist"}, "firewall.")
+    entries = _str_list(firewall.get(key, []), key)
+    return tuple(_firewall_entry(e, key) for e in entries)
 
 
 def _git(table: dict[str, Any]) -> dict[str, str]:
@@ -266,7 +270,7 @@ def _agent(name: str) -> str:
     return name
 
 
-def _allow_entry(value: str) -> str:
+def _firewall_entry(value: str, key: str) -> str:
     """A domain name or an IP address, normalized (lowercase, canonical IP form)."""
     # TODO: accept CIDR ranges (e.g. 10.0.0.0/8)
     try:
@@ -276,7 +280,7 @@ def _allow_entry(value: str) -> str:
     domain = value.lower()
     # No real TLD is all digits: such a name is a malformed IPv4 address (e.g. 1.2.3).
     if not _DOMAIN.fullmatch(domain) or domain.rsplit(".", 1)[1].isdigit():
-        raise Error(f"allowlist entry {value!r} is not a domain name or IP address")
+        raise Error(f"{key} entry {value!r} is not a domain name or IP address")
     return domain
 
 

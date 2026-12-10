@@ -14,6 +14,8 @@
 # allowlist = [
 #     "example.com",
 {agents_firewall}# ]
+# Entries taken out of every allowlist (the team's, agents' own): exact, and final.
+# denylist = ["example.org"]
 
 # The agent's git identity. Default: host git's user.name and user.email in the project.
 # [git]

@@ -256,7 +256,7 @@ def up(
     run_image = images.build_project(project)
     fw_image = images.ensure_firewall()
     installed = images.installed_agents(run_image)
-    allowlist = list(firewall.compose(cfg.allowlist, installed))
+    allowlist = list(firewall.compose(cfg.allowlist, installed, cfg.denylist))
     fw_id, run_id = docker.image_id(fw_image), docker.image_id(run_image)
     specs = {
         "firewall": _Spec("firewall", project.firewall,

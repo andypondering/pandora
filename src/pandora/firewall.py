@@ -41,14 +41,18 @@ def base_allowlist() -> tuple[str, ...]:
 
 
 def compose(
-    config_allowlist: Iterable[str], installed: Iterable[Agent]
+    config_allowlist: Iterable[str],
+    installed: Iterable[Agent],
+    denylist: Iterable[str] = (),
 ) -> tuple[str, ...]:
-    """The firewall's allowlist: base, then each installed agent's, then the config's."""
+    """The firewall's allowlist: base, then each installed agent's, then the config's,
+    less the denylist (exact entries; one matching nothing is ignored)."""
     entries = [*base_allowlist()]
     for agent in installed:
         entries += agent.allowlist
     entries += config_allowlist
-    return tuple(dict.fromkeys(entries))
+    denied = set(denylist)
+    return tuple(e for e in dict.fromkeys(entries) if e not in denied)
 
 
 def split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:

@@ -15,6 +15,14 @@ shows the change and asks to recreate the firewall and agent:
 allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
 ```
 
+**Take out a domain someone else allowed** (a team entry, an agent's own). Add it to your
+`.pandora/config.local.toml` or machine config, then run `pandora up`:
+
+```toml
+[firewall]
+denylist = ["registry.npmjs.org"]
+```
+
 **See what was blocked.**
 
 ```sh
@@ -38,7 +46,7 @@ This recreates the agent container too (the clone and the agents' sign-ins stay,
 volumes).
 
 **Check the effective allowlist.** `pandora config` lists it: base, agents', and your
-config's entries.
+config's entries, less the denylist, which it lists too.
 
 ## Why a separate firewall container
 
@@ -89,7 +97,10 @@ The firewall's allowlist is the union of:
 2. each installed agent's own domains (agy: `cloudcode-pa.googleapis.com`,
    `oauth2.googleapis.com`, `www.googleapis.com`);
 3. your config files' `[firewall] allowlist` entries (machine, team, local: see
-   [config.md](config.md)).
+   [config.md](config.md)),
+
+less every `[firewall] denylist` entry from any of the config files. A denied entry wins
+over every allowlist, whatever the file; nothing allows it again.
 
 Entries are domain names or single IP addresses. Pandora resolves every domain **on the
 host**, once, when it creates the firewall, and loads the addresses into the ruleset. A
@@ -128,8 +139,9 @@ agent command restart the agent too, after asking if agent sessions are running.
 - **No CIDR ranges** in the allowlist, and no way to allow a private address (a LAN host, a
   local model server).
 - **Build steps** in `.pandora/Dockerfile` run with the build's network, not the firewall.
-- **No way to remove an entry** someone else added: allowlists from all config files are
-  unioned.
+- **The denylist removes entries, not addresses**: a denied domain stays reachable through
+  any address it shares with an allowed domain (a shared CDN). It matches exact entries:
+  denying `example.com` leaves `api.example.com`.
 
 ## Alternatives' solutions
 

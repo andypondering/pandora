@@ -51,6 +51,7 @@ class Fake:
         )
         self.fail_on = ""  # an event that raises Error
         self.installed = "agy\n"  # the agent container's /etc/pandora/agents
+        self.allowlist = ["agy.example.com", "github.com"]  # the firewall should get
         for name in ("run", "remove", "inspect_container", "inspect_volume", "exec_in"):
             monkeypatch.setattr(docker, name, getattr(self, name))
         monkeypatch.setattr(
@@ -86,7 +87,7 @@ class Fake:
 
     def firewall_start(self, p, allowlist, image, image_id):
         self.log("firewall create")
-        assert list(allowlist) == ["agy.example.com", "github.com"]
+        assert list(allowlist) == self.allowlist
         self.has(p.firewall)
 
     def run(self, argv):
@@ -165,6 +166,12 @@ def test_up_creates_everything_then_seeds_a_new_clone(fake, p):
     }  # fmt: skip
     fw_record = containers.load_record(p.state_dir / "firewall.json")
     assert fw_record and fw_record["inputs"] == [FW_ID, "agy.example.com", "github.com"]
+
+
+def test_up_takes_the_denylist_out_of_the_firewall_allowlist(fake, p):
+    fake.allowlist = ["github.com"]
+    up(p, cfg=Config(allowlist=("github.com",), denylist=("agy.example.com",)))
+    assert "firewall create" in fake.events
 
 
 def test_up_leaves_running_unchanged_containers_and_an_existing_clone(fake, p):

@@ -304,7 +304,7 @@ def _config(args: argparse.Namespace) -> None:
     image = images.run_image(p)
     built = docker.inspect_image(image) is not None
     installed = images.installed_agents(image) if built else None
-    allowlist = firewall.compose(cfg.allowlist, installed or ())
+    allowlist = firewall.compose(cfg.allowlist, installed or (), cfg.denylist)
     print(config_text(p, cfg, installed, allowlist))
 
 
@@ -331,6 +331,7 @@ def config_text(
           for n in names),
         f"git: {cfg.git_name or 'from host git'} <{cfg.git_email or 'from host git'}>",
         *_listed("allowlist (base, agents', config's)", allowlist),
+        *_listed("denylist (taken out of the allowlist)", cfg.denylist),
         *_listed("mounts", cfg.mounts),
         *_listed("env", cfg.env),
         *_listed("env_file", (str(f) for f in cfg.env_file)),

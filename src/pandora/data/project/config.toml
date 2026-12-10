@@ -15,3 +15,5 @@
 #     "raw.githubusercontent.com",
 # ]
 allowlist = []
+# Entries taken out of every allowlist (machine's, local's, agents' own): exact, and final.
+# denylist = ["example.org"]

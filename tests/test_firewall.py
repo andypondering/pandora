@@ -25,6 +25,18 @@ def test_compose_unions_agents_then_config_without_duplicates():
     assert composed == ("a.example.com", "b.example.com", "github.com", "1.2.3.4")
 
 
+def test_compose_denylist_wins_over_every_source():
+    agy = dataclasses.replace(
+        agents.load("agy"), allowlist=("a.example.com", "b.example.com")
+    )
+    composed = firewall.compose(
+        ("github.com", "1.2.3.4"),
+        [agy],
+        denylist=("b.example.com", "1.2.3.4", "unused.example.com"),
+    )
+    assert composed == ("a.example.com", "github.com")
+
+
 def test_compose_includes_shipped_agent_allowlist():
     agy = agents.load("agy")
     assert firewall.compose((), [agy]) == agy.allowlist

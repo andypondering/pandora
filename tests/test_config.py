@@ -135,6 +135,17 @@ def test_allowlist_ips(tmp_path):
     assert c.allowlist == ("1.2.3.4", "2001:db8::1")
 
 
+@pytest.mark.parametrize("kind", ["machine", "team", "local"])
+def test_denylist_normalized_as_the_allowlist_in_every_file(tmp_path, kind):
+    text = '[firewall]\ndenylist = ["Example.COM", "2001:DB8::1"]'
+    assert load_text(tmp_path, text, kind).denylist == ("example.com", "2001:db8::1")
+
+
+def test_denylist_entry_checked(tmp_path):
+    with pytest.raises(Error, match=r"denylist entry 'not a domain'"):
+        load_text(tmp_path, '[firewall]\ndenylist = ["not a domain"]')
+
+
 # mounts: only a bind's source is rewritten
 
 
@@ -293,9 +304,10 @@ def test_merge_in_order_machine_team_local():
         git_name="Machine",
         git_email="m@x",
     )
-    team = Config(allowlist=("b.com", "c.com"), env=("B=t",))
+    team = Config(allowlist=("b.com", "c.com"), denylist=("x.com",), env=("B=t",))
     local = Config(
         allowlist=("d.com",),
+        denylist=("x.com", "y.com"),
         mounts=("l",),
         env=("B=l",),
         env_file=(Path("/l.env"),),
@@ -307,6 +319,7 @@ def test_merge_in_order_machine_team_local():
         base_image="img",
         agents=("fake",),
         allowlist=("a.com", "b.com", "c.com", "d.com"),
+        denylist=("x.com", "y.com"),
         mounts=("m", "l"),
         env=("A=m", "B=m", "B=t", "B=l"),  # Docker keeps the last value of a name
         env_file=(Path("/m.env"), Path("/l.env")),
