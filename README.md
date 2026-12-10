@@ -128,8 +128,8 @@ Details: [cli.md](docs/cli.md).
 | `.pandora/config.local.toml`, gitignored | you | everything but `base_image` and `agents` |
 | `.pandora/Dockerfile`, committed | your team | the base image, the agents, your project's build steps |
 
-Mounts, host env values and env files are refused in the committed `config.toml`: the
-agent can change that file through commits you merge. Details:
+Mounts, links, host env values and env files are refused in the committed `config.toml`:
+the agent can change that file through commits you merge. Details:
 [config.md](docs/config.md), [images.md](docs/images.md), [agents.md](docs/agents.md).
 
 ## Common tasks

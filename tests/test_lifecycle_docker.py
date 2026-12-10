@@ -131,6 +131,35 @@ def test_up_seeds_a_clone_the_host_fetches_and_a_second_up_keeps_it(project):
     assert in_clone(p, "log", "-1", "--format=%s") == "agent"  # not reseeded
 
 
+def test_up_links_mounted_files_where_the_agent_looks(project, tmp_path):
+    p = project
+    agy = tmp_path / "agy"  # the docs' example: the user's agy files, mounted as a dir
+    agy.mkdir()
+    (agy / "AGENTS.md").write_text("rules\n")
+    (agy / "settings.json").write_text("{}\n")
+    cfg = dataclasses.replace(
+        CONFIG,
+        mounts=(f"type=bind,src={agy},dst=/mnt/agy,readonly",),
+        links=(
+            ("/mnt/agy/AGENTS.md", "/home/agent/.gemini/AGENTS.md"),
+            (
+                "/mnt/agy/settings.json",
+                "/home/agent/.gemini/antigravity-cli/settings.json",
+            ),
+        ),
+    )
+    up(p, cfg=cfg)
+    read = ["docker", "exec", "-u", "agent", p.container, "cat"]
+    assert sh(*read, "/home/agent/.gemini/AGENTS.md") == "rules"
+    (agy / "settings.json").write_text('{"a": 1}\n')  # in place: the dir mount sees it
+    assert sh(*read, "/home/agent/.gemini/antigravity-cli/settings.json") == '{"a": 1}'
+    _, said = up(p, cfg=cfg)  # remade on every up, nothing else changes
+    assert said == [
+        "link /home/agent/.gemini/AGENTS.md -> /mnt/agy/AGENTS.md",
+        "link /home/agent/.gemini/antigravity-cli/settings.json -> /mnt/agy/settings.json",
+    ]
+
+
 def test_up_detects_a_config_change_and_recreates_on_yes(project):
     p = project
     up(p)

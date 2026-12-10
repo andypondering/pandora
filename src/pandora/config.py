@@ -3,6 +3,7 @@
 Machine: `config.toml` in Pandora's config dir; every key.
 Team: `.pandora/config.toml`, committed: only the allowlist and `KEY=VAL` env.
 Local: `.pandora/config.local.toml`, gitignored (checked): all but base_image and agents.
+`links` entries are "target:link" paths in the agent container; `~` is the agent's home.
 """
 
 import csv
@@ -29,11 +30,12 @@ T = TypeVar("T")
 Kind = Literal["machine", "team", "local"]
 
 _MACHINE_ONLY = {"base_image", "agents"}  # only init reads them
-_LOCAL_KEYS = {"firewall", "mounts", "env", "env_file", "git"}  # + agents
+_LOCAL_KEYS = {"firewall", "mounts", "links", "env", "env_file", "git"}  # + agents
 _TEAM_KEYS = {"firewall", "env"}  # never host files or host env: see _team_refusal
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+AGENT_HOME = "/home/agent"
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,7 @@ class Config:
     allowlist: tuple[str, ...] = ()
     denylist: tuple[str, ...] = ()  # taken out of every allowlist, agents' included
     mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
+    links: tuple[tuple[str, str], ...] = ()  # (target, link), absolute in the container
     env: tuple[str, ...] = ()  # `docker -e` values: KEY=VAL, or KEY for the host's
     env_file: tuple[Path, ...] = ()
     agents_settings: Mapping[str, AgentSettings] = field(default_factory=dict)
@@ -94,6 +97,7 @@ def merge(machine: Config, team: Config, local: Config) -> Config:
         allowlist=tuple(dict.fromkeys(e for c in files for e in c.allowlist)),
         denylist=tuple(dict.fromkeys(e for c in files for e in c.denylist)),
         mounts=tuple(m for c in files for m in c.mounts),
+        links=tuple(lk for c in files for lk in c.links),  # in order: the last one wins
         env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
         env_file=tuple(f for c in files for f in c.env_file),
         agents_settings={**machine.agents_settings, **local.agents_settings},
@@ -190,6 +194,7 @@ def _parse(
         mounts=tuple(
             _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
         ),
+        links=tuple(_link(e) for e in _str_list(data.get("links", []), "links")),
         env=tuple(_env_entry(e, kind) for e in _str_list(data.get("env", []), "env")),
         env_file=tuple(
             path(f, f"env_file {f!r}")
@@ -208,6 +213,11 @@ def _check_top_keys(data: dict[str, Any], kind: Kind) -> None:
     for key in data:
         if key in _MACHINE_ONLY and kind != "machine":
             raise Error(f"{key} is read only from Pandora's machine config.toml")
+        if key == "links" and kind == "team":
+            raise Error(
+                "links is not allowed in the team config: it links files that mounts "
+                f"bring in, and mounts are personal; move it to {LOCAL_FILE} (gitignored)"
+            )
         if key in local and kind == "team" and key not in _TEAM_KEYS:
             raise Error(_team_refusal(key))
         if key not in local | _MACHINE_ONLY:
@@ -292,6 +302,23 @@ def _env_entry(entry: str, kind: Kind) -> str:
     if not eq and kind == "team":
         raise Error(_team_refusal(f"env entry {entry!r} (the host's value of {name})"))
     return entry
+
+
+def _link(entry: str) -> tuple[str, str]:
+    """A links entry "target:link" as (target, link), `~/` made the agent's home."""
+    parts = entry.split(":")
+    if len(parts) != 2:
+        raise Error(f"links entry {entry!r} is not target:link")
+    target, link = (_container_path(p, entry) for p in parts)
+    return target, link
+
+
+def _container_path(path: str, entry: str) -> str:
+    if path == "~" or path.startswith("~/"):
+        return AGENT_HOME + path[1:]
+    if not path.startswith("/"):
+        raise Error(f"links entry {entry!r}: {path!r} is not absolute or ~/...")
+    return path
 
 
 def _agent_settings(data: dict[str, Any], agent: str) -> AgentSettings:

@@ -223,6 +223,35 @@ def test_refused(tmp_path, text, words):
     assert words in refused(tmp_path, text)
 
 
+# links: "target:link", ~ is the agent's home
+
+
+def test_links(tmp_path):
+    c = load_text(
+        tmp_path,
+        'links = ["/mnt/agy/settings.json:~/.gemini/antigravity-cli/settings.json",'
+        ' "/mnt/tool:/home/agent/.config/tool"]',
+    )
+    assert c.links == (
+        ("/mnt/agy/settings.json", "/home/agent/.gemini/antigravity-cli/settings.json"),
+        ("/mnt/tool", "/home/agent/.config/tool"),
+    )
+
+
+@pytest.mark.parametrize(
+    "entry", ["/a", "/a:/b:/c", ":/b", "/a:", "a:/b", "/a:b", "~x:/b", "/a:~x/b"]
+)
+def test_link_entry_refused(tmp_path, entry):
+    assert repr(entry) in refused(tmp_path, f"links = ['{entry}']")
+
+
+def test_team_refuses_links_naming_mounts(tmp_path):
+    message = refused(tmp_path, 'links = ["/a:/b"]', "team")
+    assert "links" in message
+    assert "mounts" in message
+    assert str(LOCAL_FILE) in message
+
+
 # the team and local files
 
 
@@ -272,6 +301,7 @@ def test_local_takes_the_personal_keys(tmp_path):
 mounts = ["type=bind,src=x,dst=/x,readonly"]
 env = ["HOST_ONLY"]
 env_file = ["a.env"]
+links = ["/x/f:~/f"]
 [firewall]
 allowlist = ["a.com"]
 [git]
@@ -284,6 +314,7 @@ skip_permissions = false
     assert c.mounts == ("type=bind,src=/repo/x,dst=/x,readonly",)
     assert c.env == ("HOST_ONLY",)
     assert c.env_file == (Path("/repo/a.env"),)
+    assert c.links == (("/x/f", "/home/agent/f"),)
     assert c.allowlist == ("a.com",)
     assert c.git_name == "Me"
     assert c.agent_settings("fake").skip_permissions is False
@@ -298,6 +329,7 @@ def test_merge_in_order_machine_team_local():
         agents=("fake",),
         allowlist=("a.com", "b.com"),
         mounts=("m",),
+        links=(("/m", "/home/agent/f"),),
         env=("A=m", "B=m"),
         env_file=(Path("/m.env"),),
         agents_settings={"fake": AgentSettings(skip_permissions=False)},
@@ -309,6 +341,7 @@ def test_merge_in_order_machine_team_local():
         allowlist=("d.com",),
         denylist=("x.com", "y.com"),
         mounts=("l",),
+        links=(("/l", "/home/agent/f"),),
         env=("B=l",),
         env_file=(Path("/l.env"),),
         agents_settings={"fake": AgentSettings(skip_permissions=True)},
@@ -321,6 +354,7 @@ def test_merge_in_order_machine_team_local():
         allowlist=("a.com", "b.com", "c.com", "d.com"),
         denylist=("x.com", "y.com"),
         mounts=("m", "l"),
+        links=(("/m", "/home/agent/f"), ("/l", "/home/agent/f")),  # the last one wins
         env=("A=m", "B=m", "B=t", "B=l"),  # Docker keeps the last value of a name
         env_file=(Path("/m.env"), Path("/l.env")),
         agents_settings={"fake": AgentSettings(skip_permissions=True)},
@@ -551,6 +585,7 @@ def test_user_template_examples_load(tmp_path, kind):
         'mounts = ["type=bind,src=~/x,dst=/opt/x,readonly"]',
         'env = ["KEY=value", "KEY"]',
         'env_file = ["~/.config/pandora/agent.env"]',
+        'links = ["/opt/x/settings.json:~/.config/x/settings.json"]',
         "[fake]",
         "skip_permissions = false  # fake's own note",
     ):
@@ -559,6 +594,9 @@ def test_user_template_examples_load(tmp_path, kind):
     assert cfg.mounts == ("type=bind,src=/home/u/x,dst=/opt/x,readonly",)
     assert cfg.env == ("KEY=value", "KEY")
     assert cfg.env_file == (Path("/home/u/.config/pandora/agent.env"),)
+    assert cfg.links == (
+        ("/opt/x/settings.json", "/home/agent/.config/x/settings.json"),
+    )
     assert cfg.agent_settings("fake") == AgentSettings(skip_permissions=False)
 
 

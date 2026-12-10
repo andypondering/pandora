@@ -60,9 +60,15 @@ def image_id(image: str) -> str:
 
 
 def exec_in(
-    container: str, argv: list[str], *, user: str = "agent", stdin: str | None = None
+    container: str,
+    argv: list[str],
+    *,
+    user: str = "agent",
+    stdin: str | None = None,
+    what: str | None = None,
 ) -> str:
-    """Run argv as user in the running container, stdin on its input; return its stdout."""
+    """Run argv as user in the running container, stdin on its input; return its stdout.
+    what names it in the error (default: argv)."""
     interactive = ["-i"] if stdin is not None else []
     r = subprocess.run(
         ["docker", "exec", *interactive, "-u", user, container, *argv],
@@ -72,7 +78,9 @@ def exec_in(
         text=True,
     )
     if r.returncode:
-        raise Error(f"in {container}: {' '.join(argv)} failed: {r.stderr.strip()}")
+        raise Error(
+            f"in {container}: {what or ' '.join(argv)} failed: {r.stderr.strip()}"
+        )
     return r.stdout
 
 

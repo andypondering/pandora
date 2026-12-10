@@ -41,21 +41,17 @@ Gotchas:
 ## Files: mount outside the clone, link from inside
 
 Mount a host dir **outside** the clone, then point the path your project expects at it with
-a symlink, made once in the clone:
+a symlink in the clone, which `up` makes ([`links`](config.md#links)):
 
 ```toml
 # .pandora/config.local.toml
 mounts = ["type=bind,src=~/.config/myproject,dst=/opt/config,readonly"]
-```
-
-```sh
-pandora up
-pandora exec ln -s /opt/config/local.yml config/local.yml
+links = ["/opt/config/local.yml:/workspaces/myproject/config/local.yml"]
 ```
 
 The symlink is an ordinary file in the clone: it lives in the volume, survives restarts and
-rebuilds, and git can replace or remove it. A project can commit a setup script that makes
-its links.
+rebuilds, and git can replace or remove it; the next `up` makes it again. To make it once by
+hand instead: `pandora exec ln -s /opt/config/local.yml config/local.yml`.
 
 Why not mount straight into the clone (`dst=/workspaces/myproject/config/local.yml`):
 

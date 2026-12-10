@@ -5,6 +5,7 @@ Every collaborator is faked; the fake records what up does, in order.
 """
 
 import dataclasses
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -111,7 +112,7 @@ class Fake:
         owner = self.volumes.get(name)
         return None if owner is None else {"Labels": {docker.PROJECT_LABEL: owner}}
 
-    def exec_in(self, container, argv, *, user="agent", stdin=None):
+    def exec_in(self, container, argv, *, user="agent", stdin=None, what=None):
         if argv[0] == "test":
             if not self.git:
                 raise Error("no .git")
@@ -289,6 +290,77 @@ def test_up_removes_a_failed_seed_so_the_next_up_reseeds(fake, p):
     assert fake.events[-3:] == [
         f"exec rm -rf {p.workspace}/.git", f"remove {p.container}", f"remove {p.firewall}",
     ]  # fmt: skip
+
+
+# links: made by up, after the containers run and the clone is seeded
+
+LINKS = Config(allowlist=("github.com",), links=(("/mnt/a", "/home/agent/a"),))
+
+
+def link_event() -> str:
+    return " ".join(["exec", *containers.link_argv(LINKS.links)])
+
+
+def test_up_makes_links_after_seeding_and_names_each(fake, p):
+    fake.git = False
+    _, said = up(p, cfg=LINKS)
+    assert fake.events[-2:] == ["seed", link_event()]
+    assert "link /home/agent/a -> /mnt/a" in said
+
+
+def test_up_makes_links_when_nothing_changed(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    fake.volumes = {p.volume: str(p.main_worktree)}
+    fake.volumes[containers.agent_volume(p, "agy", "config")] = str(p.main_worktree)
+    up(p, cfg=LINKS)
+    assert fake.events[-2:] == ["add_remote", link_event()]
+
+
+def test_up_keeps_the_containers_when_a_link_fails(fake, p):
+    fake.fail_on = "exec sh"
+    with pytest.raises(Error, match="failed"):
+        up(p, cfg=LINKS)
+    assert not any(e.startswith("remove") for e in fake.events)
+
+
+def run_link_script(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["sh", "-c", containers.LINK_SCRIPT, "sh", *args],
+        check=False, capture_output=True, text=True,
+    )  # fmt: skip
+
+
+def test_link_script_makes_parents_and_replaces_files_and_links(tmp_path):
+    (tmp_path / "f").write_text("mine")
+    (tmp_path / "d").mkdir()
+    existing = tmp_path / "home" / "f"
+    existing.parent.mkdir()
+    existing.write_text("agent's own")
+    old = tmp_path / "home" / "old"
+    old.symlink_to(tmp_path / "d")
+    new = tmp_path / "home" / "new" / "dir"
+    r = run_link_script(
+        str(tmp_path / "f"), str(existing),
+        str(tmp_path / "f"), str(old),  # -n: replaces a link to a dir, not inside it
+        str(tmp_path / "d"), str(new),
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    assert existing.readlink() == tmp_path / "f"
+    assert old.readlink() == tmp_path / "f"
+    assert new.readlink() == tmp_path / "d"
+
+
+def test_link_script_is_in_the_docs_verbatim():
+    docs = Path(__file__).resolve().parent.parent / "docs" / "config.md"
+    assert f"```sh\n{containers.LINK_SCRIPT}\n```" in docs.read_text()
+
+
+def test_link_script_refuses_a_real_dir(tmp_path):
+    (tmp_path / "home").mkdir()
+    r = run_link_script(str(tmp_path / "f"), str(tmp_path / "home"))
+    assert r.returncode
+    assert f"{tmp_path / 'home'} is a directory" in r.stderr
 
 
 @pytest.mark.parametrize("which", ["firewall", "container"])

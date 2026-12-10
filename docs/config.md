@@ -23,7 +23,8 @@ Three TOML files, merged in this order:
 The team file is committed: the agent can change it through commits you merge, and so can a
 teammate. A mount, a host env value (bare `KEY`) or an env file there would pull your files
 or secrets into the container, and an allowlist entry would let them leave. So those keys
-are refused in the team file (a `denylist` entry only takes access away, so it is allowed):
+are refused in the team file (a `denylist` entry only takes access away, so it is allowed).
+`links` is refused there too: it links what mounts bring in, and mounts are personal.
 
 ```
 pandora: .../.pandora/config.toml: mounts is not allowed in the team config: the agent can
@@ -43,6 +44,8 @@ be committed by accident.
 - **`mounts`, `env`, `env_file`** are passed to Docker in file order (machine, team, local).
   For env, Docker keeps a name's last value, so local wins. A mount target given twice is
   Docker's error.
+- **`links`** are made in file order (machine, then local): for a link path given twice,
+  local wins.
 - **`[git]` and agent settings**: local wins over machine.
 
 ## Keys
@@ -118,6 +121,47 @@ mounts = [
 Docker's default is read-write: write `readonly` unless the agent must write the host path.
 Mount outside the clone (`/opt/...`, not `/workspaces/...`): see [dev-env.md](dev-env.md).
 
+### `links`
+
+Symlinks to make in the agent container, `"target:link"`: put a mounted file or dir where
+the agent or your project looks for it. Both paths are in the container, absolute or
+`~/...` (`~` is `/home/agent`).
+
+```toml
+mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]
+links = ["/mnt/agy/settings.json:~/.gemini/antigravity-cli/settings.json"]
+```
+
+`links` is syntactic sugar. At every `up`, after the containers run, Pandora runs
+this as `agent` in the agent container, with each entry's target and link as arguments, in
+file order:
+
+```sh
+set -e
+while [ $# -gt 0 ]; do
+    if [ -d "$2" ] && [ ! -L "$2" ]; then
+        echo "$2 is a directory: remove it, or link elsewhere" >&2
+        exit 1
+    fi
+    mkdir -p "$(dirname "$2")"
+    ln -sfn "$1" "$2"
+    shift 2
+done
+```
+
+- A file or link at the link path is replaced; a real directory is refused, never deleted.
+- The target can be a file or a dir, and need not exist: a missing mount leaves a dangling
+  link, and whatever reads it fails loudly.
+- Missing parent dirs are made, owned by `agent`.
+- A link path given twice: the last entry wins.
+- A link in a volume (the clone, an agent's config dir) lasts until removed; one elsewhere
+  lasts until the container is recreated, and the same `up` remakes it.
+- A link removed from the config stays in the container: `pandora exec rm <link>`.
+
+A `:` inside a path is not supported.
+
+You may skip `links` for custom behaviour.
+
 ### `[git]`
 
 The agent's commit identity. By default it is your `user.name` and `user.email` as host git
@@ -160,6 +204,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 |---|---|
 | allowlist, denylist | `up`: asks to recreate the firewall and agent |
 | `mounts`, `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
+| `links` | `up` makes them, in the running container; no recreate |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `[git]`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions` | the next agent run |

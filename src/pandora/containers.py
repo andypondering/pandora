@@ -277,6 +277,9 @@ def up(
     if stops_agent(actions, agent):
         _confirm_sessions(project, ask)
     _act(project, specs, actions, volumes, allowlist, fw_image, fw_id, say)
+    _make_links(
+        project, cfg.links, say
+    )  # after _act: a failed link keeps the containers
 
 
 def _find_both(
@@ -424,6 +427,33 @@ def _start(project: Project, verb: str, which: str) -> None:
 
 def _record(project: Project, spec: _Spec) -> Path:
     return project.state_dir / f"{spec.name}.json"
+
+
+# The links script, in docs/config.md verbatim: each (target, link) pair, in order
+LINK_SCRIPT = """set -e
+while [ $# -gt 0 ]; do
+    if [ -d "$2" ] && [ ! -L "$2" ]; then
+        echo "$2 is a directory: remove it, or link elsewhere" >&2
+        exit 1
+    fi
+    mkdir -p "$(dirname "$2")"
+    ln -sfn "$1" "$2"
+    shift 2
+done"""
+
+
+def link_argv(links: Iterable[tuple[str, str]]) -> list[str]:
+    return ["sh", "-c", LINK_SCRIPT, "sh", *(p for pair in links for p in pair)]
+
+
+def _make_links(
+    project: Project, links: tuple[tuple[str, str], ...], say: Callable[[str], None]
+) -> None:
+    if not links:
+        return
+    for target, link in links:
+        say(f"link {link} -> {target}")
+    docker.exec_in(project.container, link_argv(links), what="links")
 
 
 def _seed_if_new(project: Project) -> None:
