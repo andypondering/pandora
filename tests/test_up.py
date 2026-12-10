@@ -317,6 +317,19 @@ def test_up_makes_links_when_nothing_changed(fake, p):
     assert fake.events[-2:] == ["add_remote", link_event()]
 
 
+def test_up_makes_installed_agents_links_after_the_config_ones(fake, p):
+    cfg = dataclasses.replace(
+        LINKS,
+        agents_settings={
+            "agy": config.AgentSettings(links=(("/mnt/g", "/home/agent/g"),)),
+            "other": config.AgentSettings(links=(("/mnt/o", "/home/agent/o"),)),
+        },
+    )
+    up(p, cfg=cfg)
+    links = (("/mnt/a", "/home/agent/a"), ("/mnt/g", "/home/agent/g"))
+    assert fake.events[-1] == " ".join(["exec", *containers.link_argv(links)])
+
+
 def test_up_keeps_the_containers_when_a_link_fails(fake, p):
     fake.fail_on = "exec sh"
     with pytest.raises(Error, match="failed"):

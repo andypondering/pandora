@@ -61,7 +61,8 @@ claude keeps only the last `--settings` it is given, whole.
 To get the prompts back, in your machine config or the project's local file:
 
 ```toml
-claude.skip_permissions = false
+[claude]
+skip_permissions = false
 ```
 
 It applies from the next run.
@@ -76,11 +77,12 @@ Keep your files in a folder on your host:
 └── settings.json    # claude's user settings, with "skipDangerousModePermissionPrompt": true
 ```
 
-In your machine config (every project) or the project's local file; the config files
-`pandora init` writes hold this example, commented out: uncomment it and replace
-`/path/to/claude`.
+In your machine config (every project) or the project's local file, in the `[claude]`
+table; the config files `pandora init` writes hold this example, commented out under
+`[claude]`: uncomment it and replace `/path/to/claude`.
 
 ```toml
+[claude]
 mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
 links = [
   "/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md",
@@ -91,7 +93,8 @@ links = [
 Then `pandora up`. It creates the container with the mount and makes the links: in the
 agent container, `~/.claude/CLAUDE.md` points at `/mnt/claude/CLAUDE.md`, which is your
 host's `/path/to/claude/CLAUDE.md`. `links` is shorthand for a short `ln -s` script `up`
-runs; [config.md](../config.md#links) shows it.
+runs; [config.md](../config.md#links) shows it. claude's `mounts` and `links` are merged
+into the top-level keys while claude is installed in the project's image.
 
 - **Instructions only as `CLAUDE.md`**: claude doesn't read an `AGENTS.md` in `~/.claude`.
   To share one with other agents, link it as `~/.claude/CLAUDE.md`.
@@ -102,8 +105,8 @@ runs; [config.md](../config.md#links) shows it.
   link path that is a real directory is refused.
 - **`readonly`**: claude can't change your host files; edit them on your host. Drop
   `readonly` and claude can write them.
-- `claude.args` adds flags before your own on every `pandora claude`:
-  `claude.args = ["--model", "opus"]`.
+- `args` in `[claude]` adds flags before your own on every `pandora claude`:
+  `args = ["--model", "opus"]`.
 - A link added later only needs `pandora up`; a new mount needs `up` to recreate the agent
   container (it asks).
 

@@ -33,12 +33,12 @@ def fake_agent(monkeypatch):
 SNIPPETS = {  # the fake agent's config-<part>.toml
     "env": '# fake: let it update itself\n# env = ["FAKE_UPDATE=on"]\n',
     "firewall": '#     "fake.example",  # fake: updates\n',
-    "section": "# fake.skip_permissions = false  # fake's own note\n",
-    "files": (
+    "section": (  # keys of the agent's table, under its [fake] header
+        "# skip_permissions = false  # fake's own note\n"
         "# fake: your fake files\n"
         '# mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]\n'
         '# links = ["/mnt/fake/rc:~/.fakerc"]\n'
-        '# fake.args = ["--settings", "/mnt/fake/settings.json"]\n'
+        '# args = ["--settings", "/mnt/fake/settings.json"]\n'
     ),
 }
 
@@ -106,6 +106,48 @@ def test_agent_args(tmp_path):
     assert c.agent_settings("fake") == AgentSettings(
         skip_permissions=True, args=("--settings", "/mnt/fake/s.json")
     )
+
+
+def test_agent_mounts_and_links(tmp_path):
+    """As the top-level keys: bind sources made absolute, ~ made the agent's home."""
+    c = load_text(
+        tmp_path,
+        '[fake]\nmounts = ["type=bind,src=~/f,dst=/mnt/f,readonly"]\n'
+        'links = ["/mnt/f/rc:~/.fakerc"]',
+    )
+    assert c.mounts == ()
+    assert c.agent_settings("fake") == AgentSettings(
+        skip_permissions=True,
+        mounts=("type=bind,src=/home/u/f,dst=/mnt/f,readonly",),
+        links=(("/mnt/f/rc", "/home/agent/.fakerc"),),
+    )
+
+
+def test_mounts_and_links_for_installed_agents_only_after_the_top_level():
+    c = Config(
+        mounts=("type=volume,src=top,dst=/top",),
+        links=(("/top", "/home/agent/top"),),
+        agents_settings={
+            "fake": AgentSettings(
+                mounts=("type=volume,src=f,dst=/f",), links=(("/f", "/home/agent/f"),)
+            ),
+            "other": AgentSettings(mounts=("type=volume,src=o,dst=/o",)),
+        },
+    )
+    assert c.mounts_for(["fake"]) == (
+        "type=volume,src=top,dst=/top",
+        "type=volume,src=f,dst=/f",
+    )
+    assert c.links_for(["fake"]) == (
+        ("/top", "/home/agent/top"),
+        ("/f", "/home/agent/f"),
+    )
+    assert c.mounts_for([]) == ("type=volume,src=top,dst=/top",)
+
+
+@pytest.mark.parametrize("key", ["mounts", "links"])
+def test_team_refuses_agent_mounts_and_links(tmp_path, key):
+    assert "fake" in refused(tmp_path, f"[fake]\n{key} = []", "team")
 
 
 # values
@@ -382,12 +424,26 @@ def test_merge_in_order_machine_team_local():
 def test_merge_agent_settings_per_key():
     """A local [agent] table keeps the machine's keys it does not set; args append."""
     machine = Config(
-        agents_settings={"fake": AgentSettings(skip_permissions=False, args=("-m",))}
+        agents_settings={
+            "fake": AgentSettings(
+                skip_permissions=False,
+                args=("-m",),
+                mounts=("m",),
+                links=(("/m", "/a"),),
+            )
+        }
     )
-    local = Config(agents_settings={"fake": AgentSettings(args=("-l",))})
+    local = Config(
+        agents_settings={
+            "fake": AgentSettings(args=("-l",), mounts=("l",), links=(("/l", "/a"),))
+        }
+    )
     merged = merge(machine, Config(), local)
     assert merged.agent_settings("fake") == AgentSettings(
-        skip_permissions=False, args=("-m", "-l")
+        skip_permissions=False,
+        args=("-m", "-l"),
+        mounts=("m", "l"),
+        links=(("/m", "/a"), ("/l", "/a")),  # the last one wins
     )
 
 
@@ -614,7 +670,7 @@ def test_user_template_examples_load(tmp_path, kind):
         'env = ["KEY=value", "KEY"]',
         'env_file = ["~/.config/pandora/agent.env"]',
         'links = ["/opt/x/settings.json:~/.config/x/settings.json"]',
-        "fake.skip_permissions = false  # fake's own note",
+        "skip_permissions = false  # fake's own note",
     ):
         text = uncomment(text, line)
     cfg = load_text(tmp_path, text, kind)
@@ -629,22 +685,28 @@ def test_user_template_examples_load(tmp_path, kind):
 
 @pytest.mark.parametrize("kind", ["machine", "local"])
 def test_user_template_agent_files_example_loads(tmp_path, kind):
-    """An agent's mounts + links + args example, uncommented instead of the generic ones,
-    with the agent's section too: dotted keys, so no table is declared twice."""
+    """An agent's mounts + links + args example, uncommented with the generic ones and the
+    agent's section: each key is set once, so any combination loads."""
     text = config.machine_template() if kind == "machine" else config.local_template()
     for line in (
+        'mounts = ["type=bind,src=~/x,dst=/opt/x,readonly"]',
+        'links = ["/opt/x/settings.json:~/.config/x/settings.json"]',
         'mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]',
         'links = ["/mnt/fake/rc:~/.fakerc"]',
-        'fake.args = ["--settings", "/mnt/fake/settings.json"]',
-        "fake.skip_permissions = false  # fake's own note",
+        'args = ["--settings", "/mnt/fake/settings.json"]',
+        "skip_permissions = false  # fake's own note",
     ):
         text = uncomment(text, line)
     cfg = load_text(tmp_path, text, kind)
-    assert cfg.mounts == ("type=bind,src=/path/to/fake,dst=/mnt/fake,readonly",)
-    assert cfg.links == (("/mnt/fake/rc", "/home/agent/.fakerc"),)
-    assert cfg.agent_settings("fake") == AgentSettings(
-        skip_permissions=False, args=("--settings", "/mnt/fake/settings.json")
+    assert cfg.mounts_for(["fake"]) == (
+        "type=bind,src=/home/u/x,dst=/opt/x,readonly",
+        "type=bind,src=/path/to/fake,dst=/mnt/fake,readonly",
     )
+    assert cfg.links_for(["fake"]) == (
+        ("/opt/x/settings.json", "/home/agent/.config/x/settings.json"),
+        ("/mnt/fake/rc", "/home/agent/.fakerc"),
+    )
+    assert cfg.agent_settings("fake").args == ("--settings", "/mnt/fake/settings.json")
 
 
 @pytest.mark.parametrize("kind", ["machine", "local"])
@@ -675,4 +737,10 @@ def test_user_templates_paste_agent_snippets(template):
     assert '# env = ["KEY=value", "KEY"]\n' in text
     assert text.index(SNIPPETS["env"]) < text.index("# env_file")  # top level
     assert f'#     "example.com",\n{SNIPPETS["firewall"]}# ]\n' in text  # list entries
-    assert text.endswith("\n\n" + SNIPPETS["section"])
+    # the header stays uncommented, after every top-level key: uncommenting a key is enough
+    assert text.endswith("\n[fake]\n" + SNIPPETS["section"])
+    assert text.index("# git.email") < text.index("\n[fake]\n")
+
+
+def test_an_empty_agent_table_sets_nothing(tmp_path):
+    assert load_text(tmp_path, "[fake]\n") == Config()

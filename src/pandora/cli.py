@@ -332,7 +332,9 @@ def config_text(
         f"git: {cfg.git_name or 'from host git'} <{cfg.git_email or 'from host git'}>",
         *_listed("allowlist (base, agents', config's)", allowlist),
         *_listed("denylist (taken out of the allowlist)", cfg.denylist),
-        *_listed("mounts", cfg.mounts),
+        *_listed("mounts (config's, installed agents')", cfg.mounts_for(names)),
+        *_listed("links (config's, installed agents')",
+                 (f"{link} -> {target}" for target, link in cfg.links_for(names))),
         *_listed("env", cfg.env),
         *_listed("env_file", (str(f) for f in cfg.env_file)),
     ]  # fmt: skip

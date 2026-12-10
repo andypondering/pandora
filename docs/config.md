@@ -17,9 +17,11 @@ Three TOML files, merged in this order:
 - Pandora reads `.pandora/` from your **main worktree**, whichever worktree you run it in,
   never from the agent's clone.
 - Unknown keys are refused, naming the file.
-- Keys are written in full, as TOML dotted keys: `firewall.allowlist = [...]`. A
-  `[firewall]` table header works too, but one file can't use both for the same table, and
-  dotted keys after a header belong to that table: keep them above any header.
+- Top-level keys are written in full, as TOML dotted keys: `firewall.allowlist = [...]`.
+  Each agent's settings go in its own table, `[claude]`, after them: a key below a header
+  belongs to that table. The files `pandora init` writes end with every agent's header,
+  uncommented, its keys commented out under it. One file can't use both `[claude]` and
+  `claude.args = ...`.
 
 ## Why the team file is limited
 
@@ -126,11 +128,12 @@ Mount outside the clone (`/opt/...`, not `/workspaces/...`): see [dev-env.md](de
 
 Symlinks to make in the agent container, `"target:link"`: put a mounted file or dir where
 the agent or your project looks for it. Both paths are in the container, absolute or
-`~/...` (`~` is `/home/agent`). Example: [agents.md](agents.md#your-agent-settings).
+`~/...` (`~` is `/home/agent`). For an agent's own files, use its table: see
+[agents.md](agents.md#your-agent-settings).
 
 ```toml
-mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
-links = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
+mounts = ["type=bind,src=~/.config/tool,dst=/mnt/tool,readonly"]
+links = ["/mnt/tool/config.toml:~/.config/tool/config.toml"]
 ```
 
 `links` is syntactic sugar. At every `up`, after the containers run, Pandora runs
@@ -179,18 +182,23 @@ Pandora writes only these two values to a gitconfig in its state dir, mounted re
 
 ### Agent settings
 
-Keys under the agent's name (`claude.`, `agy.`):
+Keys in the agent's table, after every top-level key:
 
 ```toml
-claude.skip_permissions = false   # default true: run with the agent's skip-permissions flag
-claude.args = ["--model", "opus"]  # flags put before each run's own
+[claude]
+skip_permissions = false   # default true: run with the agent's skip-permissions flag
+args = ["--model", "opus"]  # flags put before each run's own
+mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
+links = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
 ```
 
-agy uses `args` to pass your own `settings.json`:
-[agents/agy.md](agents/agy.md#your-agy-settings).
+An agent's `mounts` and `links` are merged into the top-level keys (after them) while the
+agent is installed in the project's image: a machine config can hold every agent's files
+without mounting them where the agent isn't installed. agy uses `args` to pass your own
+`settings.json`: [agents/agy.md](agents/agy.md#your-agy-settings).
 
 When the machine config and the local file both set an agent's keys, the local file's
-`skip_permissions` wins, and `args` from both apply, the machine config's first.
+`skip_permissions` wins, and the lists from both apply, the machine config's first.
 
 ### Machine only: `base_image`, `agents`
 
@@ -211,8 +219,8 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | Change | Applied by |
 |---|---|
 | allowlist, denylist | `up`: asks to recreate the firewall and agent |
-| `mounts`, `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
-| `links` | `up` makes them, in the running container; no recreate |
+| `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
+| `links` (an agent's too) | `up` makes them, in the running container; no recreate |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions`, `args` | the next agent run |

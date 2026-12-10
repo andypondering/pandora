@@ -1,5 +1,0 @@
-# agy config example: your own /path/to/agy/{AGENTS.md,settings.json}. agy.args passes
-# settings.json to each run (agy --settings), rather than a link agy would replace.
-# mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]
-# links = ["/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md"]
-# agy.args = ["--settings", "/mnt/agy/settings.json"]

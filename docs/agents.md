@@ -57,7 +57,8 @@ Pandora runs agents with their skip-permissions args (each agent's page lists th
 is its point. To get the prompts back, in your machine config or the project's local file:
 
 ```toml
-claude.skip_permissions = false
+[claude]
+skip_permissions = false
 ```
 
 It applies from the next agent run.
@@ -65,16 +66,20 @@ It applies from the next agent run.
 ## Your agent settings
 
 Bring your own agent files: mount the folder that holds them, then link each file where the
-agent looks for it, or pass it with an agent flag. Each agent's page has a full example; the
-config files `pandora init` writes hold it, commented out. For claude:
+agent looks for it, or pass it with an agent flag, in the agent's own table. Each agent's
+page has a full example; the config files `pandora init` writes hold it, commented out under
+the agent's header. For claude:
 
 ```toml
+[claude]
 mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
 links = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
 ```
 
+An agent's `mounts` and `links` are merged into the top-level keys while the agent is
+installed in the project's image, so every agent's example can be uncommented at once.
 `links` is shorthand for a short `ln -s` script `up` runs; [config.md](config.md#links)
-shows it. An agent's `args` (`claude.args`) go before your own on every run.
+shows it. An agent's `args` go before your own on every run.
 
 - **Mount the folder, not each file.** A single-file mount keeps the file it saw at start: an
   editor that saves by writing a new file and renaming it leaves the container on the old
@@ -118,6 +123,6 @@ Definitions are data, in `src/pandora/data/agents/<name>/`:
 | `agent.toml` | `command`, `skip_permissions` (the args that skip its prompts), `[env]`, `[volumes]` (name -> path in the container) |
 | `install.sh` | run as root at image build with the version: `install.sh <version\|latest>` |
 | `allowlist` | runtime domains, one per line; read on the host, never in the image |
-| `config-env.toml`, `config-firewall.toml`, `config-files.toml`, `config-section.toml` | optional commented snippets `init` adds to the generated config files (`files`: a `mounts` and `links` example for the agent's own files) |
+| `config-env.toml`, `config-firewall.toml`, `config-section.toml` | optional commented snippets `init` adds to the generated config files (`section`: the keys of the agent's table, under its `[name]` header) |
 
 Adding an agent to Pandora means adding such a directory; the CLI needs no change.

@@ -278,7 +278,10 @@ def test_config_text():
         agents=("fake",), allowlist=("github.com",), denylist=("x.example",),
         mounts=("type=bind,src=/a,dst=/a",),
         env=("A=1", "HOST"), git_name="Me",
-        agents_settings={"fake": AgentSettings(args=("--settings", "/a b.json"))},
+        links=(("/a/rc", "/home/agent/.rc"),),
+        agents_settings={"fake": AgentSettings(
+            args=("--settings", "/a b.json"), mounts=("type=bind,src=/f,dst=/f",),
+        )},
     )  # fmt: skip
     text = cli.config_text(PROJECT, cfg, (AGENT,), ("base.example", "github.com"))
     lines = text.splitlines()
@@ -296,6 +299,13 @@ def test_config_text():
     i = lines.index("env:")
     assert lines[i + 1 : i + 3] == ["  A=1", "  HOST"]
     assert "env_file: -" in lines
+    i = lines.index("mounts (config's, installed agents'):")
+    assert lines[i + 1 : i + 3] == [
+        "  type=bind,src=/a,dst=/a",
+        "  type=bind,src=/f,dst=/f",
+    ]
+    i = lines.index("links (config's, installed agents'):")
+    assert lines[i + 1] == "  /home/agent/.rc -> /a/rc"
 
 
 def test_config_text_before_a_build():

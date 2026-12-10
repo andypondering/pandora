@@ -1,2 +1,7 @@
-# Google's Antigravity CLI. agy.args: flags put before each run's own (example above).
-# agy.skip_permissions = false  # default true: agy runs with --dangerously-skip-permissions
+# Google's Antigravity CLI.
+# skip_permissions = false  # default true: agy runs with --dangerously-skip-permissions
+# Your own /path/to/agy/{AGENTS.md,settings.json}: args passes settings.json to each run
+# (agy --settings), rather than a link agy would replace.
+# mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]
+# links = ["/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md"]
+# args = ["--settings", "/mnt/agy/settings.json"]

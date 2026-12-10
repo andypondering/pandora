@@ -4,6 +4,8 @@ Machine: `config.toml` in Pandora's config dir; every key.
 Team: `.pandora/config.toml`, committed: only the allowlist and `KEY=VAL` env.
 Local: `.pandora/config.local.toml`, gitignored (checked): all but base_image and agents.
 `links` entries are "target:link" paths in the agent container; `~` is the agent's home.
+An agent's own `mounts` and `links` (`claude.mounts`) join the top-level ones when it is
+installed.
 """
 
 import csv
@@ -13,7 +15,7 @@ import os
 import re
 import subprocess
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from pathlib import Path
@@ -42,6 +44,8 @@ AGENT_HOME = "/home/agent"
 class AgentSettings:
     skip_permissions: bool | None = None  # None: not set in this file, which means true
     args: tuple[str, ...] = ()  # put before each run's own args
+    mounts: tuple[str, ...] = ()  # as Config's; only while the agent is installed
+    links: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,18 @@ class Config:
         """agent's settings, an unset skip_permissions made true."""
         s = self.agents_settings.get(agent, AgentSettings())
         return replace(s, skip_permissions=s.skip_permissions is not False)
+
+    def mounts_for(self, installed: Iterable[str]) -> tuple[str, ...]:
+        """The top-level mounts, then each installed agent's."""
+        return self.mounts + tuple(
+            m for a in installed for m in self.agent_settings(a).mounts
+        )
+
+    def links_for(self, installed: Iterable[str]) -> tuple[tuple[str, str], ...]:
+        """The top-level links, then each installed agent's: the last one wins."""
+        return self.links + tuple(
+            lk for a in installed for lk in self.agent_settings(a).links
+        )
 
 
 def config_dir(env: Mapping[str, str]) -> Path:
@@ -117,10 +133,15 @@ def merge(machine: Config, team: Config, local: Config) -> Config:
 def _merge_agent(
     machine: AgentSettings | None, local: AgentSettings | None
 ) -> AgentSettings:
-    """Per key: local's skip_permissions wins when set; args appended."""
+    """Per key: local's skip_permissions wins when set; lists appended."""
     m, lo = machine or AgentSettings(), local or AgentSettings()
     skip = m.skip_permissions if lo.skip_permissions is None else lo.skip_permissions
-    return AgentSettings(skip_permissions=skip, args=m.args + lo.args)
+    return AgentSettings(
+        skip_permissions=skip,
+        args=m.args + lo.args,
+        mounts=m.mounts + lo.mounts,
+        links=m.links + lo.links,
+    )
 
 
 def write_gitconfig(path: Path, main_worktree: Path, cfg: Config) -> None:
@@ -220,8 +241,8 @@ def _parse(
         git_name=git.get("name"),
         git_email=git.get("email"),
         agents_settings={
-            a: _agent_settings(data, a) for a in KNOWN_AGENTS if a in data
-        },
+            a: _agent_settings(data, a, path) for a in KNOWN_AGENTS if data.get(a)
+        },  # an empty table (the templates' bare headers) sets nothing
     )
 
 
@@ -338,14 +359,25 @@ def _container_path(path: str, entry: str) -> str:
     return path
 
 
-def _agent_settings(data: dict[str, Any], agent: str) -> AgentSettings:
+def _agent_settings(
+    data: dict[str, Any], agent: str, path: Callable[[str, str], Path]
+) -> AgentSettings:
     table = _table(data, agent)
-    _check_keys(table, {"skip_permissions", "args"}, f"{agent}.")
+    _check_keys(table, {"skip_permissions", "args", "mounts", "links"}, f"{agent}.")
     skip = table.get("skip_permissions")
     if skip is not None and not isinstance(skip, bool):
         raise Error(f"{agent}.skip_permissions must be true or false")
-    args = tuple(_str_list(table.get("args", []), f"{agent}.args"))
-    return AgentSettings(skip_permissions=skip, args=args)
+    return AgentSettings(
+        skip_permissions=skip,
+        args=tuple(_str_list(table.get("args", []), f"{agent}.args")),
+        mounts=tuple(
+            _mount(m, path)
+            for m in _str_list(table.get("mounts", []), f"{agent}.mounts")
+        ),
+        links=tuple(
+            _link(e) for e in _str_list(table.get("links", []), f"{agent}.links")
+        ),
+    )
 
 
 def _mount(spec: str, path: Callable[[str, str], Path]) -> str:
@@ -394,19 +426,13 @@ def local_template() -> str:
 def _user_body() -> str:
     """The keys the machine and local files share, commented, with each agent's snippets."""
     env = "".join(agents.config_snippet(a, "env") for a in KNOWN_AGENTS)
-    # each starts with a blank line: an alternative to the generic mounts/links above
-    agent_files = "".join(
-        f"\n{agents.config_snippet(a, 'files')}"
-        for a in KNOWN_AGENTS
-        if agents.config_snippet(a, "files")
-    )
     firewall = "".join(agents.config_snippet(a, "firewall") for a in KNOWN_AGENTS)
-    sections = "".join(f"\n{agents.config_snippet(a, 'section')}" for a in KNOWN_AGENTS)
+    # headers uncommented: uncommenting a key under one is enough; an empty table is no-op
+    sections = "".join(
+        f"\n[{a}]\n{agents.config_snippet(a, 'section')}" for a in KNOWN_AGENTS
+    )
     body = _template("body.toml").format(
-        agents_env=env,
-        agents_files=agent_files,
-        agents_firewall=firewall,
-        agent_sections=sections,
+        agents_env=env, agents_firewall=firewall, agent_sections=sections
     )
     return body.rstrip("\n")  # the including template ends the file
 

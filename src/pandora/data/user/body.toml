@@ -5,7 +5,7 @@
 # Symlinks `up` makes in the agent container, "target:link" (~ is the agent's home): put a
 # mounted file or dir where the agent looks for it.
 # links = ["/opt/x/settings.json:~/.config/x/settings.json"]
-{agents_files}
+
 # Environment variables for the agent container: KEY=value, or KEY for this host's value.
 # env = ["KEY=value", "KEY"]
 {agents_env}
@@ -22,4 +22,8 @@
 # The agent's git identity. Default: host git's user.name and user.email in the project.
 # git.name = "Your Name (agent)"
 # git.email = "you@example.com"
+
+# Each agent's settings, in its own table: keep your own keys above the first [agent] line,
+# or they become that agent's. An agent's mounts and links join the ones above while it is
+# installed in the project's image.
 {agent_sections}

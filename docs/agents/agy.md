@@ -48,7 +48,8 @@ Pandora runs agy with `--dangerously-skip-permissions`. To get the prompts back,
 machine config or the project's local file:
 
 ```toml
-agy.skip_permissions = false
+[agy]
+skip_permissions = false
 ```
 
 It applies from the next run.
@@ -63,21 +64,23 @@ Keep your files in a folder on your host:
 └── settings.json    # agy's settings
 ```
 
-In your machine config (every project) or the project's local file; the config files
-`pandora init` writes hold this example, commented out: uncomment it and replace
-`/path/to/agy`.
+In your machine config (every project) or the project's local file, in the `[agy]` table;
+the config files `pandora init` writes hold this example, commented out under `[agy]`:
+uncomment it and replace `/path/to/agy`.
 
 ```toml
+[agy]
 mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]
 links = ["/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md"]
-agy.args = ["--settings", "/mnt/agy/settings.json"]
+args = ["--settings", "/mnt/agy/settings.json"]
 ```
 
 Then `pandora up`. It creates the container with the mount and makes the link: in the
 agent container, `~/.gemini/AGENTS.md` points at `/mnt/agy/AGENTS.md`, which is your host's
 `/path/to/agy/AGENTS.md`. `links` is shorthand for a short `ln -s` script `up` runs;
-[config.md](../config.md#links) shows it. `agy.args` go before your own on every
-`pandora agy`.
+[config.md](../config.md#links) shows it. agy's `mounts` and `links` are merged into the
+top-level keys while agy is installed in the project's image; its `args` go before your own
+on every `pandora agy`.
 
 **`settings.json` goes through `--settings`, not a link.** agy saves its settings (`/config`
 changes, the folders you trust) to `~/.gemini/antigravity-cli/settings.json` by writing a

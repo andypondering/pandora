@@ -65,6 +65,20 @@ def test_agent_create_argv():
     ]  # fmt: skip
 
 
+def test_agent_create_argv_mounts_installed_agents_mounts_after_the_config_ones():
+    cfg = Config(
+        mounts=("type=volume,src=top,dst=/top",),
+        agents_settings={
+            "agy": AgentSettings(mounts=("type=volume,src=a,dst=/a",)),
+            "other": AgentSettings(mounts=("type=volume,src=o,dst=/o",)),
+        },
+    )
+    argv = containers.agent_create_argv(project(), "img", "sha256:1", [AGENT], cfg)
+    mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "--mount"]
+    assert mounts[2:4] == ["type=volume,src=top,dst=/top", "type=volume,src=a,dst=/a"]
+    assert "type=volume,src=o,dst=/o" not in mounts
+
+
 def test_agent_create_argv_without_agents_mounts_no_agent_volume():
     argv = containers.agent_create_argv(project(), "img", "sha256:1", [], Config())
     assert not any("-agy-" in a for a in argv)

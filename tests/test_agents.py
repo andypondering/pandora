@@ -54,7 +54,7 @@ def test_shipped_definitions_are_well_formed(name):
 
 
 @pytest.mark.parametrize("name", agents.names())
-@pytest.mark.parametrize("part", ["env", "firewall", "section", "files"])
+@pytest.mark.parametrize("part", ["env", "firewall", "section"])
 def test_shipped_config_snippets_load_uncommented(tmp_path, name, part):
     """A snippet's example lines (`# key = ...`, `# [table]`, list entries `#     "x",`, a
     list's closing `# ]`) load in the machine config."""
@@ -71,6 +71,8 @@ def test_shipped_config_snippets_load_uncommented(tmp_path, name, part):
             line.removeprefix("#").removeprefix(" ") for line in snippet.splitlines()
         ]
         lines = ["firewall.allowlist = [", *whole, "]"]
+    if part == "section":  # keys of the agent's table, as the templates put them
+        lines = [f"[{name}]", *lines]
     path = tmp_path / "config.toml"
     path.write_text("\n".join(lines) + "\n")
     config.load_file(path, "machine", {"HOME": "/h"}, tmp_path)
@@ -113,3 +115,20 @@ def test_allowlist_skips_comments_and_blanks(tmp_path, monkeypatch):
     (d / "allowlist").write_text("# c\n\na.example.com  # trailing\nB.example.com\n")
     monkeypatch.setattr(agents, "_DIR", tmp_path)
     assert agents.load("x").allowlist == ("a.example.com", "b.example.com")
+
+
+@pytest.mark.parametrize("kind", ["machine", "local"])
+def test_every_mounts_links_args_example_uncommented_together_loads(tmp_path, kind):
+    """Each agent's example sets its own keys, so uncommenting them all with the generic
+    ones sets no key twice."""
+    text = config.machine_template() if kind == "machine" else config.local_template()
+    example = re.compile(r"# ((\w+\.)?(mounts|links|args) = .*)")
+    lines = [m[1] if (m := example.fullmatch(ln)) else ln for ln in text.splitlines()]
+    path = tmp_path / "config.toml"
+    path.write_text("\n".join(lines) + "\n")
+    cfg = config.load_file(path, kind, {"HOME": "/home/u"}, tmp_path)
+    names = agents.names()
+    assert len(cfg.mounts_for(names)) == 1 + len(
+        names
+    )  # the generic one, then each agent's
+    assert all(cfg.agent_settings(n).links for n in names)

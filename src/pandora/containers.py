@@ -44,7 +44,7 @@ def agent_create_argv(
         # no -w: docker would make the missing clone dir root-owned, and the seed would fail;
         # execs pass -w
         "-u", USER,
-        *_mounts(project, installed, config.mounts),
+        *_mounts(project, installed, config.mounts_for(a.name for a in installed)),
         *_env(installed, config.env),
         *(a for f in config.env_file for a in ("--env-file", str(f))),
     ]  # fmt: skip
@@ -277,9 +277,8 @@ def up(
     if stops_agent(actions, agent):
         _confirm_sessions(project, ask)
     _act(project, specs, actions, volumes, allowlist, fw_image, fw_id, say)
-    _make_links(
-        project, cfg.links, say
-    )  # after _act: a failed link keeps the containers
+    links = cfg.links_for(a.name for a in installed)
+    _make_links(project, links, say)  # after _act: a failed link keeps the containers
 
 
 def _find_both(
