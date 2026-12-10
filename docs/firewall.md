@@ -92,8 +92,8 @@ Pandora builds one `table inet pandora` (IPv4 and IPv6 together):
 The firewall's allowlist is the union of:
 
 1. Pandora's base allowlist: empty;
-2. each installed agent's own domains (agy: `cloudcode-pa.googleapis.com`,
-   `oauth2.googleapis.com`, `www.googleapis.com`);
+2. each installed agent's own domains (claude: `api.anthropic.com`; agy:
+   `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com`);
 3. your config files' `firewall.allowlist` entries (machine, team, local: see
    [config.md](config.md)),
 

@@ -27,7 +27,7 @@ env_file = ["~/.config/pandora/myproject.env"]
 Or for one agent run only:
 
 ```sh
-pandora -e OPENAI_API_KEY --env-file ./scratch.env agy
+pandora -e OPENAI_API_KEY --env-file ./scratch.env claude
 ```
 
 Gotchas:

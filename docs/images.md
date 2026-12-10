@@ -54,7 +54,8 @@ also name your own image built `FROM pandora:1`.
 FROM pandora:1
 
 # Agents: uncomment an agent's line to install it, then run `pandora up`.
-RUN pandora-install-agent agy:latest
+# RUN pandora-install-agent agy:latest
+RUN pandora-install-agent claude:latest
 
 # Project build steps
 RUN apt-get update && apt-get install -y --no-install-recommends python3 nodejs \

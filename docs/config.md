@@ -129,8 +129,8 @@ the agent or your project looks for it. Both paths are in the container, absolut
 `~/...` (`~` is `/home/agent`). Example: [agents.md](agents.md#your-agent-settings).
 
 ```toml
-mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]
-links = ["/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md"]
+mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
+links = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
 ```
 
 `links` is syntactic sugar. At every `up`, after the containers run, Pandora runs
@@ -179,14 +179,14 @@ Pandora writes only these two values to a gitconfig in its state dir, mounted re
 
 ### Agent settings
 
-Keys under the agent's name:
+Keys under the agent's name (`claude.`, `agy.`):
 
 ```toml
-agy.skip_permissions = false   # default true: run with the agent's skip-permissions flag
-agy.args = ["--settings", "/mnt/agy/settings.json"]   # flags put before each run's own
+claude.skip_permissions = false   # default true: run with the agent's skip-permissions flag
+claude.args = ["--model", "opus"]  # flags put before each run's own
 ```
 
-`args` here passes your own agy `settings.json`, which you mount at `/mnt/agy`: see
+agy uses `args` to pass your own `settings.json`: see
 [agents.md](agents.md#your-agent-settings).
 
 When the machine config and the local file both set an agent's keys, the local file's
@@ -198,7 +198,7 @@ Read only by `pandora init`, to write a new project's `.pandora/Dockerfile`:
 
 ```toml
 base_image = "pandora:1-arch"   # default "pandora:1" (Debian)
-agents = ["agy"]                # agents init enables; default none
+agents = ["claude"]             # agents init enables; default none
 ```
 
 After `init`, the project's Dockerfile is the source of truth: edit it directly

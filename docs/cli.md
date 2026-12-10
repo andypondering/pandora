@@ -26,10 +26,10 @@ can.
 ## Running an agent
 
 ```sh
-pandora agy                          # an interactive session
-pandora agy --help                   # every word after the name goes to the agent
-pandora -e DEBUG=1 agy               # env for this run only: before the agent's name
-pandora --env-file ./run.env agy
+pandora claude                       # an interactive session
+pandora claude --help                # every word after the name goes to the agent
+pandora -e DEBUG=1 claude            # env for this run only: before the agent's name
+pandora --env-file ./run.env claude
 ```
 
 Each installed agent definition is a command. Before running the agent, Pandora makes sure
