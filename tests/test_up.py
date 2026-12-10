@@ -16,7 +16,7 @@ from pandora.config import Config
 from pandora.project import Project, project_key
 
 AGENT = Agent(
-    name="agy", command="agy", skip_permissions="--yolo", env={},
+    name="agy", command="agy", skip_permissions=("--yolo",), env={},
     volumes={"config": "/home/agent/.gemini"}, allowlist=("agy.example.com",),
 )  # fmt: skip
 CONFIG = Config(allowlist=("github.com",))

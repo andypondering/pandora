@@ -85,7 +85,7 @@ def agent_exec_argv(
 ) -> list[str]:
     """`docker exec` of agent with args in the agent container, with this run's env; tty
     when stdin is a terminal (`docker exec -t` fails without one)."""
-    skip = [agent.skip_permissions] if settings.skip_permissions else []
+    skip = agent.skip_permissions if settings.skip_permissions else ()
     return [
         "docker", "exec", "-i", *(["-t"] if tty else []),
         *(a for e in env for a in ("-e", e)),

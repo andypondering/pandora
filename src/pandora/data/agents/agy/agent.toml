@@ -1,6 +1,6 @@
 # agy, Google's Antigravity CLI: how Pandora installs and runs it.
 command = "agy"
-skip_permissions = "--dangerously-skip-permissions"
+skip_permissions = ["--dangerously-skip-permissions"]
 
 [env]
 # self-update can't replace the root-owned binary; off, so agy doesn't try (and log it)

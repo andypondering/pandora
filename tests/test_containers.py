@@ -13,7 +13,7 @@ from pandora.project import Project, project_key
 AGENT = Agent(
     name="agy",
     command="agy",
-    skip_permissions="--yolo",
+    skip_permissions=("--yolo", "--no-ask"),
     env={"AGY_NO_UPDATE": "true", "SHARED": "agent"},
     volumes={"config": "/home/agent/.gemini"},
     allowlist=(),
@@ -136,14 +136,14 @@ def test_agent_exec_argv():
     ]  # fmt: skip
 
 
-def test_agent_exec_argv_adds_the_skip_flag_when_set_and_no_tty_without_one():
+def test_agent_exec_argv_adds_the_skip_args_when_set_and_no_tty_without_one():
     p = project()
     argv = containers.agent_exec_argv(
         p, AGENT, ["x"], AgentSettings(skip_permissions=True), tty=False
     )
     assert argv == [
         "docker", "exec", "-i", "-u", "agent", "-w", p.workspace, p.container,
-        "agy", "--yolo", "x",
+        "agy", "--yolo", "--no-ask", "x",
     ]  # fmt: skip
 
 
@@ -151,7 +151,7 @@ def test_agent_exec_argv_puts_config_args_before_the_run_args():
     p = project()
     settings = AgentSettings(skip_permissions=True, args=("--settings", "/s.json"))
     argv = containers.agent_exec_argv(p, AGENT, ["x"], settings, tty=False)
-    assert argv[-4:] == ["--yolo", "--settings", "/s.json", "x"]
+    assert argv[-5:] == ["--yolo", "--no-ask", "--settings", "/s.json", "x"]
 
 
 def test_agent_exec_argv_takes_per_run_env_before_the_container():

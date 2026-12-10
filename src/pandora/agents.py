@@ -24,7 +24,7 @@ _DIR = Path(str(files("pandora") / "data" / "agents"))
 class Agent:
     name: str
     command: str
-    skip_permissions: str  # the flag that skips its approval prompts
+    skip_permissions: tuple[str, ...]  # the args that skip its approval prompts
     env: Mapping[str, str]
     # <what> -> container path; volume pandora-<key>-<name>-<what>
     volumes: Mapping[str, str]
@@ -44,7 +44,7 @@ def load(name: str) -> Agent:
     return Agent(
         name=name,
         command=data["command"],
-        skip_permissions=data["skip_permissions"],
+        skip_permissions=_skip_args(data["skip_permissions"]),
         env=data.get("env", {}),
         volumes=data.get("volumes", {}),
         allowlist=parse_allowlist((d / "allowlist").read_text()),
@@ -61,6 +61,12 @@ def config_snippet(name: str, part: str) -> str:
     """The agent's commented `config-<part>.toml` for the config templates; "" when absent."""
     path = _DIR / name / f"config-{part}.toml"
     return path.read_text() if path.is_file() else ""
+
+
+def _skip_args(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(a, str) for a in value):
+        raise Error("agent.toml: skip_permissions must be a list of strings")
+    return tuple(value)
 
 
 def _check_keys(data: dict[str, Any]) -> None:

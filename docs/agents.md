@@ -172,7 +172,7 @@ Definitions are data, in `src/pandora/data/agents/<name>/`:
 
 | File | Holds |
 |---|---|
-| `agent.toml` | `command`, the `skip_permissions` flag, `[env]`, `[volumes]` (name -> path in the container) |
+| `agent.toml` | `command`, `skip_permissions` (the args that skip its prompts), `[env]`, `[volumes]` (name -> path in the container) |
 | `install.sh` | run as root at image build with the version: `install.sh <version\|latest>` |
 | `allowlist` | runtime domains, one per line; read on the host, never in the image |
 | `config-env.toml`, `config-firewall.toml`, `config-files.toml`, `config-section.toml` | optional commented snippets `init` adds to the generated config files (`files`: a `mounts` and `links` example for the agent's own files) |

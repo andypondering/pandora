@@ -156,7 +156,7 @@ def test_restart_is_stop_then_start(calls, no_tty):
 # the agent command
 
 AGENT = Agent(
-    name="fake", command="fake-cli", skip_permissions="--yolo", env={}, volumes={},
+    name="fake", command="fake-cli", skip_permissions=("--yolo",), env={}, volumes={},
     allowlist=(),
 )  # fmt: skip
 
