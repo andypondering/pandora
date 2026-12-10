@@ -51,8 +51,7 @@ that is its point. To get the prompts back, in your machine config or the projec
 file:
 
 ```toml
-[agy]
-skip_permissions = false
+agy.skip_permissions = false
 ```
 
 It applies from the next agent run.

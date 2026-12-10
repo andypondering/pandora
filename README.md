@@ -60,8 +60,7 @@ Allow the domains your project needs in `.pandora/config.toml` (the agent's own 
 already):
 
 ```toml
-[firewall]
-allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
+firewall.allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
 ```
 
 Run the agent:

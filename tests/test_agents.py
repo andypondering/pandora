@@ -47,7 +47,7 @@ def test_shipped_config_snippets_load_uncommented(tmp_path, name, part):
     snippet = agents.config_snippet(name, part)
     if not snippet:
         pytest.skip(f"{name} has no config-{part}.toml")  # snippets are optional
-    example = re.compile(r"# (\[[\w-]+\](?: +#.*)?|[\w-]+ = .*|    \".*|\])")
+    example = re.compile(r"# ([\w.-]+ = .*|    \".*|\])")
     lines = [m[1] for m in map(example.fullmatch, snippet.splitlines()) if m]
     assert lines, f"{name}'s config-{part}.toml has no example line"
     if (
@@ -56,7 +56,7 @@ def test_shipped_config_snippets_load_uncommented(tmp_path, name, part):
         whole = [
             line.removeprefix("#").removeprefix(" ") for line in snippet.splitlines()
         ]
-        lines = ["[firewall]", "allowlist = [", *whole, "]"]
+        lines = ["firewall.allowlist = [", *whole, "]"]
     path = tmp_path / "config.toml"
     path.write_text("\n".join(lines) + "\n")
     config.load_file(path, "machine", {"HOME": "/h"}, tmp_path)

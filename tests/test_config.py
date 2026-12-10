@@ -33,7 +33,7 @@ def fake_agent(monkeypatch):
 SNIPPETS = {  # the fake agent's config-<part>.toml
     "env": '# fake: let it update itself\n# env = ["FAKE_UPDATE=on"]\n',
     "firewall": '#     "fake.example",  # fake: updates\n',
-    "section": "# [fake]\n# skip_permissions = false  # fake's own note\n",
+    "section": "# fake.skip_permissions = false  # fake's own note\n",
     "files": (
         "# fake: your fake files\n"
         '# mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]\n'
@@ -511,7 +511,7 @@ def test_gitconfig_rewritten_in_place(tmp_path, repo):
 def test_gitconfig_missing_identity_refused(tmp_path, repo):
     git_set("--global", "user.name", "A")
     out = tmp_path / "gitconfig"
-    with pytest.raises(Error, match=r"user\.email.*\[git\] email"):
+    with pytest.raises(Error, match=r"user\.email.*git\.email"):
         write_gitconfig(out, repo, Config())
     assert not out.exists()
 
@@ -519,7 +519,7 @@ def test_gitconfig_missing_identity_refused(tmp_path, repo):
 def test_gitconfig_empty_identity_refused(tmp_path, repo):
     git_set("--global", "user.name", "")
     git_set("--global", "user.email", "a@x")
-    with pytest.raises(Error, match=r"user\.name.*\[git\] name"):
+    with pytest.raises(Error, match=r"user\.name.*git\.name"):
         write_gitconfig(tmp_path / "gitconfig", repo, Config())
 
 
@@ -536,12 +536,12 @@ def test_project_template_allows_nothing_as_written(tmp_path):
 
 def test_project_template_github_example(tmp_path):
     lines = config.project_template().splitlines()
-    start = lines.index("# allowlist = [")
+    start = lines.index("# firewall.allowlist = [")
     end = lines.index("# ]", start)
     lines[start : end + 1] = [
         line.removeprefix("# ") for line in lines[start : end + 1]
     ]
-    lines.remove("allowlist = []")  # the example replaces the empty list
+    lines.remove("firewall.allowlist = []")  # the example replaces the empty list
     assert load_team(tmp_path, "\n".join(lines)).allowlist == (
         "github.com",
         "api.github.com",
@@ -591,8 +591,7 @@ def test_user_template_examples_load(tmp_path, kind):
         'env = ["KEY=value", "KEY"]',
         'env_file = ["~/.config/pandora/agent.env"]',
         'links = ["/opt/x/settings.json:~/.config/x/settings.json"]',
-        "[fake]",
-        "skip_permissions = false  # fake's own note",
+        "fake.skip_permissions = false  # fake's own note",
     ):
         text = uncomment(text, line)
     cfg = load_text(tmp_path, text, kind)
@@ -622,8 +621,8 @@ def test_user_template_agent_files_example_loads(tmp_path, kind):
 @pytest.mark.parametrize("kind", ["machine", "local"])
 def test_user_template_firewall_and_git_examples_load(tmp_path, kind):
     text = config.machine_template() if kind == "machine" else config.local_template()
-    for line in ("[firewall]", "allowlist = [", '    "example.com",', "]", "[git]",
-                 'name = "Your Name (agent)"', 'email = "you@example.com"'):  # fmt: skip
+    for line in ("firewall.allowlist = [", '    "example.com",', "]",
+                 'git.name = "Your Name (agent)"', 'git.email = "you@example.com"'):  # fmt: skip
         text = uncomment(text, line)
     cfg = load_text(tmp_path, text, kind)
     assert cfg.allowlist == ("example.com",)
@@ -633,8 +632,7 @@ def test_user_template_firewall_and_git_examples_load(tmp_path, kind):
 def test_user_template_agent_allowlist_entries_load(tmp_path):
     text = config.local_template()
     for line in (
-        "[firewall]",
-        "allowlist = [",
+        "firewall.allowlist = [",
         '    "fake.example",  # fake: updates',
         "]",
     ):
@@ -648,4 +646,4 @@ def test_user_templates_paste_agent_snippets(template):
     assert '# env = ["KEY=value", "KEY"]\n' in text
     assert text.index(SNIPPETS["env"]) < text.index("# env_file")  # top level
     assert f'#     "example.com",\n{SNIPPETS["firewall"]}# ]\n' in text  # list entries
-    assert text.endswith("\n\n" + SNIPPETS["section"])  # after every other table
+    assert text.endswith("\n\n" + SNIPPETS["section"])

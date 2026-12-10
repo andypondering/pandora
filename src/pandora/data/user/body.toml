@@ -13,15 +13,13 @@
 # env_file = ["~/.config/pandora/agent.env"]
 
 # Domains and IP addresses the agent may reach, added to the others'.
-# [firewall]
-# allowlist = [
+# firewall.allowlist = [
 #     "example.com",
 {agents_firewall}# ]
 # Entries taken out of every allowlist; denies are final and cannot be re-allowed.
-# denylist = ["example.org"]
+# firewall.denylist = ["example.org"]
 
 # The agent's git identity. Default: host git's user.name and user.email in the project.
-# [git]
-# name = "Your Name (agent)"
-# email = "you@example.com"
+# git.name = "Your Name (agent)"
+# git.email = "you@example.com"
 {agent_sections}

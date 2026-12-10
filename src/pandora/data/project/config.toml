@@ -4,16 +4,15 @@
 # Recommendation: keep secrets out (this file is committed).
 # env = ["KEY=value"]
 
-[firewall]
 # Domains and IP addresses the agent may reach, added to the machine's and the agents' own.
 # Example: allow GitHub (git over HTTPS/SSH, the API, release and raw downloads):
-# allowlist = [
+# firewall.allowlist = [
 #     "github.com",
 #     "api.github.com",
 #     "codeload.github.com",
 #     "objects.githubusercontent.com",
 #     "raw.githubusercontent.com",
 # ]
-allowlist = []
+firewall.allowlist = []
 # Entries taken out of every allowlist (machine's, local's, agents' own): exact, and final.
-# denylist = ["example.org"]
+# firewall.denylist = ["example.org"]

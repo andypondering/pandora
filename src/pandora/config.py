@@ -108,7 +108,7 @@ def merge(machine: Config, team: Config, local: Config) -> Config:
 
 def write_gitconfig(path: Path, main_worktree: Path, cfg: Config) -> None:
     """Write the agent's git identity to path: user.name and user.email as host git
-    resolves them in main_worktree, unless Pandora's [git] overrides them."""
+    resolves them in main_worktree, unless Pandora's git.name/git.email override them."""
     name = cfg.git_name or _host_git_config(main_worktree, "user.name", "name")
     email = cfg.git_email or _host_git_config(main_worktree, "user.email", "email")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -158,7 +158,7 @@ def _host_git_config(main_worktree: Path, key: str, override: str) -> str:
     if r.returncode or not value:  # an empty value fails later, at commit
         raise Error(
             f"{key} is not set in git for {main_worktree}; "
-            f"set it, or [git] {override} in Pandora's config.toml"
+            f"set it, or git.{override} in Pandora's config.toml"
         )
     return value
 

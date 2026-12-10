@@ -11,16 +11,14 @@ the allowlisted addresses, and reject the rest.
 shows the change and asks to recreate the firewall and agent:
 
 ```toml
-[firewall]
-allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
+firewall.allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
 ```
 
 **Take out a domain someone else allowed** (a team entry, an agent's own). Add it to your
 `.pandora/config.local.toml` or machine config, then run `pandora up`:
 
 ```toml
-[firewall]
-denylist = ["registry.npmjs.org"]
+firewall.denylist = ["registry.npmjs.org"]
 ```
 
 **See what was blocked.**
@@ -96,10 +94,10 @@ The firewall's allowlist is the union of:
 1. Pandora's base allowlist: empty;
 2. each installed agent's own domains (agy: `cloudcode-pa.googleapis.com`,
    `oauth2.googleapis.com`, `www.googleapis.com`);
-3. your config files' `[firewall] allowlist` entries (machine, team, local: see
+3. your config files' `firewall.allowlist` entries (machine, team, local: see
    [config.md](config.md)),
 
-less every `[firewall] denylist` entry from any of the config files. A denied entry wins
+less every `firewall.denylist` entry from any of the config files. A denied entry wins
 over every allowlist, whatever the file; nothing allows it again.
 
 Entries are domain names or single IP addresses. Pandora resolves every domain **on the

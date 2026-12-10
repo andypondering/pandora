@@ -5,7 +5,7 @@ Three TOML files, merged in this order:
 | File | Who writes it | May hold |
 |---|---|---|
 | machine: `~/.config/pandora/config.toml` | you | every key |
-| team: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) | `[firewall] allowlist` and `denylist`; `env` as `KEY=VAL` only |
+| team: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) | `firewall.allowlist` and `firewall.denylist`; `env` as `KEY=VAL` only |
 | local: `.pandora/config.local.toml`, gitignored | you | every key but `base_image` and `agents` |
 
 `pandora init` writes the ones that are missing, with every key shown as a comment, plus
@@ -17,6 +17,9 @@ Three TOML files, merged in this order:
 - Pandora reads `.pandora/` from your **main worktree**, whichever worktree you run it in,
   never from the agent's clone.
 - Unknown keys are refused, naming the file.
+- Keys are written in full, as TOML dotted keys: `firewall.allowlist = [...]`. A
+  `[firewall]` table header works too, but one file can't use both for the same table, and
+  dotted keys after a header belong to that table: keep them above any header.
 
 ## Why the team file is limited
 
@@ -46,18 +49,17 @@ be committed by accident.
   Docker's error.
 - **`links`** are made in file order (machine, then local): for a link path given twice,
   local wins.
-- **`[git]` and agent settings**: local wins over machine.
+- **`git.*` and agent settings**: local wins over machine.
 
 ## Keys
 
-### `[firewall] allowlist`
+### `firewall.allowlist`
 
 Domain names and single IP addresses the agent may reach, added to Pandora's (empty) base
 list and each installed agent's own. See [firewall.md](firewall.md).
 
 ```toml
-[firewall]
-allowlist = [
+firewall.allowlist = [
     "github.com",
     "api.github.com",
     "codeload.github.com",
@@ -67,7 +69,7 @@ allowlist = [
 ]
 ```
 
-### `[firewall] denylist`
+### `firewall.denylist`
 
 Entries taken out of the allowlist: from your config files' allowlists, and from installed
 agents' own. Use it to drop an entry you don't want, such as one in the team file. Same
@@ -76,8 +78,7 @@ form as the allowlist; matching is exact (`example.com` doesn't take out
 
 ```toml
 # .pandora/config.local.toml
-[firewall]
-denylist = ["registry.npmjs.org"]
+firewall.denylist = ["registry.npmjs.org"]
 ```
 
 Taking out an agent's own domain breaks that agent. `pandora blocked` logs its rejected
@@ -162,26 +163,26 @@ A `:` inside a path is not supported.
 
 You may skip `links` for custom behaviour.
 
-### `[git]`
+### `git.name`, `git.email`
 
 The agent's commit identity. By default it is your `user.name` and `user.email` as host git
 resolves them in the project (repo config, `includeIf`, global); Pandora refuses to start
 without them. Override it, for example to mark the agent's commits:
 
 ```toml
-[git]
-name = "Your Name (agent)"
-email = "you@example.com"
+git.name = "Your Name (agent)"
+git.email = "you@example.com"
 ```
 
 Pandora writes only these two values to a gitconfig in its state dir, mounted read-only at
 `/home/agent/.gitconfig`. Nothing else of your git config reaches the container.
 
-### Agent settings: `[<agent>]`
+### Agent settings
+
+Keys under the agent's name:
 
 ```toml
-[agy]
-skip_permissions = false   # default true: run with the agent's skip-permissions flag
+agy.skip_permissions = false   # default true: run with the agent's skip-permissions flag
 ```
 
 ### Machine only: `base_image`, `agents`
@@ -206,7 +207,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | `mounts`, `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
 | `links` | `up` makes them, in the running container; no recreate |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
-| `[git]`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
+| `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions` | the next agent run |
 
 Recreating is cheap: the clone and the agents' sign-ins live in volumes. To see what `up`
