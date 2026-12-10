@@ -1,0 +1,122 @@
+# claude
+
+Anthropic's Claude Code, run by Pandora as `pandora claude`. What is the same for every
+agent: [agents.md](../agents.md).
+
+## Enabling claude
+
+Uncomment its line in `.pandora/Dockerfile` (`pandora init` already did if your machine
+config's `agents` names `claude`), then run `pandora up`:
+
+```dockerfile
+RUN pandora-install-agent claude:latest
+```
+
+| Line | Installs |
+|---|---|
+| `pandora-install-agent claude:latest` | the latest release |
+| `pandora-install-agent claude:stable` | Anthropic's stable channel |
+| `pandora-install-agent claude:2.1.332` | that release; older releases stay available |
+| `pandora-install-agent claude` | the latest release |
+
+The install is the native build (no Node), as Anthropic's installer fetches it, without its
+`claude install` step, to `/usr/local/bin/claude`: outside `$HOME`, so neither the agent
+nor a home volume can replace it. Pandora checks more than Anthropic's installer does: the
+release manifest's PGP signature against Anthropic's release key (fingerprint
+`31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`, as in Claude Code's setup docs), that the
+manifest is for the version asked, then the binary's sha256 from it. The install refuses a
+musl-based image; Pandora's base images use glibc.
+
+## Signing in
+
+```sh
+pandora claude
+```
+
+The first run in a project asks you to sign in, as on your host. You sign in once **per
+project**: claude's sign-in, sessions and settings live in the project's volume
+`pandora-<key>-claude-config` at `~/.claude`, which survives `stop`, `down` and recreates,
+but not `down -v`. Pandora sets `CLAUDE_CONFIG_DIR=/home/agent/.claude`, so claude keeps
+`.claude.json` (your preferences, trusted folders, MCP servers) in that volume too, rather
+than in `~`, where a recreate would lose it.
+
+The firewall allows claude's runtime domain automatically: `api.anthropic.com`, which also
+serves sign-in and token refresh. Claude's telemetry hosts stay blocked and show up in
+`pandora blocked`. If a sign-in ever fails, look there first: allowing
+`platform.claude.com` (named in Anthropic's docs for the sign-in's token exchange) is the
+first thing to try.
+
+## Permission prompts
+
+Pandora runs claude with
+`--dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true}'`:
+the setting skips the warning claude shows before it obeys the flag. To get the prompts
+back, in your machine config or the project's local file:
+
+```toml
+claude.skip_permissions = false
+```
+
+It applies from the next run.
+
+## Your claude settings
+
+Keep your files in a folder on your host:
+
+```
+/path/to/claude
+├── CLAUDE.md        # claude's global instructions
+└── settings.json    # claude's user settings
+```
+
+In your machine config (every project) or the project's local file; the config files
+`pandora init` writes hold this example, commented out: uncomment it and replace
+`/path/to/claude`.
+
+```toml
+mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
+links = [
+  "/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md",
+  "/mnt/claude/settings.json:~/.claude/settings.json",
+]
+```
+
+Then `pandora up`. It creates the container with the mount and makes the links: in the
+agent container, `~/.claude/CLAUDE.md` points at `/mnt/claude/CLAUDE.md`, which is your
+host's `/path/to/claude/CLAUDE.md`. `links` is shorthand for a short `ln -s` script `up`
+runs; [config.md](../config.md#links) shows it.
+
+- **Instructions only as `CLAUDE.md`**: claude doesn't read an `AGENTS.md` in `~/.claude`.
+  To share one with other agents, link it as `~/.claude/CLAUDE.md`.
+- **Mount the folder, not each file.** A single-file mount keeps the file it saw at start: an
+  editor that saves by writing a new file and renaming it leaves the container on the old
+  content. Through a folder mount, edits on your host show up at once.
+- **Link files into `~/.claude`, not over it.** claude writes sessions and logs there. A
+  link path that is a real directory is refused.
+- **`readonly`**: claude can't change your host files; edit them on your host. Drop
+  `readonly` and claude can write them.
+- `claude.args` adds flags before your own on every `pandora claude`:
+  `claude.args = ["--model", "opus"]`.
+- A link added later only needs `pandora up`; a new mount needs `up` to recreate the agent
+  container (it asks).
+
+## Updating claude
+
+**Self-update is off, and not supported.** Pandora sets `DISABLE_AUTOUPDATER=1` (no
+background updates) and `DISABLE_UPDATES=1`: `claude update` prints "Updates are disabled by
+your administrator" and changes nothing. Without the second, `claude update` would install
+a copy in `~/.local` that never runs, yet report success. Why updates come only by
+rebuilding: [self-update.md](../self-update.md).
+
+**To update claude**, rebuild a `claude:latest` or `claude:stable` line, or change the
+pinned version on it:
+
+```sh
+pandora exec claude --version  # the version in the container
+pandora build --no-cache       # for latest or stable; a changed pin needs no --no-cache
+pandora up                     # asks to recreate the agent container
+```
+
+`--no-cache` is needed because Docker caches the install line as written: the same line
+never reinstalls. Recreating keeps the volume: sign-in and sessions stay. Builds run
+without the firewall, so `downloads.claude.ai` needs no allowlist entry.

@@ -186,8 +186,8 @@ claude.skip_permissions = false   # default true: run with the agent's skip-perm
 claude.args = ["--model", "opus"]  # flags put before each run's own
 ```
 
-agy uses `args` to pass your own `settings.json`: see
-[agents.md](agents.md#your-agent-settings).
+agy uses `args` to pass your own `settings.json`:
+[agents/agy.md](agents/agy.md#your-agy-settings).
 
 When the machine config and the local file both set an agent's keys, the local file's
 `skip_permissions` wins, and `args` from both apply, the machine config's first.
