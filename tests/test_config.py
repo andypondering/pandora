@@ -444,6 +444,18 @@ def test_gitconfig_regenerated(tmp_path, repo):
     assert git_get(out, "user.name") == "A"
 
 
+def test_gitconfig_rewritten_in_place(tmp_path, repo):
+    """Same inode: a running container's single-file bind mount sees the new identity."""
+    git_set("--global", "user.name", "A")
+    git_set("--global", "user.email", "a@x")
+    out = tmp_path / "gitconfig"
+    write_gitconfig(out, repo, Config())
+    inode = out.stat().st_ino
+    write_gitconfig(out, repo, Config(git_name="B"))
+    assert out.stat().st_ino == inode
+    assert git_get(out, "user.name") == "B"
+
+
 def test_gitconfig_missing_identity_refused(tmp_path, repo):
     git_set("--global", "user.name", "A")
     out = tmp_path / "gitconfig"

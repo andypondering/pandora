@@ -105,14 +105,19 @@ def write_gitconfig(path: Path, main_worktree: Path, cfg: Config) -> None:
     name = cfg.git_name or _host_git_config(main_worktree, "user.name", "name")
     email = cfg.git_email or _host_git_config(main_worktree, "user.email", "email")
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")  # a failed run leaves no partial gitconfig
+    tmp = path.with_name(
+        path.name + ".tmp"
+    )  # a failed git call leaves the old gitconfig
     tmp.unlink(missing_ok=True)
     # git quotes ; # " \ in values, unlike a hand-written file
     for key, value in (("user.name", name), ("user.email", email)):
         subprocess.run(
             [*HOST_GIT, "config", "--file", str(tmp), key, value], check=True
         )
-    tmp.replace(path)
+    # in place, not a rename: a running container's single-file bind mount keeps the
+    # inode it saw at start, so only a write to that inode reaches it
+    path.write_bytes(tmp.read_bytes())
+    tmp.unlink()
 
 
 def _check_local_ignored(main_worktree: Path) -> None:

@@ -141,7 +141,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | allowlist | `up`: asks to recreate the firewall and agent |
 | `mounts`, `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
-| `[git]`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it after its next start (`pandora restart`) |
+| `[git]`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions` | the next agent run |
 
 Recreating is cheap: the clone and the agents' sign-ins live in volumes. To see what `up`
