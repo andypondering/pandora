@@ -106,8 +106,10 @@ stops agy with an error. Running `agy` by hand inside the container skips your s
 ## Updates
 
 Agents in Pandora are updated by rebuilding the project image, never by updating
-themselves. Each agent definition turns the agent's self-update off where the agent has a
-switch for it (agy: [below](#updating-agy)).
+themselves: an agent that can replace its own binary can also plant commands that you and
+Pandora run, and the container drifts from the image you built. Each agent definition turns
+the agent's self-update off where the agent has a switch for it. Why, with the tests behind
+it: [self-update.md](self-update.md).
 
 ```sh
 pandora build --no-cache    # reinstalls every layer, the agent at its latest release
@@ -140,19 +142,8 @@ Recreating keeps the volumes: sign-in and sessions stay.
 Setting it back to `false` changes nothing: agy's updater first checks that it can write to
 the folder its binary is in, finds `/usr/local/bin` owned by root, logs "Directory
 /usr/local/bin is not fully accessible ... skipping update" and stops. `agy update` fails
-the same way. Making it work would cost more than it gives:
-
-- **The agent could plant commands.** The updater needs `/usr/local/bin` writable, and that
-  folder comes before `/usr/bin` in every user's `PATH`. The agent could put its own `git` or
-  `apt-get` there, run when you or Pandora call them by name: in your root shell
-  (`pandora exec --privileged -u root`, [dev-env.md](dev-env.md#system-packages-and-root)),
-  or as the `git-upload-pack` that `git fetch pandora` talks to.
-- **Its download host is an open door.** agy's releases come from `storage.googleapis.com`,
-  which is Google Cloud Storage for everyone: allowlisted, it would let the agent upload
-  your code to any bucket.
-- **What runs would no longer be what you built.** The build checks agy's download against
-  its release's sha512; a self-update replaces it later, out of sight of `pandora up` and of
-  your teammates' images.
+the same way. Making it work would cost more than it gives
+([self-update.md](self-update.md)).
 
 **To update agy**, rebuild:
 
