@@ -49,7 +49,7 @@ def project(tmp_path, default_base):
 def build(p: Project, ids: tuple[int, int]) -> None:
     argv = uid_build_argv(p, ids)
     assert argv
-    docker.build(argv, images.uid_dockerfile())
+    docker.build("-uid image", argv, images.uid_dockerfile())
 
 
 def run(p: Project, *cmd: str, volume: bool = False) -> str:
@@ -90,11 +90,12 @@ def test_build_uid_image_uses_host_ids(project, monkeypatch):
     assert run(project, "id", "-u") == "1001"
 
 
-def test_missing_agent_fails_the_build(project):
+def test_missing_agent_fails_the_build(project, capfd):
     # NOTE: BuildKit keeps FROM images in its cache, not the image list: build, don't tag
     subprocess.run(
         ["docker", "build", "-q", "-t", project.image, "-"],
         input="FROM debian:13-slim\n", check=True, capture_output=True, text=True,
     )  # fmt: skip
-    with pytest.raises(Error, match="no user agent"):
+    with pytest.raises(Error, match="-uid image"):
         build(project, (1001, 1001))
+    assert "no user agent" in capfd.readouterr().err  # the failing step's output

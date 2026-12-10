@@ -1,4 +1,4 @@
-"""Tests for the docker CLI wrapper: what a failed build reports; image IDs; owner checks."""
+"""Tests for the docker CLI wrapper: build output and errors; image IDs; owner checks."""
 
 import os
 from pathlib import Path
@@ -8,12 +8,21 @@ import pytest
 from pandora import Error, docker
 
 
-def test_failed_build_reports_the_end_of_its_output():
-    argv = ["sh", "-c", 'for i in $(seq 100); do echo "line $i" >&2; done; exit 1']
+def test_build_streams_its_output_to_stderr(capfd):
+    argv = ["sh", "-c", "echo out; echo err >&2"]
+    docker.build("test image", argv)
+    cap = capfd.readouterr()
+    assert cap.out == ""  # stdout stays for Pandora's output
+    assert cap.err == "build test image\nout\nerr\n"
+
+
+def test_failed_build_names_it_without_repeating_its_output(capfd):
+    argv = ["sh", "-c", "echo boom >&2; exit 1"]
     with pytest.raises(Error) as e:
-        docker.build(argv)
-    assert "line 100" in str(e.value)
-    assert "line 50\n" not in str(e.value)
+        docker.build("test image", argv)
+    assert "boom" in capfd.readouterr().err
+    assert "boom" not in str(e.value)
+    assert "test image" in str(e.value)
 
 
 def fake_docker(tmp_path, monkeypatch, script: str) -> None:

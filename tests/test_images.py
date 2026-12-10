@@ -84,7 +84,7 @@ def test_base_build_argv(variant, tags):
     ("variant", "tag"), [("debian", "pandora:1-debian"), ("arch", "pandora:1-arch")]
 )
 def test_build_base_returns_explicit_tag(variant, tag, monkeypatch):
-    monkeypatch.setattr(images.docker, "build", lambda argv: None)
+    monkeypatch.setattr(images.docker, "build", lambda what, argv: None)
     assert images.build_base(variant) == tag
 
 
@@ -162,7 +162,7 @@ def test_build_project_then_uid_image(tmp_path, monkeypatch):
     monkeypatch.setattr(images, "host_ids", lambda: (1001, 1001))
     built: list[list[str]] = []
     monkeypatch.setattr(
-        images.docker, "build", lambda argv, df=None: built.append(argv)
+        images.docker, "build", lambda what, argv, df=None: built.append(argv)
     )
     assert images.build_project(p) == p.uid_image
     assert built == [
@@ -191,7 +191,7 @@ class FakeImages:
         self.built: list[list[str]] = []
         monkeypatch.setattr(images.docker, "inspect_image", self.inspect_image)
         monkeypatch.setattr(
-            images.docker, "build", lambda argv, df=None: self.built.append(argv)
+            images.docker, "build", lambda what, argv, df=None: self.built.append(argv)
         )
 
     def inspect_image(self, name):

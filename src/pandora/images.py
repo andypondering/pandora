@@ -52,7 +52,9 @@ def base_build_argv(variant: str, *, pull: bool = True) -> list[str]:
 
 def build_base(variant: str, *, pull: bool = True) -> str:
     """Build a base image; return its explicit tag."""
-    docker.build(base_build_argv(variant, pull=pull))
+    docker.build(
+        f"base image {BASE_TAGS[variant]}", base_build_argv(variant, pull=pull)
+    )
     return BASE_TAGS[variant]
 
 
@@ -113,7 +115,10 @@ def project_build_argv(project: Project, *, no_cache: bool = False) -> list[str]
 
 def build_project(project: Project, *, no_cache: bool = False) -> str:
     """Build the project image, then the `-uid` image when needed; return the image to run."""
-    docker.build(project_build_argv(project, no_cache=no_cache))
+    docker.build(
+        f"project image {project.image}",
+        project_build_argv(project, no_cache=no_cache),
+    )
     return build_uid_image(project)
 
 
@@ -130,7 +135,7 @@ def firewall_build_argv(*, pull: bool = True) -> list[str]:
 
 
 def build_firewall(*, pull: bool = True) -> str:
-    docker.build(firewall_build_argv(pull=pull))
+    docker.build(f"firewall image {FIREWALL_TAG}", firewall_build_argv(pull=pull))
     return FIREWALL_TAG
 
 
@@ -168,7 +173,7 @@ def build_uid_image(project: Project) -> str:
     """Build the `-uid` image when needed (layer cache makes a rebuild cheap); return run_image."""
     argv = uid_build_argv(project, host_ids())
     if argv:
-        docker.build(argv, uid_dockerfile())
+        docker.build(f"-uid image {project.uid_image}", argv, uid_dockerfile())
     return run_image(project)
 
 

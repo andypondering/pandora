@@ -13,7 +13,6 @@ from typing import NoReturn
 
 from pandora import Error
 
-BUILD_ERROR_LINES = 30  # of a failed build's output, in its error
 LOG_LINES = 10  # of an exited container's output, in its error
 # the main worktree's path; decides which project owns the object
 PROJECT_LABEL = "pandora.project"
@@ -106,14 +105,14 @@ def remove(container: str) -> None:
     subprocess.run(["docker", "rm", "-f", container], check=False, capture_output=True)
 
 
-def build(argv: list[str], dockerfile: str | None = None) -> None:
-    """Run a `docker build` argv; dockerfile goes to stdin, for an argv that reads it there."""
-    r = subprocess.run(
-        argv, input=dockerfile, check=False, capture_output=True, text=True
-    )
-    if r.returncode:  # the failing step's output and BuildKit's error come last
-        tail = "\n".join(r.stderr.strip().splitlines()[-BUILD_ERROR_LINES:])
-        raise Error(f"{' '.join(argv)} failed:\n{tail}")
+def build(what: str, argv: list[str], dockerfile: str | None = None) -> None:
+    """Run a `docker build` argv, its output streamed to stderr after a `build <what>` line;
+    dockerfile goes to stdin, for an argv that reads it there."""
+    print(f"build {what}", file=sys.stderr, flush=True)
+    # stderr inherited: BuildKit shows its TTY view on a terminal, plain output when piped
+    r = subprocess.run(argv, input=dockerfile, check=False, stdout=2, text=True)
+    if r.returncode:  # its output, the failing step's included, is already on stderr
+        raise Error(f"docker build of {what} failed")
 
 
 def _inspect(args: list[str]) -> dict | None:

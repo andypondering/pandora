@@ -158,4 +158,7 @@ pandora cp :/workspaces/myproject/out.csv .             # copy out
 
 - Errors print as `pandora: <message>` on stderr, exit code 1.
 - Progress goes to stderr, so `config` and `ps` output stays clean on stdout.
+- Each image build prints `build <image>`, then streams `docker build`'s output to stderr:
+  BuildKit's live view on a terminal, plain lines when piped. A failed build's error names
+  the image; the failing step's output is above it.
 - An agent's or a pass-through command's exit code passes through.
