@@ -94,14 +94,8 @@ def project_dockerfile(base_image: str, enabled: Iterable[str]) -> str:
 
 
 def _agent_block(name: str, enabled: bool) -> str:
-    arg = _version_arg(name)
-    lines = [f"ARG {arg}=latest", f'RUN pandora-install-agent {name} "${arg}"']
-    prefix = "" if enabled else "# "
-    return "".join(f"{prefix}{line}\n" for line in lines)
-
-
-def _version_arg(name: str) -> str:
-    return f"PANDORA_AGENT_{name.upper().replace('-', '_')}_VERSION"
+    """The agent's install line, at its latest release; commented unless enabled."""
+    return f"{'' if enabled else '# '}RUN pandora-install-agent {name}:latest\n"
 
 
 def project_build_argv(project: Project, *, no_cache: bool = False) -> list[str]:

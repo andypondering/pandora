@@ -49,11 +49,11 @@ pandora init
 This writes `.pandora/` (a Dockerfile, the team's `config.toml`, your gitignored
 `config.local.toml`) and, if missing, your machine config `~/.config/pandora/config.toml`.
 
-Enable the agent in `.pandora/Dockerfile` by uncommenting its lines:
+Enable the agent in `.pandora/Dockerfile` by uncommenting its line (`pandora init` already
+did, for the agents in your machine config's `agents`):
 
 ```dockerfile
-ARG PANDORA_AGENT_AGY_VERSION=latest
-RUN pandora-install-agent agy "$PANDORA_AGENT_AGY_VERSION"
+RUN pandora-install-agent agy:latest
 ```
 
 Allow the domains your project needs in `.pandora/config.toml` (the agent's own are allowed

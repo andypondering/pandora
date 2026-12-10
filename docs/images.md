@@ -53,9 +53,8 @@ also name your own image built `FROM pandora:1`.
 ```dockerfile
 FROM pandora:1
 
-# Agents: uncomment to install.
-ARG PANDORA_AGENT_AGY_VERSION=latest
-RUN pandora-install-agent agy "$PANDORA_AGENT_AGY_VERSION"
+# Agents: uncomment an agent's line to install it, then run `pandora up`.
+RUN pandora-install-agent agy:latest
 
 # Project build steps
 RUN apt-get update && apt-get install -y --no-install-recommends python3 nodejs \

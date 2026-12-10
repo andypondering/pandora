@@ -62,11 +62,11 @@ def test_build_project_without_agents(project_factory):
     assert sh("docker", "run", "--rm", image, "cat", "/etc/pandora/agents") == ""
 
 
-def test_version_arg_reaches_the_install(project_factory):
+def test_version_reaches_the_install(project_factory):
     p = project_factory(["agy"])
     dockerfile = p.main_worktree / ".pandora" / "Dockerfile"
-    pinned = dockerfile.read_text().replace("_VERSION=latest", "_VERSION=0.0.0")
+    pinned = dockerfile.read_text().replace("agent agy:latest\n", "agent agy:0.0.0\n")
     dockerfile.write_text(pinned)
-    # the Dockerfile's ARG reaches install.sh, whose message reaches the user
+    # the line's version reaches install.sh, whose message reaches the user
     with pytest.raises(Error, match="wanted 0.0.0"):
         images.build_project(p)

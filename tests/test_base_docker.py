@@ -45,13 +45,13 @@ def base(request) -> str:
 
 @pytest.fixture(scope="session")
 def with_agy(base):
-    """The base image plus agy (from its release manifest), installed twice (the record keeps
-    one line); removed after."""
+    """The base image plus agy (from its release manifest), installed twice, bare and as
+    agy:latest (the record keeps one line); removed after."""
     tag = f"pandora-test-{base.replace(':', '-')}-agy"
     subprocess.run(
         ["docker", "build", "-q", "-t", tag, "-"],
         input=f"FROM {base}\n"
-        "RUN pandora-install-agent agy latest && pandora-install-agent agy latest\n",
+        "RUN pandora-install-agent agy && pandora-install-agent agy:latest\n",
         check=True, capture_output=True, text=True,
     )  # fmt: skip
     yield tag
@@ -95,10 +95,23 @@ def test_agents_runtime_data_stays_out(base):
     assert out(base, "cat", "/etc/pandora/agents") == ""
 
 
-def test_install_agent_refuses_unknown(base):
-    r = run(base, "pandora-install-agent", "nope", "latest")
+@pytest.mark.parametrize("spec", ["nope", "nope:1.2.3"])
+def test_install_agent_refuses_unknown(base, spec):
+    r = run(base, "pandora-install-agent", spec)
     assert r.returncode == 1
     assert "unknown agent 'nope'" in r.stderr
+
+
+def test_install_agent_refuses_an_empty_version(base):
+    r = run(base, "pandora-install-agent", "agy:")
+    assert r.returncode == 2
+    assert "empty version in 'agy:'" in r.stderr
+
+
+def test_install_agent_takes_one_argument(base):
+    r = run(base, "pandora-install-agent", "agy", "latest")
+    assert r.returncode == 2
+    assert "usage: pandora-install-agent <name>[:<version>]" in r.stderr
 
 
 def test_agy_installed(with_agy):

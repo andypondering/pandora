@@ -106,9 +106,8 @@ def test_project_dockerfile_enables_chosen_agents():
     assert images.project_dockerfile("pandora:1-arch", ["agy"]) == (
         "FROM pandora:1-arch\n"
         "\n"
-        "# Agents: uncomment to install.\n"
-        "ARG PANDORA_AGENT_AGY_VERSION=latest\n"
-        'RUN pandora-install-agent agy "$PANDORA_AGENT_AGY_VERSION"\n'
+        "# Agents: uncomment an agent's line to install it, then run `pandora up`.\n"
+        "RUN pandora-install-agent agy:latest\n"
         "\n"
         "# Project build steps\n"
     )
@@ -117,8 +116,7 @@ def test_project_dockerfile_enables_chosen_agents():
 def test_project_dockerfile_comments_out_other_agents():
     text = images.project_dockerfile("pandora:1", [])
     assert text.startswith("FROM pandora:1\n")
-    assert "# ARG PANDORA_AGENT_AGY_VERSION=latest\n" in text
-    assert '# RUN pandora-install-agent agy "$PANDORA_AGENT_AGY_VERSION"\n' in text
+    assert "\n# RUN pandora-install-agent agy:latest\n" in text
 
 
 def test_project_dockerfile_refuses_unknown_agent():

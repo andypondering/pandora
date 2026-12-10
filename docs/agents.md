@@ -6,21 +6,31 @@ Supported so far: **agy**, Google's Antigravity CLI.
 ## Enabling an agent
 
 Agents are installed at build time, in the project's committed `.pandora/Dockerfile`.
-`pandora init` writes one commented block per known agent, uncommented for those in your
-machine config's `agents`:
+`pandora init` writes one line per known agent, uncommented for those in your machine
+config's `agents`. **The line is the switch**: uncommented, the agent is installed;
+commented, it isn't.
 
 ```dockerfile
 FROM pandora:1
 
-# Agents: uncomment to install.
-ARG PANDORA_AGENT_AGY_VERSION=latest
-RUN pandora-install-agent agy "$PANDORA_AGENT_AGY_VERSION"
+# Agents: uncomment an agent's line to install it, then run `pandora up`.
+RUN pandora-install-agent agy:latest
 
 # Project build steps
 ```
 
-To add an agent later, uncomment its two lines and run `pandora up`. Projects with the same
+To add an agent later, uncomment its line and run `pandora up`. Projects with the same
 lines share Docker's cached layers.
+
+The argument is `<name>[:<version>]`, as Docker's `image:tag`:
+
+| Line | Installs |
+|---|---|
+| `pandora-install-agent agy:latest` | the latest release |
+| `pandora-install-agent <name>:1.2.3` | that version, for an agent that can pin (not agy) |
+| `pandora-install-agent agy` | what the agent's installer picks with no version (agy: its latest release) |
+
+An unknown agent name, or a `:` with no version after it (`agy:`), fails the build.
 
 `pandora-install-agent` records each installed agent in the image; Pandora reads that list
 to know which agent commands to allow, which volumes to mount and which domains to allow.
@@ -58,8 +68,9 @@ pandora build --no-cache    # reinstalls every layer, the agent at its latest re
 pandora up                  # sees the new image and asks to recreate the agent container
 ```
 
-`--no-cache` is needed because the install layer reads `latest`, which Docker caches as-is.
-To pin a version instead, set the `ARG` in `.pandora/Dockerfile`, if the agent supports it.
+`--no-cache` is needed because Docker caches the install line as written: the same line
+never reinstalls. To pin a version instead, write it on the line (`name:version`), if the
+agent supports it. A changed line rebuilds from that line on, as any Dockerfile change.
 Recreating keeps the volumes: sign-in and sessions stay.
 
 ## agy notes
@@ -67,9 +78,9 @@ Recreating keeps the volumes: sign-in and sessions stay.
 - **Install**: as Google's installer does (release manifest, sha512 check), without its
   shell rc edits, to `/usr/local/bin/agy`: outside `$HOME`, so neither the agent nor a home
   volume can replace it.
-- **No pinning**: agy's manifest names only the latest release. A pinned version fails to
-  build once agy has released a newer one (at the first build not served from Docker's
-  cache); set it to `latest` or the new version.
+- **No pinning**: agy's manifest names only the latest release. Use `agy:latest`.
+  A version (`agy:1.5.27`) works only while it is the latest: it fails to build once agy has
+  released a newer one (at the first build not served from Docker's cache).
 - **Firewall**: agy's runtime domains are allowed automatically: `cloudcode-pa.googleapis.com`
   (its service and its telemetry; telemetry can't be blocked on its own),
   `oauth2.googleapis.com` and `www.googleapis.com` (Google sign-in).

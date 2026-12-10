@@ -1,5 +1,5 @@
 FROM {base_image}
 
-# Agents: uncomment to install.
+# Agents: uncomment an agent's line to install it, then run `pandora up`.
 {agents}
 # Project build steps

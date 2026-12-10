@@ -1,16 +1,23 @@
 #!/bin/sh
-# pandora-install-agent <name> <version|latest>: run as root in a project Dockerfile.
-# Installs a shipped agent with its install.sh and records its name in /etc/pandora/agents,
-# where Pandora learns which agents the built image holds.
+# pandora-install-agent <name>[:<version>]: run as root in a project Dockerfile.
+# Installs a shipped agent with its install.sh, given the version (empty for a bare name: the
+# agent decides), and records its name in /etc/pandora/agents, where Pandora learns which
+# agents the built image holds.
 set -eu
-[ $# -eq 2 ] || { echo "usage: pandora-install-agent <name> <version|latest>" >&2; exit 2; }
+[ $# -eq 1 ] || { echo "usage: pandora-install-agent <name>[:<version>]" >&2; exit 2; }
+name=${1%%:*}
+version=
 case "$1" in
-    ''|*[!a-z0-9-]*) echo "pandora-install-agent: bad agent name '$1'" >&2; exit 2 ;;
+    *:) echo "pandora-install-agent: empty version in '$1'; give a version or drop the ':'" >&2; exit 2 ;;
+    *:*) version=${1#*:} ;;
 esac
-script=/opt/pandora/agents/$1/install.sh
+case "$name" in
+    ''|*[!a-z0-9-]*) echo "pandora-install-agent: bad agent name '$name'" >&2; exit 2 ;;
+esac
+script=/opt/pandora/agents/$name/install.sh
 if [ ! -f "$script" ]; then
-    echo "pandora-install-agent: unknown agent '$1' (known: $(ls /opt/pandora/agents | tr '\n' ' '))" >&2
+    echo "pandora-install-agent: unknown agent '$name' (known: $(ls /opt/pandora/agents | tr '\n' ' '))" >&2
     exit 1
 fi
-sh "$script" "$2"
-grep -qxF "$1" /etc/pandora/agents || echo "$1" >> /etc/pandora/agents
+sh "$script" "$version"
+grep -qxF "$name" /etc/pandora/agents || echo "$name" >> /etc/pandora/agents

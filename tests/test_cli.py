@@ -357,7 +357,7 @@ def test_init_uses_machine_base_image_and_agents(fresh):
     said = run_init(main, env)
     text = (main / ".pandora" / "Dockerfile").read_text()
     assert text.startswith("FROM pandora:1-arch\n")
-    assert '\nRUN pandora-install-agent agy "$PANDORA_AGENT_AGY_VERSION"\n' in text
+    assert "\nRUN pandora-install-agent agy:latest\n" in text
     assert not any("machine config" in s for s in said)  # an existing one goes unnamed
 
 
