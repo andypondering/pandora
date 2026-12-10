@@ -40,7 +40,8 @@ AGENT_HOME = "/home/agent"
 
 @dataclass(frozen=True)
 class AgentSettings:
-    skip_permissions: bool = True
+    skip_permissions: bool | None = None  # None: not set in this file, which means true
+    args: tuple[str, ...] = ()  # put before each run's own args
 
 
 @dataclass(frozen=True)
@@ -58,7 +59,9 @@ class Config:
     git_email: str | None = None
 
     def agent_settings(self, agent: str) -> AgentSettings:
-        return self.agents_settings.get(agent, AgentSettings())
+        """agent's settings, an unset skip_permissions made true."""
+        s = self.agents_settings.get(agent, AgentSettings())
+        return replace(s, skip_permissions=s.skip_permissions is not False)
 
 
 def config_dir(env: Mapping[str, str]) -> Path:
@@ -100,10 +103,24 @@ def merge(machine: Config, team: Config, local: Config) -> Config:
         links=tuple(lk for c in files for lk in c.links),  # in order: the last one wins
         env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
         env_file=tuple(f for c in files for f in c.env_file),
-        agents_settings={**machine.agents_settings, **local.agents_settings},
+        agents_settings={
+            a: _merge_agent(
+                machine.agents_settings.get(a), local.agents_settings.get(a)
+            )
+            for a in {**machine.agents_settings, **local.agents_settings}
+        },
         git_name=local.git_name or machine.git_name,
         git_email=local.git_email or machine.git_email,
     )
+
+
+def _merge_agent(
+    machine: AgentSettings | None, local: AgentSettings | None
+) -> AgentSettings:
+    """Per key: local's skip_permissions wins when set; args appended."""
+    m, lo = machine or AgentSettings(), local or AgentSettings()
+    skip = m.skip_permissions if lo.skip_permissions is None else lo.skip_permissions
+    return AgentSettings(skip_permissions=skip, args=m.args + lo.args)
 
 
 def write_gitconfig(path: Path, main_worktree: Path, cfg: Config) -> None:
@@ -323,11 +340,12 @@ def _container_path(path: str, entry: str) -> str:
 
 def _agent_settings(data: dict[str, Any], agent: str) -> AgentSettings:
     table = _table(data, agent)
-    _check_keys(table, {"skip_permissions"}, f"{agent}.")
-    skip = table.get("skip_permissions", True)
-    if not isinstance(skip, bool):
+    _check_keys(table, {"skip_permissions", "args"}, f"{agent}.")
+    skip = table.get("skip_permissions")
+    if skip is not None and not isinstance(skip, bool):
         raise Error(f"{agent}.skip_permissions must be true or false")
-    return AgentSettings(skip_permissions=skip)
+    args = tuple(_str_list(table.get("args", []), f"{agent}.args"))
+    return AgentSettings(skip_permissions=skip, args=args)
 
 
 def _mount(spec: str, path: Callable[[str, str], Path]) -> str:

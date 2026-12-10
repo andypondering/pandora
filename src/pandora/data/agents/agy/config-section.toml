@@ -1,2 +1,2 @@
-# Google's Antigravity CLI.
+# Google's Antigravity CLI. agy.args: flags put before each run's own (example above).
 # agy.skip_permissions = false  # default true: agy runs with --dangerously-skip-permissions

@@ -8,6 +8,7 @@ passes ARGS to the agent untouched.
 
 import argparse
 import os
+import shlex
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -327,8 +328,7 @@ def config_text(
         "installed agents: "
         + (" ".join(names) if installed is not None
            else "unknown (the project image is not built)"),
-        *(f"{n}: skip_permissions = {str(cfg.agent_settings(n).skip_permissions).lower()}"
-          for n in names),
+        *(line for n in names for line in _agent_lines(n, cfg)),
         f"git: {cfg.git_name or 'from host git'} <{cfg.git_email or 'from host git'}>",
         *_listed("allowlist (base, agents', config's)", allowlist),
         *_listed("denylist (taken out of the allowlist)", cfg.denylist),
@@ -337,6 +337,12 @@ def config_text(
         *_listed("env_file", (str(f) for f in cfg.env_file)),
     ]  # fmt: skip
     return "\n".join(lines)
+
+
+def _agent_lines(name: str, cfg: config.Config) -> list[str]:
+    s = cfg.agent_settings(name)
+    lines = [f"{name}: skip_permissions = {str(s.skip_permissions).lower()}"]
+    return lines + ([f"{name}: args = {shlex.join(s.args)}"] if s.args else [])
 
 
 def _listed(title: str, entries: Iterable[str]) -> list[str]:

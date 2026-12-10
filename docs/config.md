@@ -49,7 +49,7 @@ be committed by accident.
   Docker's error.
 - **`links`** are made in file order (machine, then local): for a link path given twice,
   local wins.
-- **`git.*` and agent settings**: local wins over machine.
+- **`git.*` and agent settings**: local wins over machine; agents' `args` from both apply.
 
 ## Keys
 
@@ -130,7 +130,7 @@ the agent or your project looks for it. Both paths are in the container, absolut
 
 ```toml
 mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]
-links = ["/mnt/agy/settings.json:~/.gemini/antigravity-cli/settings.json"]
+links = ["/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md"]
 ```
 
 `links` is syntactic sugar. At every `up`, after the containers run, Pandora runs
@@ -183,7 +183,14 @@ Keys under the agent's name:
 
 ```toml
 agy.skip_permissions = false   # default true: run with the agent's skip-permissions flag
+agy.args = ["--settings", "/mnt/agy/settings.json"]   # flags put before each run's own
 ```
+
+`args` here passes your own agy `settings.json`, which you mount at `/mnt/agy`: see
+[agents.md](agents.md#your-agent-settings).
+
+When the machine config and the local file both set an agent's keys, the local file's
+`skip_permissions` wins, and `args` from both apply, the machine config's first.
 
 ### Machine only: `base_image`, `agents`
 
@@ -208,7 +215,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | `links` | `up` makes them, in the running container; no recreate |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
-| `skip_permissions` | the next agent run |
+| `skip_permissions`, `args` | the next agent run |
 
 Recreating is cheap: the clone and the agents' sign-ins live in volumes. To see what `up`
 would compare against, Pandora keeps each container's create arguments in its state dir

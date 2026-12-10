@@ -38,6 +38,7 @@ SNIPPETS = {  # the fake agent's config-<part>.toml
         "# fake: your fake files\n"
         '# mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]\n'
         '# links = ["/mnt/fake/rc:~/.fakerc"]\n'
+        '# fake.args = ["--settings", "/mnt/fake/settings.json"]\n'
     ),
 }
 
@@ -98,6 +99,13 @@ def test_empty_file_gives_defaults(tmp_path):
 
 def test_skip_permissions_defaults_to_true():
     assert Config().agent_settings("fake") == AgentSettings(skip_permissions=True)
+
+
+def test_agent_args(tmp_path):
+    c = load_text(tmp_path, '[fake]\nargs = ["--settings", "/mnt/fake/s.json"]')
+    assert c.agent_settings("fake") == AgentSettings(
+        skip_permissions=True, args=("--settings", "/mnt/fake/s.json")
+    )
 
 
 # values
@@ -217,6 +225,8 @@ def test_env_file_relative_to_main_worktree(tmp_path):
         ('env_file = ["$UNSET/x"]', "UNSET"),
         ('env_file = "a.env"', "env_file"),
         ("[fake]\nskip_permissions = 1", "skip_permissions"),
+        ('[fake]\nargs = "--x"', "fake.args"),
+        ("[fake]\nargs = [1]", "fake.args"),
         ("fake = 1", "fake"),
         ("[nope]\nskip_permissions = true", "nope"),
         ("[git]\nnope = 1", "git.nope"),
@@ -277,6 +287,7 @@ def test_team_values(tmp_path):
         ('env = ["HOST_SECRET"]', "HOST_SECRET"),
         ('[git]\nname = "x"', "git"),
         ("[fake]\nskip_permissions = true", "fake"),
+        ('[fake]\nargs = ["--x"]', "fake"),
     ],
 )
 def test_team_refuses_local_only_keys_with_the_reason_and_the_fix(
@@ -365,6 +376,18 @@ def test_merge_in_order_machine_team_local():
         agents_settings={"fake": AgentSettings(skip_permissions=True)},
         git_name="Local",
         git_email="m@x",
+    )
+
+
+def test_merge_agent_settings_per_key():
+    """A local [agent] table keeps the machine's keys it does not set; args append."""
+    machine = Config(
+        agents_settings={"fake": AgentSettings(skip_permissions=False, args=("-m",))}
+    )
+    local = Config(agents_settings={"fake": AgentSettings(args=("-l",))})
+    merged = merge(machine, Config(), local)
+    assert merged.agent_settings("fake") == AgentSettings(
+        skip_permissions=False, args=("-m", "-l")
     )
 
 
@@ -606,16 +629,22 @@ def test_user_template_examples_load(tmp_path, kind):
 
 @pytest.mark.parametrize("kind", ["machine", "local"])
 def test_user_template_agent_files_example_loads(tmp_path, kind):
-    """An agent's mounts + links example, uncommented instead of the generic ones."""
+    """An agent's mounts + links + args example, uncommented instead of the generic ones,
+    with the agent's section too: dotted keys, so no table is declared twice."""
     text = config.machine_template() if kind == "machine" else config.local_template()
     for line in (
         'mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]',
         'links = ["/mnt/fake/rc:~/.fakerc"]',
+        'fake.args = ["--settings", "/mnt/fake/settings.json"]',
+        "fake.skip_permissions = false  # fake's own note",
     ):
         text = uncomment(text, line)
     cfg = load_text(tmp_path, text, kind)
     assert cfg.mounts == ("type=bind,src=/path/to/fake,dst=/mnt/fake,readonly",)
     assert cfg.links == (("/mnt/fake/rc", "/home/agent/.fakerc"),)
+    assert cfg.agent_settings("fake") == AgentSettings(
+        skip_permissions=False, args=("--settings", "/mnt/fake/settings.json")
+    )
 
 
 @pytest.mark.parametrize("kind", ["machine", "local"])

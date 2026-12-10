@@ -91,7 +91,7 @@ def agent_exec_argv(
         *(a for e in env for a in ("-e", e)),
         *(a for f in env_files for a in ("--env-file", f)),
         "-u", USER, "-w", project.workspace, project.container,
-        agent.command, *skip, *args,
+        agent.command, *skip, *settings.args, *args,
     ]  # fmt: skip
 
 

@@ -40,7 +40,8 @@ the containers run, without rebuilding or checking for config changes:
 - **running** ones are left alone.
 
 Then it `docker exec`s the agent as user `agent` in the clone, with its skip-permissions
-flag unless you turned that off ([agents.md](agents.md)). Several sessions can run side by
+flag unless you turned that off ([agents.md](agents.md)), then its `args` from your config
+([config.md](config.md#agent-settings)), then yours. Several sessions can run side by
 side. The agent's exit code is Pandora's.
 
 Applying a config change is `up`'s job: the agent command never recreates a container. An

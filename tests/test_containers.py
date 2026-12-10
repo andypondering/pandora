@@ -147,6 +147,13 @@ def test_agent_exec_argv_adds_the_skip_flag_when_set_and_no_tty_without_one():
     ]  # fmt: skip
 
 
+def test_agent_exec_argv_puts_config_args_before_the_run_args():
+    p = project()
+    settings = AgentSettings(skip_permissions=True, args=("--settings", "/s.json"))
+    argv = containers.agent_exec_argv(p, AGENT, ["x"], settings, tty=False)
+    assert argv[-4:] == ["--yolo", "--settings", "/s.json", "x"]
+
+
 def test_agent_exec_argv_takes_per_run_env_before_the_container():
     p = project()
     argv = containers.agent_exec_argv(

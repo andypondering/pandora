@@ -58,8 +58,8 @@ It applies from the next agent run.
 
 ## Your agent settings
 
-Bring your own agent files: mount them, then link each one where the agent looks for it.
-Keep them in a folder on your host, for example:
+Bring your own agent files: mount them, then link each one where the agent looks for it,
+or pass it with an agent flag. Keep them in a folder on your host, for example:
 
 ```
 /path/to/agy
@@ -73,16 +73,22 @@ In your machine config (every project) or the project's local file. The config f
 
 ```toml
 mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]
-links = [
-    "/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md",
-    "/mnt/agy/settings.json:~/.gemini/antigravity-cli/settings.json",
-]
+links = ["/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md"]
+agy.args = ["--settings", "/mnt/agy/settings.json"]
 ```
 
-Then `pandora up`. It creates the container with the mount and makes the links: in the
+Then `pandora up`. It creates the container with the mount and makes the link: in the
 agent container, `~/.gemini/AGENTS.md` points at `/mnt/agy/AGENTS.md`, which is your host's
 `/path/to/agy/AGENTS.md`. `links` is shorthand for a short `ln -s` script `up` runs;
-[config.md](config.md#links) shows it.
+[config.md](config.md#links) shows it. `args` go before your own on every `pandora agy`.
+
+**`settings.json` goes through `--settings`, not a link.** agy saves its settings (`/config`
+changes, the folders you trust) to `~/.gemini/antigravity-cli/settings.json` by writing a
+new file over it, which would replace a link with a copy and cut it off from your file.
+With `--settings`, agy keeps its own file, saved in its volume, and applies yours on top at
+every run without ever writing it. Each key in your file replaces agy's whole value for
+that key (a `statusLine` of yours replaces agy's, not merged). A missing file or bad JSON
+stops agy with an error. Running `agy` by hand inside the container skips your settings.
 
 - **Mount the folder, not each file.** A single-file mount keeps the file it saw at start: an
   editor that saves by writing a new file and renaming it leaves the container on the old
@@ -96,18 +102,6 @@ agent container, `~/.gemini/AGENTS.md` points at `/mnt/agy/AGENTS.md`, which is 
 - The mount point is yours to pick; `/mnt/<name>` keeps clear of the image's own paths.
 - A link added later only needs `pandora up`; a new mount needs `up` to recreate the agent
   container (it asks).
-
-**Known gotcha: agy asks again whether you trust the workspace.** agy saves the folders you
-trust in its `settings.json` (`trustedWorkspaces`), as you answer its "do you trust ...?"
-question. With a linked `settings.json`, that save lands in agy's own copy, not in your
-file, and the next `pandora up` links your file again: agy asks again. To avoid it, list
-the project's clone in your `settings.json`:
-
-```json
-{
-  "trustedWorkspaces": ["/workspaces/myproject"]
-}
-```
 
 ## Updates
 

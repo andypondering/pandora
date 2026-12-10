@@ -278,6 +278,7 @@ def test_config_text():
         agents=("fake",), allowlist=("github.com",), denylist=("x.example",),
         mounts=("type=bind,src=/a,dst=/a",),
         env=("A=1", "HOST"), git_name="Me",
+        agents_settings={"fake": AgentSettings(args=("--settings", "/a b.json"))},
     )  # fmt: skip
     text = cli.config_text(PROJECT, cfg, (AGENT,), ("base.example", "github.com"))
     lines = text.splitlines()
@@ -286,6 +287,7 @@ def test_config_text():
     assert f"firewall container: {PROJECT.firewall}" in lines
     assert "installed agents: fake" in lines
     assert "fake: skip_permissions = true" in lines
+    assert "fake: args = --settings '/a b.json'" in lines
     assert "git: Me <from host git>" in lines
     i = lines.index("allowlist (base, agents', config's):")
     assert lines[i + 1 : i + 3] == ["  base.example", "  github.com"]
