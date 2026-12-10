@@ -4,9 +4,10 @@
 # outside $HOME, so neither the agent nor a home volume can replace it.
 # The manifest names only the latest release: a version it has moved past fails.
 # Also creates agent.toml's volume mount points, owned by agent (a new volume copies them).
-# TODO: investigate and handle agy's quirks: no pinning (a pinned version breaks the build at
-# the first cache miss after a new release), and what its self-updater does with this
-# root-owned binary when auto-update is on (it runs as `agent`).
+# NOTE: root-owned on purpose: agy's self-updater needs /usr/local/bin writable, so it
+# skips; agy updates only by a rebuild.
+# TODO: no pinning: a pinned version breaks the build at the first cache miss after a new
+# release.
 set -eu
 WANT=${1:?usage: install.sh <version|latest>}
 BASE=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests

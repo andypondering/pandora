@@ -1,6 +1,0 @@
-# agy: turn on auto-update.
-#
-# 1. uncomment to set its env var
-# env = ["AGY_CLI_DISABLE_AUTO_UPDATE=false"]
-#
-# 2. uncomment its updater's hosts in [firewall] below.

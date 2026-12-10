@@ -49,10 +49,9 @@ It applies from the next agent run.
 
 ## Updates
 
-Pandora turns agents' self-update off (agy: `AGY_CLI_DISABLE_AUTO_UPDATE=true`): the
-updater's hosts are not in the allowlist, and the agent is updated by rebuilding the image.
-
-To update, rebuild:
+Agents in Pandora are updated by rebuilding the project image, never by updating
+themselves. Each agent definition turns the agent's self-update off where the agent has a
+switch for it (agy: [below](#updating-agy)).
 
 ```sh
 pandora build --no-cache    # reinstalls every layer, the agent at its latest release
@@ -61,24 +60,7 @@ pandora up                  # sees the new image and asks to recreate the agent 
 
 `--no-cache` is needed because the install layer reads `latest`, which Docker caches as-is.
 To pin a version instead, set the `ARG` in `.pandora/Dockerfile`, if the agent supports it.
-
-### Turning agy's self-update back on
-
-Your env comes after the agent definition's, so it wins. In your machine config or local
-file:
-
-```toml
-env = ["AGY_CLI_DISABLE_AUTO_UPDATE=false"]
-
-[firewall]
-allowlist = [
-    "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
-    "storage.googleapis.com",
-]
-```
-
-agy is installed root-owned at `/usr/local/bin/agy`, and the agent runs as user `agent`.
-Whether agy's updater can replace it is untested.
+Recreating keeps the volumes: sign-in and sessions stay.
 
 ## agy notes
 
@@ -94,6 +76,38 @@ Whether agy's updater can replace it is untested.
 - **Volumes**: `pandora-<key>-agy-config` at `~/.gemini` (settings, sessions) and
   `pandora-<key>-agy-auth` at `~/.config/antigravity`, where sign-in is stored when no keyring
   is available, as in the container.
+
+### Updating agy
+
+**Self-update is off, and not supported.** Pandora sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+Setting it back to `false` changes nothing: agy's updater first checks that it can write to
+the folder its binary is in, finds `/usr/local/bin` owned by root, logs "Directory
+/usr/local/bin is not fully accessible ... skipping update" and stops. `agy update` fails
+the same way. Making it work would cost more than it gives:
+
+- **The agent could plant commands.** The updater needs `/usr/local/bin` writable, and that
+  folder comes before `/usr/bin` in every user's `PATH`. The agent could put its own `git` or
+  `apt-get` there, run when you or Pandora call them by name: in your root shell
+  (`pandora exec --privileged -u root`, [dev-env.md](dev-env.md#system-packages-and-root)),
+  or as the `git-upload-pack` that `git fetch pandora` talks to.
+- **Its download host is an open door.** agy's releases come from `storage.googleapis.com`,
+  which is Google Cloud Storage for everyone: allowlisted, it would let the agent upload
+  your code to any bucket.
+- **What runs would no longer be what you built.** The build checks agy's download against
+  its release's sha512; a self-update replaces it later, out of sight of `pandora up` and of
+  your teammates' images.
+
+**To update agy**, rebuild:
+
+```sh
+pandora exec agy --version  # the version in the container
+pandora build --no-cache    # installs agy's latest release
+pandora up                  # asks to recreate the agent container
+```
+
+agy can't be pinned (above), so a rebuild always gets its latest release. Builds run
+without the firewall, so the release host and `storage.googleapis.com` need no allowlist
+entry.
 
 ## How a definition is built
 
