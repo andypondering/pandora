@@ -1,0 +1,3 @@
+# claude config example: your own /path/to/claude/{CLAUDE.md,settings.json}.
+# mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
+# links = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md", "/mnt/claude/settings.json:~/.claude/settings.json"]

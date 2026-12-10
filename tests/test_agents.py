@@ -8,7 +8,7 @@ from pandora import Error, agents, config
 
 
 def test_names_lists_shipped_agents():
-    assert agents.names() == ("agy",)
+    assert agents.names() == ("agy", "claude")
 
 
 def test_config_knows_the_shipped_agents():
@@ -30,6 +30,22 @@ def test_agy():
         "oauth2.googleapis.com",
         "www.googleapis.com",
     )
+
+
+def test_claude():
+    a = agents.load("claude")
+    assert a.command == "claude"
+    assert a.skip_permissions == (
+        "--dangerously-skip-permissions",
+        "--settings",
+        '{"skipDangerousModePermissionPrompt":true}',
+    )
+    assert a.env == {
+        "CLAUDE_CONFIG_DIR": "/home/agent/.claude",
+        "DISABLE_AUTOUPDATER": "1",
+    }
+    assert a.volumes == {"config": "/home/agent/.claude"}
+    assert a.allowlist == ("api.anthropic.com",)
 
 
 @pytest.mark.parametrize("name", agents.names())

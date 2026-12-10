@@ -1,0 +1,2 @@
+# Anthropic's Claude Code. claude.args: flags put before each run's own.
+# claude.skip_permissions = false  # default true: claude runs with --dangerously-skip-permissions

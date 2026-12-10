@@ -58,6 +58,44 @@ def with_agy(base):
     subprocess.run(["docker", "rmi", tag], check=False, capture_output=True)
 
 
+@pytest.fixture(scope="session")
+def with_claude(base):
+    """The base image plus claude: `latest` (bare), then pinned to the current `stable`
+    release (the last install wins); removed after."""
+    tag = f"pandora-test-{base.replace(':', '-')}-claude"
+    subprocess.run(
+        ["docker", "build", "-q", "-t", tag, "--build-arg", f"STABLE={stable()}", "-"],
+        input=f"FROM {base}\nARG STABLE\n"
+        "RUN pandora-install-agent claude && pandora-install-agent claude:$STABLE\n",
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    yield tag
+    subprocess.run(["docker", "rmi", tag], check=False, capture_output=True)
+
+
+def stable() -> str:
+    return subprocess.run(
+        ["curl", "-fsSL", f"{CLAUDE_RELEASES}/stable"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()  # fmt: skip
+
+
+CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
+# A curl ahead of the real one: TAMPER=manifest edits the downloaded manifest (its
+# signature no longer matches), TAMPER=binary serves a fake binary (not its checksum).
+FAKE_CURL = r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
+#!/bin/sh
+out=$3 url=$4
+case "$TAMPER:$url" in
+manifest:*/manifest.json) /usr/bin/curl "$@" && sed -i 's/"buildDate"/"buildDatE"/' "$out" ;;
+binary:*/claude) echo fake > "$out" ;;
+*) exec /usr/bin/curl "$@" ;;
+esac
+EOF
+chmod +x /tmp/bin/curl
+"""
+
+
 def test_agent_user_and_workspaces(base):
     assert out(base, "id", "-un", opts=("-u", "agent")) == "agent"
     assert out(base, "sh", "-c", "id -u agent; id -g agent") == "1000\n1000"
@@ -91,7 +129,10 @@ def test_no_sudo(base):
 
 def test_agents_runtime_data_stays_out(base):
     files = out(base, "find", "/opt/pandora/agents", "-type", "f").split()
-    assert files == ["/opt/pandora/agents/agy/install.sh"]
+    assert sorted(files) == [
+        "/opt/pandora/agents/agy/install.sh",
+        "/opt/pandora/agents/claude/install.sh",
+    ]
     assert out(base, "cat", "/etc/pandora/agents") == ""
 
 
@@ -122,3 +163,36 @@ def test_agy_installed(with_agy):
     owners = out(with_agy, "stat", "-c", "%U", "/home/agent/.gemini",
                  "/home/agent/.config/antigravity")  # fmt: skip
     assert owners.split() == ["agent", "agent"]
+
+
+def test_claude_installed(with_claude):
+    opts = ("-u", "agent", "-e", "DISABLE_AUTOUPDATER=1", *SAFE)
+    version = out(with_claude, "claude", "--version", opts=opts)
+    assert version.split()[0] == stable()  # the pinned install replaced latest
+    assert (
+        out(with_claude, "stat", "-c", "%U %a", "/usr/local/bin/claude") == "root 755"
+    )
+    assert out(with_claude, "cat", "/etc/pandora/agents") == "claude"
+    assert out(with_claude, "stat", "-c", "%U", "/home/agent/.claude") == "agent"
+
+
+def test_claude_refuses_a_missing_release(base):
+    r = run(base, "pandora-install-agent", "claude:0.0.1")
+    assert r.returncode != 0
+    assert "claude: no release 0.0.1" in r.stderr
+
+
+@pytest.mark.parametrize(
+    ("tamper", "message"),
+    [("manifest", "bad signature"), ("binary", "checksum mismatch")],
+)
+def test_claude_refuses_a_tampered_download(base, tamper, message):
+    script = FAKE_CURL + (
+        "PATH=/tmp/bin:$PATH pandora-install-agent claude:stable; s=$?\n"
+        "[ ! -e /usr/local/bin/claude ] || echo INSTALLED >&2\n"
+        "exit $s\n"
+    )
+    r = run(base, "sh", "-c", script, opts=("-e", f"TAMPER={tamper}"))
+    assert r.returncode != 0
+    assert f"claude: {message}" in r.stderr
+    assert "INSTALLED" not in r.stderr

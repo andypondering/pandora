@@ -1,0 +1,18 @@
+# claude, Anthropic's Claude Code: how Pandora installs and runs it.
+command = "claude"
+# --settings: skips the confirmation the skip flag asks for; a run's own --settings comes later
+skip_permissions = [
+  "--dangerously-skip-permissions",
+  "--settings",
+  '{"skipDangerousModePermissionPrompt":true}',
+]
+
+[env]
+# the volume holds .claude.json too (else in ~, lost with the container)
+CLAUDE_CONFIG_DIR = "/home/agent/.claude"
+# self-update can't replace the root-owned binary; off, so claude doesn't try
+DISABLE_AUTOUPDATER = "1"
+
+# Per-project volume `pandora-<key>-claude-config`; install.sh creates the mount point.
+[volumes]
+config = "/home/agent/.claude" # settings, sessions, .claude.json, .credentials.json
