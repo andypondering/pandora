@@ -1,6 +1,9 @@
 """Tests for the docker CLI wrapper: build output and errors; image IDs; owner checks."""
 
 import os
+import signal
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -55,3 +58,34 @@ def test_check_owner():
         Error, match="container c belongs to no Pandora project, not /a"
     ):
         docker.check_owner("container", "c", None, Path("/a"))
+
+
+def test_run_child_passes_its_exit_code():
+    assert docker.run_child(["sh", "-c", "exit 3"]) == 3
+
+
+def test_run_child_reports_a_signal_death_as_shells_do():
+    assert docker.run_child(["sh", "-c", "kill -TERM $$"]) == 128 + signal.SIGTERM
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_run_child_forwards_signals_sent_to_pandora(tmp_path, sig):
+    ready = tmp_path / "ready"
+    script = f"trap 'exit 7' {sig.name[3:]}; touch {ready}; while :; do sleep 0.05; done"
+
+    def send_when_ready():
+        for _ in range(200):
+            if ready.exists():
+                os.kill(os.getpid(), sig)
+                return
+            time.sleep(0.02)
+
+    before = signal.getsignal(sig)
+    threading.Thread(target=send_when_ready, daemon=True).start()
+    assert docker.run_child(["sh", "-c", script]) == 7  # the child's trap, not Pandora's death
+    assert signal.getsignal(sig) == before  # restored
+
+
+def test_run_child_names_a_missing_command():
+    with pytest.raises(Error, match="no-such-docker"):
+        docker.run_child(["no-such-docker", "exec"])

@@ -1,5 +1,6 @@
 """Tests for the CLI: parsing, dispatch to up/down, errors, questions; the ./pandora wrapper."""
 
+import contextlib
 import io
 import subprocess
 import tomllib
@@ -7,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from pandora import Error, __version__, agents, cli, config, containers, docker, project
+from pandora import (
+    Error, __version__, agents, cli, config, containers, docker, project, session,
+)
 from pandora.agents import Agent
 from pandora.cli import main
 from pandora.config import AgentSettings
@@ -161,10 +164,17 @@ AGENT = Agent(
 )  # fmt: skip
 
 
+class AgentRun(list):
+    """The docker argvs the agent command ran as its child; exit_code is the child's."""
+
+    exit_code = 0
+
+
 @pytest.fixture
-def agent_run(calls, monkeypatch) -> list[list[str]]:
-    """The docker argv the agent command replaces Pandora with; agent `fake` installed."""
-    replaced: list[list[str]] = []
+def agent_run(calls, monkeypatch) -> AgentRun:
+    """The agent command's children, each run inside a session (recorded in calls);
+    agent `fake` installed."""
+    run = AgentRun()
     monkeypatch.setattr(agents, "names", lambda: ("fake",))
     monkeypatch.setattr(agents, "load", lambda name: AGENT)
     monkeypatch.setattr(config, "load", lambda main_worktree, env: CONFIG)
@@ -176,11 +186,26 @@ def agent_run(calls, monkeypatch) -> list[list[str]]:
     monkeypatch.setattr(
         containers, "check_installed", lambda p, name: calls.append(("installed", name))
     )
-    monkeypatch.setattr(docker, "replace", replaced.append)
-    return replaced
+
+    @contextlib.contextmanager
+    def serving(p):
+        calls.append(("serving", p))
+        try:
+            yield p.state_dir / "origin" / "1.sock"
+        finally:
+            calls.append(("served", p))
+
+    def run_child(argv):
+        calls.append(("child",))
+        run.append(argv)
+        return run.exit_code
+
+    monkeypatch.setattr(session, "serving", serving)
+    monkeypatch.setattr(docker, "run_child", run_child)
+    return run
 
 
-CONFIG = config.Config(agents_settings={"fake": AgentSettings(skip_permissions=True)})
+CONFIG =config.Config(agents_settings={"fake": AgentSettings(skip_permissions=True)})
 
 
 def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkeypatch):
@@ -198,12 +223,33 @@ def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkey
         "up",
     ]
     assert main(argv) == 0
-    assert calls == [("ensure_running", PROJECT, True), ("installed", "fake")]
+    assert calls == [
+        ("ensure_running", PROJECT, True), ("installed", "fake"),
+        ("serving", PROJECT), ("child",), ("served", PROJECT),
+    ]  # fmt: skip
     assert agent_run == [[
         "docker", "exec", "-i", "-t", "-e", "A=1", "--env-file", "run.env",
         "-u", "agent", "-w", PROJECT.workspace, PROJECT.container,
         "fake-cli", "--yolo", "--help", "-e", "x", "--", "up",
     ]]  # fmt: skip
+
+
+def test_agent_command_exits_with_the_agents_code(agent_run, monkeypatch):
+    monkeypatch.setattr("sys.stdin", Tty("y\n"))
+    agent_run.exit_code = 3
+    assert main(["fake"]) == 3
+
+
+def test_agent_command_ends_the_session_when_the_child_fails(
+    agent_run, calls, monkeypatch
+):
+    def boom(argv):
+        raise Error("cannot run docker")
+
+    monkeypatch.setattr("sys.stdin", Tty("y\n"))
+    monkeypatch.setattr(docker, "run_child", boom)
+    assert main(["fake"]) == 1
+    assert calls[-1] == ("served", PROJECT)
 
 
 def test_agent_command_without_a_terminal_names_up_force(agent_run, no_tty, capsys):

@@ -25,6 +25,7 @@ from pandora import (
     images,
     passthrough,
     project,
+    session,
 )  # fmt: skip
 from pandora.agents import Agent
 
@@ -255,7 +256,7 @@ def _restart(args: argparse.Namespace) -> None:
     _start(args)
 
 
-def _agent(args: argparse.Namespace) -> None:
+def _agent(args: argparse.Namespace) -> int:
     p = project.locate(Path.cwd())
     cfg = config.load(p.main_worktree, os.environ)
     ask = asker(
@@ -265,10 +266,13 @@ def _agent(args: argparse.Namespace) -> None:
     containers.ensure_running(p, cfg, ask=ask, say=_say)
     containers.check_installed(p, args.agent)
     agent = agents.load(args.agent)
-    docker.replace(containers.agent_exec_argv(
+    argv = containers.agent_exec_argv(
         p, agent, args.args, cfg.agent_settings(agent.name), tty=sys.stdin.isatty(),
         env=args.env, env_files=args.env_file,
-    ))  # fmt: skip
+    )  # fmt: skip
+    # a child, not exec: Pandora serves the agent's origin while it runs
+    with session.serving(p):
+        return docker.run_child(argv)
 
 
 def _exec(args: argparse.Namespace) -> None:

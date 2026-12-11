@@ -6,6 +6,7 @@ Every docker call goes through here, so tests can stand a fake `docker` on PATH.
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -97,6 +98,34 @@ def replace(argv: list[str]) -> NoReturn:
     sys.stdout.flush()
     sys.stderr.flush()
     os.execvp(argv[0], argv)
+
+
+FORWARDED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+def run_child(argv: list[str]) -> int:
+    """Run a docker argv as Pandora's child, forwarding FORWARDED to it; its exit code, 128+N
+    when signal N killed it (as shells say). Main thread only: it sets signal handlers."""
+    # NOTE: with a tty, docker puts the terminal in raw mode: ^C reaches the agent as a byte
+    sys.stdout.flush()
+    sys.stderr.flush()
+    child: subprocess.Popen | None = None
+
+    def forward(sig: int, _frame) -> None:
+        if child is not None:
+            child.send_signal(sig)
+
+    # handlers, not SIG_IGN: exec resets handlers in the child, but keeps ignored signals
+    previous = {s: signal.signal(s, forward) for s in FORWARDED}
+    try:
+        child = subprocess.Popen(argv)
+        code = child.wait()
+    except OSError as e:
+        raise Error(f"cannot run {argv[0]}: {e.strerror}") from e
+    finally:
+        for s, handler in previous.items():
+            signal.signal(s, handler)
+    return 128 - code if code < 0 else code
 
 
 def logs(container: str) -> str:

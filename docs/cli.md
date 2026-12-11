@@ -44,6 +44,11 @@ flag unless you turned that off ([agents.md](agents.md)), then its `args` from y
 ([config.md](config.md#agent-settings)), then yours. Several sessions can run side by
 side. The agent's exit code is Pandora's.
 
+While the agent runs, Pandora stays in the foreground as its parent and serves the agent's
+`origin`: the agent can `git fetch`, `git pull` and `git push` as in any clone
+([git.md](git.md)). Pandora forwards `SIGINT`, `SIGTERM` and `SIGHUP` to the agent's
+`docker exec`; on a terminal, ^C goes to the agent as a keystroke.
+
 Applying a config change is `up`'s job: the agent command never recreates a container. An
 agent not installed in the project image is refused.
 
