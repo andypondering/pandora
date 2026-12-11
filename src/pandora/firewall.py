@@ -1,11 +1,14 @@
-"""The firewall: its allowlist, nftables ruleset, container, and checks of what it loaded.
+"""The firewall: its allowlist, nftables ruleset, resolver, container, and checks of what
+it loaded.
 
-Domains resolve once, on the host, when the firewall is created.
+Domains never resolve on the host: dnsmasq in the firewall is the agent's only resolver,
+answers allowlisted domains (and their subdomains) only, and adds each answer to the allowed
+sets before the agent gets it, so a CDN's rotated addresses keep working.
 """
 
 import ipaddress
 import json
-import socket
+import re
 import time
 from collections.abc import Iterable
 from importlib.resources import files
@@ -21,6 +24,13 @@ BLOCKED_LOG = "/var/log/pandora/blocked.log"  # in the firewall container; its e
 # in the firewall container; its entrypoint loads it at every start (a stopped netns
 # loses its rules)
 RULES = "/etc/pandora/firewall.nft"
+DNSMASQ_CONF = "/etc/pandora/dnsmasq.conf"  # copied in at create, as RULES
+# the nameservers Docker gave the container, saved by the entrypoint at each start before it
+# points /etc/resolv.conf (which the agent's container reads too) at dnsmasq
+UPSTREAM = "/etc/pandora/upstream.conf"
+# dnsmasq's `server=/<domain>/<upstream>` lines, written by the entrypoint at each start
+SERVERS = "/etc/pandora/servers.conf"
+RESOLVER = "127.0.0.1"  # dnsmasq, on the netns' loopback
 LOAD_POLLS, LOAD_POLL_SECONDS = 100, 0.05  # wait for the entrypoint to load the ruleset
 CHAINS = ("output", "input", "forward")  # each hooks the netfilter hook of its name
 PRIVATE_V4 = (
@@ -64,26 +74,45 @@ def split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return tuple(domains), tuple(ips)
 
 
-def allowed_addresses(entries: Iterable[str]) -> tuple[str, ...]:
-    """The allowlist's IP addresses, then its domains' resolved ones."""
-    domains, ips = split(entries)
-    return tuple(dict.fromkeys(ips + resolve(domains)))
-
-
-def resolve(domains: Iterable[str]) -> tuple[str, ...]:
-    """Every IPv4 and IPv6 address of each domain; refuses one that does not resolve."""
-    found: list[str] = []
+def dnsmasq_conf(domains: Iterable[str]) -> str:
+    """dnsmasq's config: add the domains' (and subdomains') answers to the allowed sets. Their
+    upstream servers come from SERVERS; any other name has none, so gets no answer."""
+    sets = f"4#inet#{TABLE}#allowed_v4,6#inet#{TABLE}#allowed_v6"
+    lines = [
+        "# Pandora's firewall: the agent's resolver; pandora-firewall runs it",
+        f"listen-address={RESOLVER}",
+        "bind-interfaces",
+        "no-hosts",
+        "no-resolv",
+        f"servers-file={SERVERS}",
+        # stay root, in root's group: no SETUID/SETGID caps to drop with (dnsmasq would go
+        # to group dip by default); the DNS accept rule matches uid 0
+        "user=root",
+        "group",  # no argument: no group change
+        "pid-file",  # no argument: no PID file
+        "log-facility=-",  # stderr: docker logs
+    ]
     for domain in domains:
-        try:
-            infos = socket.getaddrinfo(domain, None, proto=socket.IPPROTO_TCP)
-        except (socket.gaierror, UnicodeError) as e:
-            raise Error(f"firewall: cannot resolve {domain}: {e}") from e
-        found += (str(info[4][0]) for info in infos)
-    return tuple(dict.fromkeys(found))
+        if not _DOMAIN.fullmatch(domain):  # the config's syntax uses / and #
+            raise Error(f"firewall: {domain!r} is not a domain name")
+        lines.append(f"nftset=/{domain}/{sets}")  # the entrypoint reads the domains here
+    return "".join(f"{line}\n" for line in lines)
+
+
+_DOMAIN = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*")
+
+
+def check_resolver(resolv_conf: str) -> None:
+    """The agent's resolv.conf (the firewall's) must name only dnsmasq."""
+    found = nameservers(resolv_conf)
+    if found != (RESOLVER,):
+        raise Error(
+            f"loading the firewall: resolv.conf names {', '.join(found)}, not {RESOLVER}"
+        )
 
 
 def nameservers(resolv_conf: str) -> tuple[str, ...]:
-    """The nameservers of a resolv.conf (the firewall's), the only DNS the agent may reach."""
+    """The nameservers of a resolv.conf."""
     found: list[str] = []
     for line in resolv_conf.splitlines():
         words = line.split()
@@ -98,8 +127,9 @@ def nameservers(resolv_conf: str) -> tuple[str, ...]:
 
 
 def ruleset(addresses: Iterable[str]) -> str:
-    """The nftables ruleset allowing addresses (resolved allowlist); DNS goes to the sets
-    dns_v4/dns_v6, which the entrypoint fills from resolv.conf in the same transaction."""
+    """The nftables ruleset allowing addresses (the allowlist's IPs; dnsmasq adds its
+    answers); upstream DNS, for dnsmasq only, goes to the sets dns_v4/dns_v6, which the
+    entrypoint fills from UPSTREAM in the same transaction."""
     v4, v6 = _by_version(addresses)
     replies = "ct state established,related accept"
     output = [
@@ -107,7 +137,8 @@ def ruleset(addresses: Iterable[str]) -> str:
         'oif "lo" accept',
         replies,
         *(
-            f"{family} daddr @dns_{version} {proto} dport 53 accept"
+            # uid 0: dnsmasq; the agent never runs as root, so it cannot bypass dnsmasq
+            f"meta skuid 0 {family} daddr @dns_{version} {proto} dport 53 accept"
             for family, version in (("ip", "v4"), ("ip6", "v6"))
             for proto in ("udp", "tcp")
         ),
@@ -144,10 +175,10 @@ def create_argv(
         "docker", "create", "--name", project.firewall,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
         "--label", "pandora.role=firewall",
-        "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
+        "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_BIND_SERVICE",
         "--security-opt", "no-new-privileges", "--init",
     ]  # fmt: skip
-    # the entries, not their resolved addresses: a CDN's rotation must not force a recreate
+    # the entries: they give the ruleset and dnsmasq's config
     return [*argv, *docker.hash_label([*argv, image], image_id, *allowlist), image]
 
 
@@ -157,14 +188,17 @@ def start(
     """Create the firewall with the ruleset for allowlist (composed), start it and check
     what it loaded; on any failure, remove it."""
     allowlist = list(allowlist)
-    rules = project.state_dir / "firewall.nft"
+    domains, ips = split(allowlist)
     # before the container: nothing to clean up
-    text = ruleset(allowed_addresses(allowlist))
-    rules.parent.mkdir(parents=True, exist_ok=True)
-    rules.write_text(text)
+    files = {RULES: ruleset(ips), DNSMASQ_CONF: dnsmasq_conf(domains)}
+    project.state_dir.mkdir(parents=True, exist_ok=True)
+    for dest, text in files.items():
+        (project.state_dir / dest.rsplit("/", 1)[1]).write_text(text)
     docker.run(create_argv(project, image, image_id, allowlist))
     try:
-        docker.run(["docker", "cp", str(rules), f"{project.firewall}:{RULES}"])
+        for dest in files:
+            src = project.state_dir / dest.rsplit("/", 1)[1]
+            docker.run(["docker", "cp", str(src), f"{project.firewall}:{dest}"])
         _start_and_check(project)
     except Error:
         docker.remove(project.firewall)
@@ -184,10 +218,12 @@ def start_checked(project: Project) -> None:
 def _start_and_check(project: Project) -> None:
     docker.run(["docker", "start", project.firewall])
     listing = _wait_loaded(project.firewall)
-    resolv_conf = docker.exec_in(
-        project.firewall, ["cat", "/etc/resolv.conf"], user="root"
-    )
-    check_loaded(listing, nameservers(resolv_conf))
+
+    def cat(path: str) -> str:
+        return docker.exec_in(project.firewall, ["cat", path], user="root")
+
+    check_loaded(listing, nameservers(cat(UPSTREAM)))
+    check_resolver(cat("/etc/resolv.conf"))
 
 
 def _wait_loaded(container: str) -> dict[str, Any]:
@@ -211,7 +247,7 @@ def _list_ruleset(container: str) -> dict[str, Any]:
 
 def check_loaded(listing: dict[str, Any], nameservers: Iterable[str]) -> None:
     """listing must hold only Pandora's table: base chains that drop by default, and DNS sets
-    holding exactly the nameservers."""
+    holding exactly the (upstream) nameservers."""
     objects = _objects(listing)
     if any(_table_of(o) != ("inet", TABLE) for o in objects):
         raise Error("loading the firewall: the netns has other tables")
@@ -231,7 +267,7 @@ def check_loaded(listing: dict[str, Any], nameservers: Iterable[str]) -> None:
         if have != want:
             raise Error(
                 f"loading the firewall: DNS set {name} holds {', '.join(have) or 'nothing'}, "
-                f"resolv.conf has {', '.join(want) or 'nothing'}"
+                f"{UPSTREAM} has {', '.join(want) or 'nothing'}"
             )
 
 

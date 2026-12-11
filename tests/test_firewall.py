@@ -1,8 +1,8 @@
-"""Tests for the firewall's pure parts: allowlist composition, ruleset text, ruleset checks."""
+"""Tests for the firewall's pure parts: allowlist composition, ruleset and dnsmasq config
+text, checks of what it loaded."""
 
 import dataclasses
 import json
-import socket
 from pathlib import Path
 
 import pytest
@@ -94,10 +94,11 @@ def test_ruleset_output_chain_order():
         "type filter hook output priority filter; policy drop;",
         'oif "lo" accept',
         "ct state established,related accept",
-        "ip daddr @dns_v4 udp dport 53 accept",
-        "ip daddr @dns_v4 tcp dport 53 accept",
-        "ip6 daddr @dns_v6 udp dport 53 accept",
-        "ip6 daddr @dns_v6 tcp dport 53 accept",
+        # upstream DNS for the firewall's dnsmasq (root) only: the agent resolves through it
+        "meta skuid 0 ip daddr @dns_v4 udp dport 53 accept",
+        "meta skuid 0 ip daddr @dns_v4 tcp dport 53 accept",
+        "meta skuid 0 ip6 daddr @dns_v6 udp dport 53 accept",
+        "meta skuid 0 ip6 daddr @dns_v6 tcp dport 53 accept",
         # private ranges before the allowed sets: an allowlisted private IP stays rejected
         f"ip daddr {{ {PRIVATE_V4} }} {reject}",
         f"ip6 daddr {{ fc00::/7, fe80::/10 }} {reject}",
@@ -201,54 +202,54 @@ def test_loaded_refuses_accept_policy():
 
 def test_loaded_refuses_dns_other_than_the_nameservers():
     with pytest.raises(
-        Error, match=r"DNS set dns_v4 holds 1\.1\.1\.1, resolv\.conf has 10\.2\.0\.1"
+        Error, match=r"DNS set dns_v4 holds 1\.1\.1\.1, /etc/pandora/upstream\.conf has 10"
     ):
         firewall.check_loaded(
             listing(*pandora_table(dns=(["1.1.1.1"], ["fd00::53"]))), NS
         )
 
 
-# Host lookups
-
-ADDRS = {
-    # getaddrinfo may repeat an address (per socket type or source): resolve() dedups it
-    "github.com": ["140.82.121.4", "140.82.121.4", "2606:50c0:8000::153"],
-    "api.github.com": ["140.82.121.6"],
-}
+# dnsmasq: the agent's resolver
 
 
-@pytest.fixture
-def fake_dns(monkeypatch) -> list[str]:
-    """getaddrinfo answering from ADDRS; records the names looked up."""
-    asked: list[str] = []
-
-    def getaddrinfo(host, port, *a, **kw):
-        asked.append(host)
-        if host not in ADDRS:
-            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
-        return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "",
-                 (ip, 0)) for ip in ADDRS[host]]  # fmt: skip
-
-    monkeypatch.setattr(firewall.socket, "getaddrinfo", getaddrinfo)
-    return asked
-
-
-def test_resolve_gives_unique_addresses_of_both_families(fake_dns):
-    assert firewall.resolve(["github.com", "api.github.com"]) == (
-        "140.82.121.4", "2606:50c0:8000::153", "140.82.121.6",
-    )  # fmt: skip
+def test_dnsmasq_conf_forwards_and_adds_only_allowlisted_domains():
+    conf = firewall.dnsmasq_conf(["github.com", "pypi.org"])
+    lines = [line for line in conf.splitlines() if line and not line.startswith("#")]
+    assert lines == [
+        "listen-address=127.0.0.1",
+        "bind-interfaces",
+        "no-hosts",
+        # upstream servers per domain only, written by the entrypoint: no default upstream
+        "no-resolv",
+        f"servers-file={firewall.SERVERS}",
+        "user=root",
+        "group",
+        "pid-file",
+        "log-facility=-",
+        "nftset=/github.com/4#inet#pandora#allowed_v4,6#inet#pandora#allowed_v6",
+        "nftset=/pypi.org/4#inet#pandora#allowed_v4,6#inet#pandora#allowed_v6",
+    ]
 
 
-def test_resolve_refuses_unresolvable_domain(fake_dns):
-    with pytest.raises(Error, match="cannot resolve nope.example.com"):
-        firewall.resolve(["github.com", "nope.example.com"])
+def test_dnsmasq_conf_without_domains_answers_nothing():
+    conf = firewall.dnsmasq_conf([])
+    assert "no-resolv\n" in conf and "nftset=" not in conf
 
 
-def test_allowed_addresses_resolves_only_domains(fake_dns):
-    assert firewall.allowed_addresses(["1.2.3.4", "api.github.com", "2001:db8::1"]) == (
-        "1.2.3.4", "2001:db8::1", "140.82.121.6",
-    )  # fmt: skip
-    assert fake_dns == ["api.github.com"]
+@pytest.mark.parametrize("domain", ["a/b.com", "a.com\nserver=/#/1.1.1.1", "#", ""])
+def test_dnsmasq_conf_refuses_what_is_not_a_domain(domain):
+    with pytest.raises(Error, match="not a domain name"):
+        firewall.dnsmasq_conf([domain])
+
+
+def test_resolver_is_the_local_dnsmasq():
+    firewall.check_resolver("# written by pandora-firewall\nnameserver 127.0.0.1\n")
+
+
+@pytest.mark.parametrize("text", ["nameserver 10.2.0.1\n", "nameserver 127.0.0.1\nnameserver 10.2.0.1\n"])
+def test_resolver_refuses_another_nameserver(text):
+    with pytest.raises(Error, match="resolv.conf"):
+        firewall.check_resolver(text)
 
 
 def test_nameservers_from_resolv_conf():
@@ -284,7 +285,7 @@ def test_create_argv():
         "docker", "create", "--name", p.firewall,
         "--label", f"pandora.project={p.main_worktree}",
         "--label", "pandora.role=firewall",
-        "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
+        "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_BIND_SERVICE",
         "--security-opt", "no-new-privileges", "--init",
     ]  # fmt: skip
     # the allowlist as composed, not its addresses: a CDN's rotation forces no recreate
@@ -306,6 +307,8 @@ def test_entrypoint_loads_the_copied_ruleset_then_logs_its_log_group():
     assert 'ENTRYPOINT ["pandora-firewall"]' in (d / "Dockerfile").read_text()
     script = (d / "pandora-firewall").read_text()
     assert firewall.RULES in script
+    assert firewall.DNSMASQ_CONF in script and firewall.UPSTREAM in script
+    assert firewall.SERVERS in script
     assert f"nflog:{firewall.LOG_GROUP}" in script
     assert firewall.BLOCKED_LOG in script
 
@@ -339,8 +342,10 @@ class FakeDocker:
         self.calls.append("exec " + " ".join(argv))
         if argv == ["nft", "-j", "list", "ruleset"]:
             return json.dumps(listing(*pandora_table(dns=(["10.2.0.1"], []))))
-        if argv == ["cat", "/etc/resolv.conf"]:
+        if argv == ["cat", firewall.UPSTREAM]:
             return "nameserver 10.2.0.1\n"
+        if argv == ["cat", "/etc/resolv.conf"]:
+            return "nameserver 127.0.0.1\n"
         raise AssertionError(argv)
 
 
@@ -348,35 +353,39 @@ def project_in(tmp_path) -> Project:
     return dataclasses.replace(project(), state_dir=tmp_path / "state")
 
 
-def test_start_creates_copies_the_ruleset_in_starts_and_checks(
-    monkeypatch, fake_dns, tmp_path
+CHECKS = ["exec nft -j list ruleset", f"exec cat {firewall.UPSTREAM}",
+          "exec cat /etc/resolv.conf"]  # fmt: skip
+
+
+def test_start_creates_copies_the_rules_and_resolver_config_in_starts_and_checks(
+    monkeypatch, tmp_path
 ):
     fake = FakeDocker(monkeypatch)
     p = project_in(tmp_path)
-    firewall.start(p, ["api.github.com"], "pandora-fw:1", "sha256:1")
+    allowlist = ["api.github.com", "1.2.3.4"]
+    firewall.start(p, allowlist, "pandora-fw:1", "sha256:1")
     rules = p.state_dir / "firewall.nft"
-    assert rules.read_text() == firewall.ruleset(["140.82.121.6"])
+    conf = p.state_dir / "dnsmasq.conf"
+    # no lookups on the host: the IP entries go in the ruleset, domains to dnsmasq
+    assert rules.read_text() == firewall.ruleset(["1.2.3.4"])
+    assert conf.read_text() == firewall.dnsmasq_conf(["api.github.com"])
     assert fake.calls == [
-        " ".join(
-            firewall.create_argv(p, "pandora-fw:1", "sha256:1", ["api.github.com"])
-        ),
+        " ".join(firewall.create_argv(p, "pandora-fw:1", "sha256:1", allowlist)),
         f"docker cp {rules} {p.firewall}:{firewall.RULES}",
+        f"docker cp {conf} {p.firewall}:{firewall.DNSMASQ_CONF}",
         f"docker start {p.firewall}",
-        "exec nft -j list ruleset",
-        "exec cat /etc/resolv.conf",
+        *CHECKS,
     ]
 
 
-def test_start_resolves_before_creating_the_container(monkeypatch, fake_dns, tmp_path):
+def test_start_checks_the_domains_before_creating_the_container(monkeypatch, tmp_path):
     fake = FakeDocker(monkeypatch)
-    with pytest.raises(Error, match="cannot resolve"):
-        firewall.start(
-            project_in(tmp_path), ["nope.example.com"], "pandora-fw:1", "sha256:1"
-        )
+    with pytest.raises(Error, match="not a domain name"):
+        firewall.start(project_in(tmp_path), ["a/b"], "pandora-fw:1", "sha256:1")
     assert fake.calls == []
 
 
-def test_start_removes_a_firewall_that_exits(monkeypatch, fake_dns, tmp_path):
+def test_start_removes_a_firewall_that_exits(monkeypatch, tmp_path):
     fake = FakeDocker(monkeypatch, exits=True)
     p = project_in(tmp_path)
     with pytest.raises(
@@ -390,11 +399,7 @@ def test_start_checked_starts_an_existing_firewall_and_checks_it(monkeypatch):
     fake = FakeDocker(monkeypatch)
     p = project()
     firewall.start_checked(p)
-    assert fake.calls == [
-        f"docker start {p.firewall}",
-        "exec nft -j list ruleset",
-        "exec cat /etc/resolv.conf",
-    ]
+    assert fake.calls == [f"docker start {p.firewall}", *CHECKS]
 
 
 def test_start_checked_stops_a_failing_firewall_and_keeps_it(monkeypatch):

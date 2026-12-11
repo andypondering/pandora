@@ -46,15 +46,20 @@ def fw_image() -> str:
 @pytest.fixture
 def fw(tmp_path, fw_image):
     """A started firewall allowing github.com, with a probe joined to its netns (as the
-    agent's, at p.container); both removed after."""
+    agent's, at p.container, not root either); both removed after."""
     p = make_project(tmp_path)
     firewall.start(p, ["github.com"], fw_image, docker.image_id(fw_image))
     sh("docker", "run", "-d", "--name", p.container, f"--network=container:{p.firewall}",
-       "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+       "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000",
        PROBE_IMAGE, "sleep", "infinity")  # fmt: skip
     yield p
     docker.remove(p.container)
     docker.remove(p.firewall)
+
+
+# a public address no test allowlists: blocked by the rules (a name that isn't allowlisted
+# fails earlier, at its lookup, and sends no packet)
+OTHER_IP = "1.1.1.1"
 
 
 def reaches(container: str, host: str, port: int) -> bool:
@@ -67,13 +72,42 @@ def test_allowlisted_domain_reachable(fw):
 
 
 @pytest.mark.parametrize("port", [443, 22])
-def test_other_domain_blocked(fw, port):
-    assert not reaches(fw.container, "example.com", port)
+def test_other_address_blocked(fw, port):
+    assert not reaches(fw.container, OTHER_IP, port)
 
 
-def test_dns_only_to_the_resolver(fw):
-    assert sh("docker", "exec", fw.container, "nslookup", "example.com").returncode == 0
+def test_allowlisted_subdomain_reachable(fw):
+    assert reaches(fw.container, "api.github.com", 443)
+
+
+def lookup(container: str, name: str, server: str = "") -> subprocess.CompletedProcess:
+    at = [f"@{server}"] if server else []
+    return sh("docker", "exec", container, "dig", "+short", "+tries=1", "+time=3", *at,
+              name, check=False)  # fmt: skip
+
+
+def test_dns_answers_only_allowlisted_domains(fw):
+    assert lookup(fw.container, "github.com").stdout.strip()
+    assert not lookup(fw.container, "example.com").stdout.strip()  # no upstream for it
+
+
+def test_agent_resolves_only_through_the_firewall(fw):
+    upstream = sh("docker", "exec", fw.firewall, "cat", firewall.UPSTREAM).stdout
+    for server in firewall.nameservers(upstream):
+        assert lookup(fw.container, "github.com", server).returncode != 0
     assert not reaches(fw.container, "1.1.1.1", 53)
+
+
+def allowed_v4(fw) -> set[str]:
+    listing = json.loads(sh("docker", "exec", fw.firewall, "nft", "-j", "list", "set",
+                            "inet", "pandora", "allowed_v4").stdout)  # fmt: skip
+    return {str(e) for o in listing["nftables"] if "set" in o for e in o["set"].get("elem", [])}
+
+
+def test_the_agents_answers_are_allowed(fw):
+    # a CDN's rotation: whatever address the agent gets is the one allowed
+    answers = set(lookup(fw.container, "github.com").stdout.split())
+    assert answers and answers <= allowed_v4(fw)
 
 
 def test_host_network_blocked(fw):
@@ -83,7 +117,7 @@ def test_host_network_blocked(fw):
 
 
 def test_blocked_packets_are_logged(fw):
-    reaches(fw.container, "example.com", 443)
+    reaches(fw.container, OTHER_IP, 443)
     for _ in range(50):  # the log reader writes a moment after the reject
         log = sh("docker", "exec", fw.firewall, "cat", firewall.BLOCKED_LOG).stdout
         if ".443: Flags [S]" in log:
@@ -96,7 +130,7 @@ def test_agent_cannot_change_the_rules(fw):
     # the probe has nft: only permissions stop it
     r = sh("docker", "exec", fw.container, "nft", "flush", "ruleset", check=False)
     assert r.returncode != 0 and "Operation not permitted" in r.stderr
-    assert not reaches(fw.container, "example.com", 443)
+    assert not reaches(fw.container, OTHER_IP, 443)
 
 
 def test_entrypoint_refuses_a_ruleset_that_is_not_empty(fw):
@@ -110,13 +144,17 @@ def test_plain_docker_start_reloads_the_rules(fw):
     sh("docker", "stop", "-t", "1", fw.container, fw.firewall)
     sh("docker", "start", fw.firewall)
     sh("docker", "start", fw.container)
-    resolv_conf = sh("docker", "exec", fw.firewall, "cat", "/etc/resolv.conf").stdout
+    def cat(path: str) -> str:
+        return sh("docker", "exec", fw.firewall, "cat", path).stdout
+
     listing = json.loads(
         sh("docker", "exec", fw.firewall, "nft", "-j", "list", "ruleset").stdout
     )
-    firewall.check_loaded(listing, firewall.nameservers(resolv_conf))
+    # Docker rewrote resolv.conf at this start: the entrypoint saved it and named dnsmasq again
+    firewall.check_loaded(listing, firewall.nameservers(cat(firewall.UPSTREAM)))
+    firewall.check_resolver(cat("/etc/resolv.conf"))
     assert reaches(fw.container, "github.com", 443)
-    assert not reaches(fw.container, "example.com", 443)
+    assert not reaches(fw.container, OTHER_IP, 443)
 
 
 def test_firewall_without_its_ruleset_exits(tmp_path, fw_image):
@@ -130,8 +168,9 @@ def test_firewall_without_its_ruleset_exits(tmp_path, fw_image):
         docker.remove(p.firewall)
 
 
-def test_log_reader_death_stops_the_firewall(fw):
-    kill = 'for p in /proc/[0-9]*; do grep -qx tcpdump "$p/comm" && kill "${p#/proc/}"; done'
+@pytest.mark.parametrize("process", ["tcpdump", "dnsmasq"])
+def test_log_reader_or_resolver_death_stops_the_firewall(fw, process):
+    kill = f'for p in /proc/[0-9]*; do grep -qx {process} "$p/comm" && kill "${{p#/proc/}}"; done'
     # no pkill in debian slim; the exec dies with the container (137)
     sh("docker", "exec", fw.firewall, "bash", "-c", kill, check=False)
     sh("docker", "wait", fw.firewall)
