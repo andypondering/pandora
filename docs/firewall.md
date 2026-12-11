@@ -3,7 +3,7 @@
 The agent container has no network of its own. It joins the network namespace of a
 separate firewall container. Its dnsmasq is the agent's resolver and answers allowlisted
 domains only; its nftables rules allow loopback and the addresses dnsmasq answered (plus
-allowlisted IP addresses), and reject the rest.
+allowlisted IP addresses and ranges), and reject the rest.
 
 ## Quick ref: Common tasks
 
@@ -74,7 +74,12 @@ Pandora builds one `table inet pandora` (IPv4 and IPv6 together):
     `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `fe80::/10`. This blocks your host, your
     LAN and other containers. It comes before the allowlist, so an allowlisted private
     address stays rejected;
-  - accept the allowed addresses (the `allowed_v4` and `allowed_v6` sets), on any port;
+  - reject the denylist's addresses and ranges (the `denied_v4` and `denied_v6` sets). It
+    comes before the allowlist, so a denied address stays rejected even inside an allowed
+    range or in an allowed domain's DNS answer;
+  - accept the allowed addresses (the `allowed_v4` and `allowed_v6` sets: the allowlist's
+    addresses and dnsmasq's answers) and ranges (`allowed_nets_v4`, `allowed_nets_v6`), on
+    any port;
   - log, then reject everything else (`admin-prohibited`, so the agent's tools fail fast
     instead of timing out).
 - **input**, policy drop: loopback and replies only.
@@ -93,11 +98,15 @@ The firewall's allowlist is the union of:
 less every `firewall.denylist` entry from any of the config files. A denied entry wins
 over every allowlist, whatever the file; nothing allows it again.
 
-Entries are domain names or single IP addresses. An IP address goes into the ruleset as
-is. A domain **covers its subdomains**, in both lists: `github.com` allowed also allows
+Entries are domain names, IP addresses or ranges (`203.0.113.0/24`, `2001:db8::/32`).
+Addresses and ranges go into the ruleset as is; a range inside a private range stays
+rejected, as a private address does. A domain **covers its subdomains**, in both lists: `github.com` allowed also allows
 `api.github.com` and `gist.github.com`; `github.com` denied takes all of them out. A denied
 subdomain of an allowed domain gets no answer from the resolver: with `github.com` allowed
-and `gist.github.com` denied, `github.com` and `www.github.com` still resolve.
+and `gist.github.com` denied, `github.com` and `www.github.com` still resolve. A denied
+range covers the addresses and ranges inside it, and a denied address or range is rejected
+whatever allows it: with `203.0.113.0/24` allowed and `203.0.113.5` denied, the rest of the
+range stays reachable.
 
 ### Domains: the firewall is the resolver
 
@@ -149,12 +158,13 @@ agent command restart the agent too.
   network), run `pandora restart`.
 - **Allowed domains accept anything** the agent sends them: see
   [security.md](security.md#what-pandora-does-not-protect-against).
-- **No CIDR ranges** in the allowlist, and no way to allow a private address (a LAN host, a
-  local model server).
+- **No way to allow a private address** (a LAN host, a local model server), alone or in a
+  range.
 - **Build steps** in `.pandora/Dockerfile` run with the build's network, not the firewall.
 - **The denylist removes entries, not addresses**: a denied domain stays reachable through
   any address it shares with an allowed domain (a shared CDN), such as a denied subdomain
-  served from its allowed parent's addresses. A denied IP address matches only itself.
+  served from its allowed parent's addresses. A denied address or range, by contrast, is
+  rejected whatever resolves to it.
 
 ## Alternatives' solutions
 

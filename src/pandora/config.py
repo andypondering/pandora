@@ -319,8 +319,10 @@ def _agent(name: str) -> str:
 
 
 def _firewall_entry(value: str, key: str) -> str:
-    """A domain name or an IP address, normalized (lowercase, canonical IP form)."""
-    # TODO: accept CIDR ranges (e.g. 10.0.0.0/8)
+    """A domain name, IP address or range, normalized (lowercase, canonical IP form; a
+    full-length prefix is its address)."""
+    if "/" in value:
+        return _firewall_range(value, key)
     try:
         return str(ipaddress.ip_address(value))
     except ValueError:
@@ -328,8 +330,23 @@ def _firewall_entry(value: str, key: str) -> str:
     domain = value.lower()
     # No real TLD is all digits: such a name is a malformed IPv4 address (e.g. 1.2.3).
     if not _DOMAIN.fullmatch(domain) or domain.rsplit(".", 1)[1].isdigit():
-        raise Error(f"{key} entry {value!r} is not a domain name or IP address")
+        raise Error(f"{key} entry {value!r} is {_NOT_AN_ENTRY}")
     return domain
+
+
+_NOT_AN_ENTRY = "not a domain name, IP address or range"
+
+
+def _firewall_range(value: str, key: str) -> str:
+    try:
+        net = ipaddress.ip_network(value, strict=False)
+    except ValueError:
+        raise Error(f"{key} entry {value!r} is {_NOT_AN_ENTRY}") from None
+    if net.network_address != ipaddress.ip_address(value.split("/", 1)[0]):
+        raise Error(f"{key} entry {value!r} has host bits set: {net}?")
+    if net.prefixlen == net.max_prefixlen:
+        return str(net.network_address)
+    return str(net)
 
 
 def _env_entry(entry: str, kind: Kind) -> str:

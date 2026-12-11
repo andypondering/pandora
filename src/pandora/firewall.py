@@ -56,41 +56,59 @@ def compose(
     denylist: Iterable[str] = (),
 ) -> tuple[str, ...]:
     """The firewall's entries: base, then each installed agent's, then the config's,
-    less the denylist, then a CARVE_OUT entry per denied subdomain of an allowed domain.
-    A denied domain covers its subdomains, as an allowed one does; a denied IP is exact."""
+    less the denylist, then a CARVE_OUT entry per denied subdomain of an allowed domain and
+    per denied address or range. A denied domain covers its subdomains, as an allowed one
+    does; a denied range covers the addresses and ranges inside it."""
     entries = [*base_allowlist()]
     for agent in installed:
         entries += agent.allowlist
     entries += config_allowlist
     denied = tuple(dict.fromkeys(denylist))
     kept = [e for e in dict.fromkeys(entries) if not any(_covers(d, e) for d in denied)]
-    carved = [d for d in denied if any(_covers(k, d) for k in kept)]  # never d itself
+    # never d itself; every denied address: the ruleset rejects it, whatever resolves to it
+    carved = [d for d in denied if _is_net(d) or any(_covers(k, d) for k in kept)]
     return (*kept, *(CARVE_OUT + d for d in carved))
 
 
-CARVE_OUT = "!"  # marks a denied name under an allowed domain: dnsmasq answers it nothing
+# marks a denied name under an allowed domain (dnsmasq answers it nothing) or a denied
+# address or range (the ruleset rejects it)
+CARVE_OUT = "!"
 
 
 def _covers(entry: str, name: str) -> bool:
-    """Whether an allow- or denylist entry covers name: itself, or a subdomain of a domain."""
+    """Whether an allow- or denylist entry covers name: itself, a subdomain of a domain, or
+    an address or range inside a range."""
     if entry == name:
         return True
-    return not _is_ip(entry) and not _is_ip(name) and name.endswith("." + entry)
+    if _is_net(entry) and _is_net(name):
+        inner, outer = ipaddress.ip_network(name), ipaddress.ip_network(entry)
+        return (
+            inner.version == outer.version
+            and inner.prefixlen >= outer.prefixlen
+            and inner.supernet(new_prefix=outer.prefixlen) == outer
+        )  # subnet_of, which the type checker refuses on a v4|v6 union
+    return not _is_net(entry) and not _is_net(name) and name.endswith("." + entry)
 
 
 def split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """(domains, IP addresses) of the firewall's entries, each in order; no carve-outs."""
+    """(domains, addresses and ranges) of the firewall's entries, each in order; no
+    carve-outs."""
+    return _split(e for e in entries if not e.startswith(CARVE_OUT))
+
+
+def carve_outs(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(domains, addresses and ranges) of the firewall's carve-out entries, each in order."""
+    return _split(
+        e.removeprefix(CARVE_OUT) for e in entries if e.startswith(CARVE_OUT)
+    )
+
+
+def _split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     domains: list[str] = []
-    ips: list[str] = []
+    nets: list[str] = []
     for e in entries:
-        if not e.startswith(CARVE_OUT):
-            (ips if _is_ip(e) else domains).append(e)
-    return tuple(domains), tuple(ips)
-
-
-def carve_outs(entries: Iterable[str]) -> tuple[str, ...]:
-    """The names of the firewall's carve-out entries, in order."""
-    return tuple(e.removeprefix(CARVE_OUT) for e in entries if e.startswith(CARVE_OUT))
+        (nets if _is_net(e) else domains).append(e)
+    return tuple(domains), tuple(nets)
 
 
 def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
@@ -151,11 +169,15 @@ def nameservers(resolv_conf: str) -> tuple[str, ...]:
     return tuple(found)
 
 
-def ruleset(addresses: Iterable[str]) -> str:
-    """The nftables ruleset allowing addresses (the allowlist's IPs; dnsmasq adds its
-    answers); upstream DNS, for dnsmasq only, goes to the sets dns_v4/dns_v6, which the
-    entrypoint fills from UPSTREAM in the same transaction."""
-    v4, v6 = _by_version(addresses)
+def ruleset(addresses: Iterable[str], denied: Iterable[str] = ()) -> str:
+    """The nftables ruleset allowing addresses (the allowlist's addresses and ranges;
+    dnsmasq adds its answers) less denied (addresses and ranges); upstream DNS, for dnsmasq
+    only, goes to the sets dns_v4/dns_v6, which the entrypoint fills from UPSTREAM in the
+    same transaction."""
+    addresses = list(addresses)
+    v4, v6 = _by_version(a for a in addresses if _is_ip(a))
+    nets_v4, nets_v6 = _nets_by_version(a for a in addresses if not _is_ip(a))
+    denied_v4, denied_v6 = _nets_by_version(denied)
     replies = "ct state established,related accept"
     output = [
         _base("output"),
@@ -170,8 +192,13 @@ def ruleset(addresses: Iterable[str]) -> str:
         # before the allowed sets: an allowlisted private address stays rejected
         f"ip daddr {{ {', '.join(PRIVATE_V4)} }} {REJECT}",
         f"ip6 daddr {{ {', '.join(PRIVATE_V6)} }} {REJECT}",
-        "ip daddr @allowed_v4 accept",
+        # denied before the allowed sets: deny wins, also over dnsmasq's answers
+        f"ip daddr @denied_v4 {REJECT}",
+        f"ip6 daddr @denied_v6 {REJECT}",
+        "ip daddr @allowed_v4 accept",  # dnsmasq adds single addresses: no interval flag
         "ip6 daddr @allowed_v6 accept",
+        "ip daddr @allowed_nets_v4 accept",
+        "ip6 daddr @allowed_nets_v6 accept",
         f'log group {LOG_GROUP} prefix "pandora blocked: "',
         REJECT,
     ]
@@ -181,6 +208,10 @@ def ruleset(addresses: Iterable[str]) -> str:
             f"table inet {TABLE} {{\n",
             _set("allowed_v4", "ipv4_addr", v4),
             _set("allowed_v6", "ipv6_addr", v6),
+            _set("allowed_nets_v4", "ipv4_addr", nets_v4, interval=True),
+            _set("allowed_nets_v6", "ipv6_addr", nets_v6, interval=True),
+            _set("denied_v4", "ipv4_addr", denied_v4, interval=True),
+            _set("denied_v6", "ipv6_addr", denied_v6, interval=True),
             _set("dns_v4", "ipv4_addr", []),
             _set("dns_v6", "ipv6_addr", []),
             _chain("output", output),
@@ -213,11 +244,12 @@ def start(
     """Create the firewall with the ruleset for allowlist (composed), start it and check
     what it loaded; on any failure, remove it."""
     allowlist = list(allowlist)
-    domains, ips = split(allowlist)
+    domains, addresses = split(allowlist)
+    carved, denied = carve_outs(allowlist)
     # before the container: nothing to clean up
     files = {
-        RULES: ruleset(ips),
-        DNSMASQ_CONF: dnsmasq_conf(domains, carve_outs(allowlist)),
+        RULES: ruleset(addresses, denied),
+        DNSMASQ_CONF: dnsmasq_conf(domains, carved),
     }
     project.state_dir.mkdir(parents=True, exist_ok=True)
     for dest, text in files.items():
@@ -318,6 +350,25 @@ def _is_ip(entry: str) -> bool:
     return True
 
 
+def _is_net(entry: str) -> bool:
+    """Whether entry is an address or range (not a domain)."""
+    try:
+        ipaddress.ip_network(entry)
+    except ValueError:
+        return False
+    return True
+
+
+def _nets_by_version(nets: Iterable[str]) -> tuple[list[str], list[str]]:
+    """(v4, v6) of addresses and ranges, sorted, unique; a lone address stays bare."""
+    found = sorted({ipaddress.ip_network(n) for n in nets}, key=lambda n: (n.version, n))
+    text = [
+        (n.version, str(n.network_address if n.prefixlen == n.max_prefixlen else n))
+        for n in found
+    ]
+    return [t for v, t in text if v == 4], [t for v, t in text if v == 6]
+
+
 def _by_version(addresses: Iterable[str]) -> tuple[list[str], list[str]]:
     ips = sorted(
         {ipaddress.ip_address(a) for a in addresses}, key=lambda a: (a.version, a)
@@ -327,8 +378,10 @@ def _by_version(addresses: Iterable[str]) -> tuple[list[str], list[str]]:
     ]
 
 
-def _set(name: str, kind: str, elements: list[str]) -> str:
+def _set(name: str, kind: str, elements: list[str], interval: bool = False) -> str:
     lines = [f"type {kind}"]
+    if interval:  # holds ranges
+        lines.append("flags interval")
     if elements:  # nft refuses an empty `elements = { }`
         lines.append(f"elements = {{ {', '.join(elements)} }}")
     return f"\tset {name} {{\n" + "".join(f"\t\t{line}\n" for line in lines) + "\t}\n"

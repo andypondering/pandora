@@ -47,8 +47,19 @@ def fw_image() -> str:
 def fw(tmp_path, fw_image):
     """A started firewall allowing github.com but docs.github.com, with a probe joined to its
     netns (as the agent's, at p.container, not root either); both removed after."""
+    yield from started(tmp_path, fw_image, ["github.com"], ["docs.github.com"])
+
+
+@pytest.fixture
+def fw_ranges(tmp_path, fw_image):
+    """As fw, allowing a range and a domain that resolves to a denied address."""
+    allow, deny = ["1.0.0.0/24", "one.one.one.one"], ["1.1.1.1"]
+    yield from started(tmp_path, fw_image, allow, deny)
+
+
+def started(tmp_path, fw_image, allowlist: list[str], denylist: list[str]):
     p = make_project(tmp_path)
-    entries = firewall.compose(["github.com"], [], denylist=["docs.github.com"])
+    entries = firewall.compose(allowlist, [], denylist=denylist)
     firewall.start(p, entries, fw_image, docker.image_id(fw_image))
     sh("docker", "run", "-d", "--name", p.container, f"--network=container:{p.firewall}",
        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000",
@@ -115,6 +126,15 @@ def test_the_agents_answers_are_allowed(fw):
     # a CDN's rotation: whatever address the agent gets is the one allowed
     answers = set(lookup(fw.container, "github.com").stdout.split())
     assert answers and answers <= allowed_v4(fw)
+
+
+def test_allowlisted_range_reachable(fw_ranges):
+    assert reaches(fw_ranges.container, "1.0.0.1", 443)
+
+
+def test_denied_address_blocked_though_an_allowed_domain_resolves_to_it(fw_ranges):
+    assert "1.1.1.1" in lookup(fw_ranges.container, "one.one.one.one").stdout.split()
+    assert not reaches(fw_ranges.container, "1.1.1.1", 443)
 
 
 def test_host_network_blocked(fw):

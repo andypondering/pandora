@@ -190,6 +190,33 @@ def test_allowlist_ips(tmp_path):
     assert c.allowlist == ("1.2.3.4", "2001:db8::1")
 
 
+def test_allowlist_ranges(tmp_path):
+    text = '[firewall]\nallowlist = ["203.0.113.0/24", "2001:DB8::/32", "0.0.0.0/0"]'
+    c = load_text(tmp_path, text)
+    assert c.allowlist == ("203.0.113.0/24", "2001:db8::/32", "0.0.0.0/0")
+
+
+def test_allowlist_full_length_prefix_is_the_address(tmp_path):
+    c = load_text(tmp_path, '[firewall]\nallowlist = ["1.2.3.4/32", "2001:db8::1/128"]')
+    assert c.allowlist == ("1.2.3.4", "2001:db8::1")
+
+
+def test_allowlist_range_with_host_bits_names_the_network(tmp_path):
+    with pytest.raises(Error, match=r"'10.0.0.1/8' has host bits set: 10.0.0.0/8"):
+        load_text(tmp_path, '[firewall]\nallowlist = ["10.0.0.1/8"]')
+
+
+@pytest.mark.parametrize("entry", ["10.0.0.0/33", "10.0.0/8", "example.com/24"])
+def test_allowlist_malformed_range(tmp_path, entry):
+    with pytest.raises(Error, match="not a domain name, IP address or range"):
+        load_text(tmp_path, f'[firewall]\nallowlist = ["{entry}"]')
+
+
+def test_denylist_ranges(tmp_path):
+    c = load_text(tmp_path, '[firewall]\ndenylist = ["203.0.113.0/24"]')
+    assert c.denylist == ("203.0.113.0/24",)
+
+
 @pytest.mark.parametrize("kind", ["machine", "team", "local"])
 def test_denylist_normalized_as_the_allowlist_in_every_file(tmp_path, kind):
     text = '[firewall]\ndenylist = ["Example.COM", "2001:DB8::1"]'

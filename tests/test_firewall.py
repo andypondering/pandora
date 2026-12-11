@@ -34,7 +34,7 @@ def test_compose_denylist_wins_over_every_source():
         [agy],
         denylist=("b.example.com", "1.2.3.4", "unused.example.com"),
     )
-    assert composed == ("a.example.com", "github.com")
+    assert composed == ("a.example.com", "github.com", "!1.2.3.4")
 
 
 def test_compose_denied_domain_takes_out_its_subdomains_too():
@@ -54,16 +54,37 @@ def test_compose_denied_subdomain_of_an_allowed_domain_is_carved_out():
     assert composed == ("github.com", "pypi.org", "!docs.github.com")
 
 
-def test_compose_ip_denylist_entries_match_exactly():
+def test_compose_denied_address_is_not_a_domain_suffix():
     composed = firewall.compose(("1.2.3.4", "github.com"), [], denylist=("3.4",))
     assert composed == ("1.2.3.4", "github.com")
 
 
+def test_compose_denied_range_takes_out_the_addresses_and_ranges_it_covers():
+    composed = firewall.compose(
+        ("10.1.2.3", "10.1.0.0/16", "10.0.0.0/7", "2001:db8::1", "github.com"), [],
+        denylist=("10.0.0.0/8",),
+    )
+    # 10.0.0.0/7 only partly denied: kept, the ruleset rejects the denied part
+    assert composed == ("10.0.0.0/7", "2001:db8::1", "github.com", "!10.0.0.0/8")
+
+
+def test_compose_carves_out_every_denied_address():
+    # the ruleset rejects them, also when an allowed domain resolves to one
+    composed = firewall.compose(
+        ("203.0.113.0/24", "github.com"), [], denylist=("203.0.113.5", "198.51.100.7"),
+    )
+    assert composed == (
+        "203.0.113.0/24", "github.com", "!203.0.113.5", "!198.51.100.7"
+    )
+
+
 def test_split_leaves_out_carve_outs():
-    assert firewall.split(["github.com", "!docs.github.com", "1.2.3.4"]) == (
+    assert firewall.split(["github.com", "!docs.github.com", "1.2.3.4", "!5.6.7.8"]) == (
         ("github.com",), ("1.2.3.4",)
     )
-    assert firewall.carve_outs(["github.com", "!docs.github.com"]) == ("docs.github.com",)
+    assert firewall.carve_outs(["github.com", "!docs.github.com", "!5.6.7.8"]) == (
+        ("docs.github.com",), ("5.6.7.8",)
+    )
 
 
 def test_compose_includes_shipped_agent_allowlist():
@@ -71,12 +92,12 @@ def test_compose_includes_shipped_agent_allowlist():
     assert firewall.compose((), [agy]) == agy.allowlist
 
 
-def test_split_domains_and_ips():
+def test_split_domains_and_addresses():
     assert firewall.split(
-        ("github.com", "1.2.3.4", "2001:db8::1", "x.example.com")
+        ("github.com", "1.2.3.4", "2001:db8::1", "x.example.com", "10.0.0.0/8")
     ) == (
         ("github.com", "x.example.com"),
-        ("1.2.3.4", "2001:db8::1"),
+        ("1.2.3.4", "2001:db8::1", "10.0.0.0/8"),
     )
 
 
@@ -105,6 +126,33 @@ def test_ruleset_empty_sets_have_no_elements():
     assert "set allowed_v4 {" in text and "set allowed_v6 {" in text
 
 
+def test_ruleset_ranges_go_to_their_own_interval_sets():
+    # dnsmasq adds single addresses to allowed_v4/v6: no interval flag there
+    text = firewall.ruleset(["10.0.0.0/8", "1.2.3.4", "2001:db8::/32"])
+    assert "\tset allowed_v4 {\n\t\ttype ipv4_addr\n\t\telements = { 1.2.3.4 }\n\t}\n" in text
+    assert (
+        "\tset allowed_nets_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n"
+        "\t\telements = { 10.0.0.0/8 }\n\t}\n"
+    ) in text
+    assert "\tset allowed_v6 {\n\t\ttype ipv6_addr\n\t}\n" in text
+    assert (
+        "\tset allowed_nets_v6 {\n\t\ttype ipv6_addr\n\t\tflags interval\n"
+        "\t\telements = { 2001:db8::/32 }\n\t}\n"
+    ) in text
+
+
+def test_ruleset_denied_addresses_and_ranges_in_interval_sets():
+    text = firewall.ruleset([], denied=["203.0.113.5", "198.51.100.0/24", "2001:db8::1"])
+    assert (
+        "\tset denied_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n"
+        "\t\telements = { 198.51.100.0/24, 203.0.113.5 }\n\t}\n"
+    ) in text
+    assert (
+        "\tset denied_v6 {\n\t\ttype ipv6_addr\n\t\tflags interval\n"
+        "\t\telements = { 2001:db8::1 }\n\t}\n"
+    ) in text
+
+
 def test_ruleset_leaves_the_dns_sets_to_the_entrypoint():
     # the firewall's entrypoint adds its resolv.conf's nameservers at every start
     text = ruleset()
@@ -131,8 +179,13 @@ def test_ruleset_output_chain_order():
         # private ranges before the allowed sets: an allowlisted private IP stays rejected
         f"ip daddr {{ {PRIVATE_V4} }} {reject}",
         f"ip6 daddr {{ fc00::/7, fe80::/10 }} {reject}",
+        # denied before the allowed sets: deny wins, also over dnsmasq's answers
+        f"ip daddr @denied_v4 {reject}",
+        f"ip6 daddr @denied_v6 {reject}",
         "ip daddr @allowed_v4 accept",
         "ip6 daddr @allowed_v6 accept",
+        "ip daddr @allowed_nets_v4 accept",
+        "ip6 daddr @allowed_nets_v6 accept",
         f'log group {firewall.LOG_GROUP} prefix "pandora blocked: "',
         reject,
     ]
@@ -402,13 +455,15 @@ def test_start_creates_copies_the_rules_and_resolver_config_in_starts_and_checks
 ):
     fake = FakeDocker(monkeypatch)
     p = project_in(tmp_path)
-    allowlist = ["api.github.com", "1.2.3.4"]
+    allowlist = ["api.github.com", "1.2.3.4", "10.0.0.0/8", "!x.api.github.com", "!5.6.7.8"]
     firewall.start(p, allowlist, "pandora-fw:1", "sha256:1")
     rules = p.state_dir / "firewall.nft"
     conf = p.state_dir / "dnsmasq.conf"
-    # no lookups on the host: the IP entries go in the ruleset, domains to dnsmasq
-    assert rules.read_text() == firewall.ruleset(["1.2.3.4"])
-    assert conf.read_text() == firewall.dnsmasq_conf(["api.github.com"])
+    # no lookups on the host: the address entries go in the ruleset, domains to dnsmasq
+    assert rules.read_text() == firewall.ruleset(["1.2.3.4", "10.0.0.0/8"], ["5.6.7.8"])
+    assert conf.read_text() == firewall.dnsmasq_conf(
+        ["api.github.com"], ["x.api.github.com"]
+    )
     assert fake.calls == [
         " ".join(firewall.create_argv(p, "pandora-fw:1", "sha256:1", allowlist)),
         f"docker cp {rules} {p.firewall}:{firewall.RULES}",

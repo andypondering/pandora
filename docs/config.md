@@ -57,8 +57,13 @@ be committed by accident.
 
 ### `firewall.allowlist`
 
-Domain names and single IP addresses the agent may reach, added to Pandora's (empty) base
+Domain names, IP addresses and ranges the agent may reach, added to Pandora's (empty) base
 list and each installed agent's own. See [firewall.md](firewall.md).
+
+A range is written as a network: `203.0.113.0/24`, `2001:db8::/32`. One with host bits set
+(`203.0.113.7/24`) is an error that names the network it means. `0.0.0.0/0` and `::/0`
+allow every public address. A private address stays blocked, alone or in a range
+([firewall.md](firewall.md#the-ruleset)).
 
 ```toml
 firewall.allowlist = [
@@ -78,8 +83,9 @@ agents' own. Use it to drop an entry you don't want, such as one in the team fil
 form as the allowlist, and a domain covers its subdomains here too: `example.com` takes
 out `example.com`, `api.example.com` and the rest. A denied subdomain of an allowed domain
 gets no DNS answer, while the rest of that domain stays allowed: `github.com` allowed and
-`docs.github.com` denied still allows `github.com` and `www.github.com`. An entry that
-matches nothing is ignored. `pandora config` lists it.
+`docs.github.com` denied still allows `github.com` and `www.github.com`. A denied address or
+range is rejected by the firewall, even inside an allowed range or when an allowed domain
+resolves to it. A domain entry that matches nothing is ignored. `pandora config` lists it.
 
 ```toml
 # .pandora/config.local.toml
