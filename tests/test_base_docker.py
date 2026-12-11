@@ -131,7 +131,7 @@ kill -9 $pid
 """
 # A live session socket served by a stand-in for Pandora's proxy, a stale socket newer than
 # it, and a clone whose origin goes through pandora-origin. The 5 MB file makes the pack
-# outlast socat's default half-close timeout.
+# span many pipe and socket buffers.
 FAKE_SESSION = (
     """set -e
 git config --global user.name t && git config --global user.email t@example.com
@@ -141,7 +141,7 @@ cat > /tmp/serve <<'END'
 #!/bin/sh
 read -r req
 case $req in
-upload-pack) exec git upload-pack --strict /srv/repo ;;
+upload-pack) exec git upload-pack --strict /srv/repo/.git ;;
 published) echo published >> /tmp/published ;;
 esac
 END
@@ -179,6 +179,15 @@ def test_origin_published_without_session_only_warns(base):
 def test_origin_fetches_through_the_session(base):
     script = FAKE_SESSION + "git fetch -q origin && git log --format=%s origin/main\n"
     assert out(base, "sh", "-c", script) == "first"
+
+
+def test_origin_fetch_fails_fast_when_the_session_drops_it(base):
+    # the session closes without serving: git must see EOF, not wait for pandora-origin
+    script = FAKE_SESSION + (
+        "printf '#!/bin/sh\\nexit 1\\n' > /tmp/serve\n"
+        "rc=0; timeout 30 git fetch -q origin || rc=$?; echo $rc\n"
+    )
+    assert out(base, "sh", "-c", script) not in ("0", "124")  # 124: timed out
 
 
 def test_origin_published_signals_the_session(base):

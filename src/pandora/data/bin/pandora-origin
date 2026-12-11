@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # pandora-origin upload-pack|published: the agent's way to the user's repo, through the
 # session socket a running `pandora AGENT` serves in /run/pandora/.
 # upload-pack: the clone's remote.origin.uploadpack (git appends the URL's path; ignored).
@@ -22,8 +22,9 @@ case "${1:-}" in
             echo "pandora-origin: origin (the user's repo) is reachable only during a \`pandora\` session; to get the user's latest, ask them to run \`git push pandora\`" >&2
             exit 1
         }
-        # -t: after git closes its end, wait for the rest of the pack (default 0.5 s)
-        { echo upload-pack; exec cat; } | exec socat -t 86400 - "UNIX-CONNECT:$s"
+        # socat is this process, the only holder of git's stdout: when the session ends,
+        # git sees EOF. In a pipeline, sh would also hold it and wait for cat: a deadlock.
+        exec socat - "UNIX-CONNECT:$s" < <(echo upload-pack; exec cat)
         ;;
     published)
         s=$(live_socket) && echo published | socat -u - "UNIX-CONNECT:$s" && exit 0
