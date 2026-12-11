@@ -145,9 +145,6 @@ them again.
 
 **See what the firewall blocked.** `pandora blocked -f`.
 
-**A domain stopped working.** Its CDN moved to addresses the firewall didn't resolve.
-`pandora up --recreate` resolves the allowlist again ([firewall.md](docs/firewall.md)).
-
 **Use your own agent settings.** Mount the folder that holds them, and link each file where
 the agent looks with `links`: [agents.md](docs/agents.md#your-agent-settings).
 
@@ -210,11 +207,10 @@ domain: give it dev-only, scoped credentials. And know what these choices give a
 
 ## Limits
 
-- **Allowed domains accept anything** the agent sends, and DNS to the resolver is open
-  (tunnelling).
-- **Filtering is by IP address**, resolved once when the firewall is created: a CDN's other
-  sites on the same addresses are reachable, and rotated addresses are blocked until
-  `up --recreate`.
+- **Allowed domains accept anything** the agent sends, DNS queries for names under them
+  included.
+- **Filtering is by IP address**, filled from the firewall's resolver: a CDN's other sites on
+  an address the agent looked up are reachable too.
 - **Every branch's whole history** reaches the agent, including secrets committed once and
   deleted since.
 - **Only commits travel** between your repo and the clone; other files are copied by hand.

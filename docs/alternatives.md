@@ -26,11 +26,15 @@ getting secrets into the sandbox). It is not yet a full comparison.
 - **Claude Code devcontainer**: `init-firewall.sh` builds iptables and ipset rules at
   container start: GitHub ranges from `api.github.com/meta`, allowed domains resolved once,
   Docker's DNS rules kept. The container holds `NET_ADMIN` and `NET_RAW`; the agent's user
-  may run the script through `sudo`. Pandora keeps its approach (resolved addresses, verified
-  ruleset) and moves the rules out of the agent's container ([firewall.md](firewall.md)).
+  may run the script through `sudo`. Pandora keeps its approach (IP sets, verified ruleset),
+  moves the rules out of the agent's container, and fills the sets from its own resolver
+  instead of resolving once ([firewall.md](firewall.md)).
 - **sbx**: a hostname-filtering egress proxy in front of a microVM. API keys stay on the host
-  and the proxy adds them to outgoing requests, so the agent holds only a placeholder.
+  and the proxy adds them to outgoing requests, so the agent holds only a placeholder. Its
+  resolver answers only names an allow rule matches.
 - **sandbox-runtime**: a proxy with a domain allowlist, no container.
+- **Cilium** (`toFQDNs`) and **OpenWrt** (dnsmasq `nftset`): the resolver's answers for an
+  allowed domain become allowed addresses, so a CDN's rotation needs no refresh.
 
 ### Git protection
 

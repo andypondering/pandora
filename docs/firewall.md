@@ -1,8 +1,9 @@
 # The firewall
 
 The agent container has no network of its own. It joins the network namespace of a
-separate firewall container, whose nftables rules allow loopback, DNS to the resolver and
-the allowlisted addresses, and reject the rest.
+separate firewall container. Its dnsmasq is the agent's resolver and answers allowlisted
+domains only; its nftables rules allow loopback and the addresses dnsmasq answered (plus
+allowlisted IP addresses), and reject the rest.
 
 ## Quick ref: Common tasks
 
@@ -30,18 +31,9 @@ pandora blocked -f       # follow it
 ```
 
 Each line is a rejected packet's destination address and port. Map an address back to a
-domain with `dig -x` or your tools' error output, then allowlist the domain.
-
-**A domain stopped working.** CDNs rotate addresses; the firewall keeps the ones resolved
-when it was created. `pandora restart` and `pandora start` keep them. Recreate to resolve
-again:
-
-```sh
-pandora up --recreate
-```
-
-This recreates the agent container too (the clone and the agents' sign-ins stay, in their
-volumes).
+domain with `dig -x` or your tools' error output, then allowlist the domain. A domain that
+isn't allowlisted fails earlier, at its lookup: the agent's tools report that the name
+couldn't be resolved, and nothing reaches the log.
 
 **Check the effective allowlist.** `pandora config` lists it: base, agents', and your
 config's entries, less the denylist, which it lists too.
@@ -63,7 +55,8 @@ agent container     pandora-<key>      --network container:<firewall>, --cap-dro
 ```
 
 - The firewall runs on Docker's default bridge, from Pandora's own image (`pandora-fw:1`,
-  Debian with `nftables` and `tcpdump`). Nothing in it comes from your project.
+  Debian with `nftables`, `tcpdump` and `dnsmasq`), with `NET_ADMIN` and `NET_BIND_SERVICE`
+  (dnsmasq listens on port 53). Nothing in it comes from your project.
 - The agent container joins with `--network container:<firewall>`, `--cap-drop ALL` and
   `--security-opt no-new-privileges`. With no `NET_ADMIN` it cannot change a rule; with no
   `NET_RAW` it cannot send raw packets; with `no-new-privileges` and no `sudo` in the base
@@ -75,13 +68,13 @@ Pandora builds one `table inet pandora` (IPv4 and IPv6 together):
 
 - **output**, policy drop:
   - accept loopback and replies (`established,related`);
-  - accept DNS (port 53, UDP and TCP) to the nameservers in the firewall's
-    `/etc/resolv.conf` only;
+  - accept DNS (port 53, UDP and TCP) to the upstream nameservers only, and only from root
+    (uid 0): that is dnsmasq; the agent never runs as root, so it can only ask dnsmasq;
   - reject private and local ranges: `10.0.0.0/8`, `100.64.0.0/10`, `169.254.0.0/16`,
     `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `fe80::/10`. This blocks your host, your
     LAN and other containers. It comes before the allowlist, so an allowlisted private
     address stays rejected;
-  - accept the allowlisted addresses, on any port;
+  - accept the allowed addresses (the `allowed_v4` and `allowed_v6` sets), on any port;
   - log, then reject everything else (`admin-prohibited`, so the agent's tools fail fast
     instead of timing out).
 - **input**, policy drop: loopback and replies only.
@@ -100,38 +93,58 @@ The firewall's allowlist is the union of:
 less every `firewall.denylist` entry from any of the config files. A denied entry wins
 over every allowlist, whatever the file; nothing allows it again.
 
-Entries are domain names or single IP addresses. Pandora resolves every domain **on the
-host**, once, when it creates the firewall, and loads the addresses into the ruleset. A
-domain that doesn't resolve stops `up`.
+Entries are domain names or single IP addresses. An IP address goes into the ruleset as
+is. A domain **covers its subdomains**: `github.com` also allows `api.github.com` and
+`gist.github.com`.
+
+### Domains: the firewall is the resolver
+
+Pandora never resolves the allowlist on the host. dnsmasq, in the firewall, is the agent's
+only resolver (the agent's container reads the firewall's `/etc/resolv.conf`, which names
+`127.0.0.1`):
+
+- a name under an allowlisted domain goes to the upstream nameservers (the ones Docker gave
+  the firewall); dnsmasq adds each address in the answer to the allowed sets, then answers.
+  Whatever address a CDN hands out is the one allowed, so rotation breaks nothing;
+- any other name has no upstream nameserver in dnsmasq's config: dnsmasq answers REFUSED,
+  and no DNS query leaves with it.
+
+Added addresses stay for the firewall's lifetime. This is how Cilium's DNS-based policies,
+OpenWrt's dnsmasq `nftset` allowlists and Docker Sandboxes' resolver work.
 
 ### Loading and checking
 
-1. Pandora writes the ruleset to its state dir (`firewall.nft`), creates the firewall
-   container, and copies the file in.
-2. At **every** start, the firewall's entrypoint refuses a namespace that already has rules,
-   then loads the ruleset with this start's nameservers in one atomic `nft -f`. A stopped
-   container's namespace loses its rules, so a plain `docker start` reloads them too.
+1. Pandora writes the ruleset (`firewall.nft`) and dnsmasq's config (`dnsmasq.conf`) to its
+   state dir, creates the firewall container, and copies them in.
+2. At **every** start, the firewall's entrypoint refuses a namespace that already has
+   rules. It saves the nameservers Docker wrote to `/etc/resolv.conf` (the upstream, in
+   `/etc/pandora/upstream.conf`), points `/etc/resolv.conf` at dnsmasq, and gives dnsmasq
+   one upstream entry per allowlisted domain. It starts dnsmasq, then loads the ruleset with
+   the upstream nameservers in one atomic `nft -f`. A stopped container's namespace loses
+   its rules, so a plain `docker start` reloads them too.
 3. Pandora waits for the table, then checks the loaded ruleset: only Pandora's table, each
-   chain hooked and dropping by default, and DNS sets equal to the nameservers in
-   `resolv.conf`. Any mismatch stops the firewall, and no agent starts.
+   chain hooked and dropping by default, DNS sets equal to the upstream nameservers, and
+   `resolv.conf` naming only dnsmasq. Any mismatch stops the firewall, and no agent starts.
 
 Rules added later in other tables can only restrict traffic (a drop is final across base
 chains). Only the firewall holds `NET_ADMIN`.
 
 ### Failing closed
 
-The firewall's main process is the blocked-packet log reader. If it dies, the container
+The firewall runs dnsmasq and the blocked-packet log reader. If either dies, the container
 stops, and the agent's namespace keeps only loopback: no network, rather than an unfiltered
 one. A restarted firewall doesn't reconnect a running agent: `pandora start`, `up` or the
 agent command restart the agent too.
 
 ## Limits
 
-- **IP filtering**: a domain on a shared CDN opens every other site on the same addresses.
-- **Resolved once**: addresses that rotate after the firewall's creation are blocked until
-  `up --recreate`.
-- **All ports**: an allowlisted address is open on every port.
-- **DNS is open** to the resolver, so data can leave in DNS queries.
+- **IP filtering**: a domain on a shared CDN opens every other site on the same addresses,
+  once the agent has looked the domain up.
+- **All ports**: an allowed address is open on every port.
+- **DNS carries data out to allowlisted domains**: queries for names under an allowlisted
+  domain reach its nameservers (`<data>.example.com`). Other names never leave.
+- **Upstream nameservers change only at a start**: if the host's DNS changes (a VPN, another
+  network), run `pandora restart`.
 - **Allowed domains accept anything** the agent sends them: see
   [security.md](security.md#what-pandora-does-not-protect-against).
 - **No CIDR ranges** in the allowlist, and no way to allow a private address (a LAN host, a
@@ -147,13 +160,17 @@ Full comparison of the projects surveyed: [alternatives.md](alternatives.md).
 
 - **Claude Code's reference devcontainer** loads iptables and ipset rules at container
   start with `init-firewall.sh`, run through `sudo` by the agent's user. The container holds
-  `NET_ADMIN` and `NET_RAW`. It resolves the allowed domains once, fetches GitHub's ranges
-  from `api.github.com/meta`, keeps Docker's DNS rules and flushes the rest. Its safety rests
+  `NET_ADMIN` and `NET_RAW`. It resolves the allowed domains once (rotated addresses are
+  blocked until a restart), fetches GitHub's ranges from `api.github.com/meta`, keeps
+  Docker's DNS rules and flushes the rest. Its safety rests
   on the script taking no input the agent controls, and on no other route to root.
 - **Docker Sandboxes (`sbx`)** run the agent in a microVM behind an egress proxy that filters
   by hostname and can inject API credentials, so the agent never holds the real key.
 - **Anthropic `sandbox-runtime`** routes traffic through a proxy with a domain allowlist and
   confines the process with the OS sandbox (bubblewrap on Linux, Seatbelt on macOS).
 
-A hostname-filtering proxy avoids two limits of IP filtering (shared CDN addresses,
-addresses that rotate); Pandora filters by IP address, as the reference devcontainer does.
+- **Cilium** (`toFQDNs` policies) and **OpenWrt** (dnsmasq `nftset`) allow the addresses
+  their resolver answered for a domain, as Pandora does.
+
+A hostname-filtering proxy also avoids the shared-CDN limit, by matching each connection's
+TLS server name or HTTP host; Pandora filters by IP address, filled from its resolver.

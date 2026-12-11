@@ -66,7 +66,7 @@ Everything worth keeping lives in volumes, which `down` keeps unless given `-v`:
 | `pandora-<key>-<agent>-<what>` | an agent's sign-in, settings and sessions |
 
 `down` (without `-v`) loses what `stop` keeps: tools you installed by hand in the agent
-container, its caches, and the firewall's resolved addresses.
+container, its caches, and the addresses the firewall's resolver allowed.
 
 ### `up`
 
@@ -82,8 +82,8 @@ container, its caches, and the firewall's resolved addresses.
 
 On failure, `up` removes the containers it created in that run; volumes always stay.
 
-- `--recreate`: recreate both containers, changed or not. This also resolves the
-  allowlist's domains again.
+- `--recreate`: recreate both containers, changed or not. The new firewall starts with no
+  learned addresses.
 - `--force`: answer yes to the question: recreate changed containers.
 
 ### `down`
@@ -100,7 +100,7 @@ lists them and asks first: they hold the clone's unfetched commits and the agent
   its firewall was stopped has lost its network; `start` restarts it.
 - `stop` stops the agent, then the firewall. Missing or stopped containers are fine.
 - `restart` is `stop`, then `start`. Like compose's `restart`, it ignores config changes and
-  keeps the firewall's resolved addresses: use `up` or `up --recreate`.
+  keeps the addresses the firewall's resolver allowed: use `up` or `up --recreate`.
 
 After a reboot the containers are stopped (no restart policy): `start`, `up` or the agent
 command brings them back.

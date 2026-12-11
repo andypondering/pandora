@@ -12,7 +12,8 @@
 # Env files for the agent container: `docker run --env-file` values.
 # env_file = ["~/.config/pandora/agent.env"]
 
-# Domains and IP addresses the agent may reach, added to the others'.
+# Domains and IP addresses the agent may reach, added to the others'. A domain covers its
+# subdomains.
 # firewall.allowlist = [
 #     "example.com",
 {agents_firewall}# ]

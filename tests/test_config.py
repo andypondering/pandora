@@ -622,9 +622,7 @@ def test_project_template_github_example(tmp_path):
     ]
     lines.remove("firewall.allowlist = []")  # the example replaces the empty list
     assert load_team(tmp_path, "\n".join(lines)).allowlist == (
-        "github.com",
-        "api.github.com",
-        "codeload.github.com",
+        "github.com",  # covers api. and codeload.
         "objects.githubusercontent.com",
         "raw.githubusercontent.com",
     )

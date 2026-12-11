@@ -5,11 +5,10 @@
 # env = ["KEY=value"]
 
 # Domains and IP addresses the agent may reach, added to the machine's and the agents' own.
+# A domain covers its subdomains.
 # Example: allow GitHub (git over HTTPS/SSH, the API, release and raw downloads):
 # firewall.allowlist = [
 #     "github.com",
-#     "api.github.com",
-#     "codeload.github.com",
 #     "objects.githubusercontent.com",
 #     "raw.githubusercontent.com",
 # ]

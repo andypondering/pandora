@@ -116,10 +116,12 @@ credentials in its env and mounts. Your choices that weaken the sandbox, and are
 - **Exfiltration to allowed domains.** An allowlisted domain accepts whatever the agent
   sends. GitHub, for example, accepts a push or a gist with an attacker's token. The agent's
   own API domains are always allowed.
-- **DNS tunnelling.** DNS to the container's resolver is open, so data can leave in DNS
-  queries.
-- **Shared IP addresses.** The firewall filters by IP address. A domain on a CDN shares its
-  addresses with other sites, which the agent can then reach too.
+- **DNS tunnelling to allowed domains.** The firewall's resolver forwards queries for names
+  under an allowlisted domain, so data can leave in them to that domain's nameservers.
+  Queries for any other name never leave the firewall.
+- **Shared IP addresses.** The firewall filters by IP address: the addresses its resolver
+  answered for allowlisted domains. A domain on a CDN shares its addresses with other sites,
+  which the agent can then reach too.
 - **Build steps.** `RUN` steps in `.pandora/Dockerfile` run without the firewall.
 - **History.** Every branch reaches the agent with its whole history, including a secret
   committed once and deleted since.
