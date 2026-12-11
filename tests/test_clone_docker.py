@@ -132,6 +132,29 @@ def test_clone_is_owned_by_agent(project):
     assert set(owners.split()) == {"agent"}
 
 
+def test_agent_origin_without_a_session(project):
+    """No `pandora AGENT` running: fetch names the way out, push lands with a warning."""
+    p = project
+    add_remote(p)
+    seed(p)
+    argv = ["docker", "exec", "-u", "agent", p.container, "git", "-C", p.workspace]
+    fetch = subprocess.run([*argv, "fetch", "origin"], capture_output=True, text=True)
+    assert fetch.returncode != 0
+    assert "ask them to run `git push pandora`" in fetch.stderr
+    agent_commit(p, "agent")
+    push = subprocess.run(
+        [*argv, "push", "origin", "HEAD:refs/heads/topic"],
+        capture_output=True, text=True,
+    )  # fmt: skip
+    assert push.returncode == 0, push.stderr
+    assert "warning: no `pandora` session" in push.stderr
+    outbox = sh(
+        "docker", "exec", "-u", "agent", p.container,
+        "git", "-C", "/workspaces/.pandora-outbox.git", "rev-parse", "topic",
+    )  # fmt: skip
+    assert outbox == in_clone(p, "rev-parse", "HEAD")
+
+
 def test_helper_refuses_container_of_another_project(project, tmp_path):
     p = project
     add_remote(p)

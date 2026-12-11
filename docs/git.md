@@ -2,7 +2,8 @@
 
 The agent works in its own git clone, in a Docker volume. Your repo is never mounted into
 the container. You send work in with `git push pandora` and take the agent's work back with
-`git fetch pandora`, as with any remote.
+`git fetch pandora`, as with any remote. While `pandora AGENT` runs, the agent's own
+`git fetch`, `git pull` and `git push` against `origin` reach your repo too.
 
 ## Quick ref: Common tasks
 
@@ -24,7 +25,12 @@ git push pandora main                # one branch: origin/main in the clone
 
 A push acts like the agent running `git fetch origin`: its `git status` shows it is behind,
 and it merges or rebases when it chooses. A push never touches the agent's own branches or
-working tree.
+working tree. It works whether or not the agent is running.
+
+**Ask the agent, during a session.** "Pull my latest" and "push your branch" work as in any
+clone: the agent's `git pull` fetches your branches and tags, and its `git push` lands in
+your `pandora/*` without a fetch on your side. Outside a session, the agent's `origin`
+answers that you must `git push pandora`.
 
 **Untracked files.** Only commits travel. Commit in the clone and fetch, or copy files with
 `pandora cp` ([dev-env.md](dev-env.md)). A file copied out is agent-written: review it.
@@ -110,8 +116,33 @@ The clone looks as if the agent had run `git clone` of your repo, with your repo
 
 - A detached `HEAD` in your main worktree gives a detached checkout and no `origin/HEAD`.
 - A repo with no commits is refused: commit first.
-- The clone's `origin` URL is a placeholder: the agent cannot fetch from your repo, and it
-  has no GitHub remote. Work leaves only through you.
+- The clone has no GitHub remote: work leaves only through you.
+
+### The agent's `origin`
+
+During a session, the agent's `origin` reaches your repo through Pandora:
+
+| The agent runs | It reaches | It writes |
+|---|---|---|
+| `git fetch` / `git pull` | your repo, through the session's socket | its `origin/*` |
+| `git push` | the outbox, a bare repo in its volume; then a signal | your `pandora/*`, by your fetch |
+
+- **The session socket.** While `pandora AGENT` runs, Pandora listens on a unix socket in
+  its state dir, mounted read-only at `/run/pandora/` in the agent container. The clone's
+  `origin` runs `pandora-origin upload-pack` instead of a URL; `pandora-origin` (in the base
+  images) connects to the newest live socket.
+- **Fetch.** Pandora runs `git upload-pack` on your repo for the agent, with your hooks and
+  fsmonitor off. It serves only branches and tags (`uploadpack.hideRefs`), and with protocol
+  v0 only: v2 would serve any object asked for by its SHA, your stash's too.
+- **Push.** A push lands in `/workspaces/.pandora-outbox.git`. Its `post-receive` hook
+  signals the session, and Pandora runs `git fetch pandora` in your repo: the same fetch you
+  run, with your refspec, writing only `pandora/*`. Signals that arrive during a fetch coalesce
+  into one more. A failed fetch goes to `session.log` in the state dir, not to your
+  terminal, which the agent owns.
+- Nothing the agent sends names a ref or a path on your host: fetch negotiation, and a
+  signal that starts your own fetch.
+- All of this is the agent's own territory: its config, its volume, its outbox. Changing it
+  only changes what the agent itself sees.
 
 ## Gotchas
 
@@ -124,7 +155,23 @@ The clone looks as if the agent had run `git clone` of your repo, with your repo
   them (`docker volume ls --filter label=pandora.project=<old path>`).
 - **An existing remote named `pandora`** with another URL is refused: rename or remove it.
 - **`git-remote-pandora` must be on your `PATH`**, or Pandora refuses to add the remote.
-- **The agent cannot `git fetch origin`**: its `origin/*` moves only when you push.
+- **Commits are live.** During a session, the agent can fetch any branch or tag you commit,
+  the moment you commit it, and send it anywhere its firewall allows. A secret committed by
+  mistake is out before you can rewrite history. Without a session, the same commit reaches
+  the agent at your next `git push pandora`.
+- **Review what you merge, and merge what you reviewed.** The agent can move `pandora/*`
+  between your review and your merge: merge the SHA you reviewed. Its commits can carry code
+  your tools run (hooks via `core.hooksPath` or symlinks into the tree, Makefiles, package
+  scripts, `.envrc`): trust them as you would any remote's, before running them.
+- **The agent reaches `origin` only during a session**: outside one, its fetch fails and
+  names `git push pandora`; its push lands in the outbox, and you get the branch with your
+  next `git fetch pandora`.
+- **`pandora/*` mirrors the agent's local branches**, under the agent's own names. A push
+  only triggers your fetch: what you get is the agent's branches, whatever it pushed.
+- **Deletes don't reach your repo**: a branch the agent deletes stays in your `pandora/*`
+  until `git fetch --prune pandora`.
+- **The agent can't `git pull` a branch only it pushed**: your repo has no such branch, so
+  its `origin/*` never gets it back.
 
 ### Submodules
 

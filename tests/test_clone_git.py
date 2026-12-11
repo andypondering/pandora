@@ -1,13 +1,15 @@
-"""Tests for clone mode with real git and a stand-in docker: remote, seeding, helper routes."""
+"""Tests for clone mode with real git and a stand-in docker: remote, seeding, helper routes,
+the agent's fetch and push against origin during a session."""
 
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from pandora import Error
+from pandora import Error, session
 from pandora.clone import add_remote, seed
 from pandora.project import Project, locate
 
@@ -187,13 +189,99 @@ def test_seed_refuses_empty_repo(env, tmp_path):
         seed(p)
 
 
-def test_origin_is_a_placeholder_the_agent_cannot_fetch(env):
-    host, _ = env
+def test_seed_points_origin_at_the_session_and_the_outbox(env):
+    host, ws = env
     _, clone = seeded(host)
-    r = subprocess.run(
-        ["git", "fetch", "origin"], check=False, cwd=clone, capture_output=True
-    )
-    assert r.returncode != 0
+    assert git(clone, "config", "remote.origin.url") == "/pandora/origin"
+    assert git(clone, "config", "remote.origin.uploadpack") == "pandora-origin upload-pack"
+    outbox = ws / ".pandora-outbox.git"  # /workspaces/.pandora-outbox.git in the container
+    assert git(clone, "config", "remote.origin.pushurl") == str(outbox)
+    assert git(outbox, "rev-parse", "--is-bare-repository") == "true"
+    hook = outbox / "hooks" / "post-receive"
+    assert hook.read_text() == "#!/bin/sh\nexec pandora-origin published\n"
+    assert os.access(hook, os.X_OK)
+
+
+# --- the agent's git workflow against origin, during a session ---
+
+# Plays the image's pandora-origin: the newest socket in $FAKE_RUN_PANDORA, one request line,
+# then stdin/stdout over it.
+FAKE_ORIGIN = r"""#!/usr/bin/env python3
+import glob, os, socket, sys, threading
+socks = glob.glob(os.environ["FAKE_RUN_PANDORA"] + "/*.sock")
+sock = max(socks, key=os.path.getmtime)
+s = socket.socket(socket.AF_UNIX)
+os.chdir(os.path.dirname(sock))
+s.connect(os.path.basename(sock))
+s.sendall(sys.argv[1].encode() + b"\n")
+if sys.argv[1] == "published":
+    sys.exit(0)
+def up():
+    while data := os.read(0, 65536):
+        s.sendall(data)
+    s.shutdown(socket.SHUT_WR)
+threading.Thread(target=up, daemon=True).start()
+while data := s.recv(65536):
+    os.write(1, data)
+"""
+
+
+@pytest.fixture
+def agent_env(env, tmp_path, monkeypatch):
+    """env, seeded, with its state dir in tmp_path and pandora-origin's stand-in on PATH:
+    (host, project, the agent's clone)."""
+    host, _ = env
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    origin = tmp_path / "bin" / "pandora-origin"
+    origin.write_text(FAKE_ORIGIN)
+    origin.chmod(0o755)
+    p, clone = seeded(host)
+    monkeypatch.setenv("FAKE_RUN_PANDORA", str(session.socket_dir(p)))
+    return host, p, clone
+
+
+def wait_for_ref(host: Path, ref: str, sha: str) -> bool:
+    for _ in range(500):
+        r = subprocess.run(
+            ["git", "rev-parse", "-q", "--verify", ref],
+            cwd=host, check=False, capture_output=True, text=True,
+        )  # fmt: skip
+        if r.stdout.strip() == sha:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_agent_pulls_the_users_latest(agent_env):
+    host, p, clone = agent_env
+    git(host, "commit", "-q", "--allow-empty", "-m", "latest")
+    with session.serving(p):
+        git(clone, "pull", "-q")
+    assert git(clone, "log", "-1", "--format=%s") == "latest"
+
+
+def test_agent_pushes_a_new_branch_with_upstream(agent_env):
+    host, p, clone = agent_env
+    git(clone, "switch", "-q", "-c", "topic/foo")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "agent work")
+    sha = git(clone, "rev-parse", "HEAD")
+    with session.serving(p):
+        git(clone, "push", "-q", "-u", "origin", "HEAD")
+        assert wait_for_ref(host, "refs/remotes/pandora/topic/foo", sha)
+    assert git(clone, "rev-parse", "--abbrev-ref", "@{upstream}") == "origin/topic/foo"
+    assert "FETCH_HEAD" not in os.listdir(host / ".git")
+
+
+def test_agent_force_pushes_an_amend(agent_env):
+    host, p, clone = agent_env
+    git(clone, "switch", "-q", "-c", "topic/foo")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "first try")
+    with session.serving(p):
+        git(clone, "push", "-q", "-u", "origin", "HEAD")
+        git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "second try")
+        git(clone, "push", "-q", "--force")
+        sha = git(clone, "rev-parse", "HEAD")
+        assert wait_for_ref(host, "refs/remotes/pandora/topic/foo", sha)
 
 
 # --- back and forth through the helper ---
