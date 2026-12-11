@@ -252,6 +252,14 @@ def test_agy_installed(with_agy):
     assert owners.split() == ["agent", "agent"]
 
 
+def test_agy_update_cannot_replace_binary(with_agy):
+    # updater left on: the root-owned binary alone must stop it
+    opts = ("-u", "agent", "-e", "AGY_CLI_DISABLE_AUTO_UPDATE=false", *SAFE)
+    script = "sha512sum /usr/local/bin/agy; timeout 60 agy update >&2; sha512sum /usr/local/bin/agy"
+    before, after = out(with_agy, "sh", "-c", script, opts=opts).splitlines()
+    assert before == after
+
+
 def test_claude_installed(with_claude):
     opts = ("-u", "agent", "-e", "DISABLE_AUTOUPDATER=1", *SAFE)
     version = out(with_claude, "claude", "--version", opts=opts)

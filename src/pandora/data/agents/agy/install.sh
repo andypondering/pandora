@@ -7,8 +7,8 @@
 # Also creates agent.toml's volume mount points, owned by agent (a new volume copies them).
 # NOTE: root-owned on purpose: agy's self-updater needs /usr/local/bin writable, so it
 # skips; agy updates only by a rebuild.
-# TODO: no pinning: a pinned version breaks the build at the first cache miss after a new
-# release.
+# NOTE: no pinning: agy publishes no per-version manifest or checksum, so a pinned version
+# breaks the build at the first cache miss after a new release (docs/agents/agy.md).
 set -euo pipefail
 WANT=${1:-latest}
 BASE=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests
