@@ -12,7 +12,7 @@ from pandora import Error, docker
 
 
 def test_build_streams_its_output_to_stderr(capfd):
-    argv = ["sh", "-c", "echo out; echo err >&2"]
+    argv = ["bash", "-c", "echo out; echo err >&2"]
     docker.build("test image", argv)
     cap = capfd.readouterr()
     assert cap.out == ""  # stdout stays for Pandora's output
@@ -20,7 +20,7 @@ def test_build_streams_its_output_to_stderr(capfd):
 
 
 def test_failed_build_names_it_without_repeating_its_output(capfd):
-    argv = ["sh", "-c", "echo boom >&2; exit 1"]
+    argv = ["bash", "-c", "echo boom >&2; exit 1"]
     with pytest.raises(Error) as e:
         docker.build("test image", argv)
     assert "boom" in capfd.readouterr().err

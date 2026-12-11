@@ -60,7 +60,7 @@ def run(p: Project, *cmd: str, volume: bool = False) -> str:
 def test_ids_and_owners_change(project):
     build(project, (1001, 1002))
     assert run(project, "id", "-u", "-n") == "agent"
-    assert run(project, "sh", "-c", "id -u; id -g") == "1001\n1002"
+    assert run(project, "bash", "-c", "id -u; id -g") == "1001\n1002"
     owners = run(
         project, "stat", "-c", "%u:%g", "/home/agent", "/home/agent/f", "/workspaces"
     )
@@ -76,12 +76,12 @@ def test_new_volume_takes_the_new_owner(project):
 
 def test_taken_uid_changes_nothing(project):
     build(project, (1500, 1001))
-    assert run(project, "sh", "-c", "id -u; id -g") == "1000\n1000"
+    assert run(project, "bash", "-c", "id -u; id -g") == "1000\n1000"
 
 
 def test_taken_gid_keeps_old_gid(project):
     build(project, (1001, 1600))
-    assert run(project, "sh", "-c", "id -u; id -g") == "1001\n1000"
+    assert run(project, "bash", "-c", "id -u; id -g") == "1001\n1000"
 
 
 def test_build_uid_image_uses_host_ids(project, monkeypatch):

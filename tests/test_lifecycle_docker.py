@@ -308,7 +308,7 @@ def test_cp_in_keeps_the_host_owner_which_is_agent(project, tmp_path):
         "-u",
         "agent",
         p.container,
-        "sh",
+        "bash",
         "-c",
         "echo x >> /tmp/note.txt",
     )

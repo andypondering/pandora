@@ -133,7 +133,7 @@ def test_firewall_without_its_ruleset_exits(tmp_path, fw_image):
 def test_log_reader_death_stops_the_firewall(fw):
     kill = 'for p in /proc/[0-9]*; do grep -qx tcpdump "$p/comm" && kill "${p#/proc/}"; done'
     # no pkill in debian slim; the exec dies with the container (137)
-    sh("docker", "exec", fw.firewall, "sh", "-c", kill, check=False)
+    sh("docker", "exec", fw.firewall, "bash", "-c", kill, check=False)
     sh("docker", "wait", fw.firewall)
     state = sh(
         "docker", "inspect", "-f", "{{.State.Running}}", fw.firewall

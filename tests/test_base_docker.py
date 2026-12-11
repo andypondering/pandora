@@ -98,7 +98,7 @@ chmod +x /tmp/bin/curl
 
 def test_agent_user_and_workspaces(base):
     assert out(base, "id", "-un", opts=("-u", "agent")) == "agent"
-    assert out(base, "sh", "-c", "id -u agent; id -g agent") == "1000\n1000"
+    assert out(base, "bash", "-c", "id -u agent; id -g agent") == "1000\n1000"
     assert (
         out(base, "stat", "-c", "%U:%G", "/workspaces", "/home/agent").split()
         == ["agent:agent"] * 2
@@ -115,8 +115,8 @@ def test_tools(base):
     out(base, "git", "--version")
     tools = "curl jq less man vim nano dig pdftotext ip ps unzip gpg sha512sum tar"
     tools += " socat"
-    out(base, "sh", "-c", f"for t in {tools}; do command -v $t || exit 1; done")
-    assert out(base, "sh", "-c", "ls /usr/share/man/man1 | grep -c '^git'") != "0"
+    out(base, "bash", "-c", f"for t in {tools}; do command -v $t || exit 1; done")
+    assert out(base, "bash", "-c", "ls /usr/share/man/man1 | grep -c '^git'") != "0"
 
 
 NO_SESSION = (
@@ -211,7 +211,7 @@ def test_tz_unset_is_utc_and_machine_tz_works(base):
 
 
 def test_no_sudo(base):
-    assert run(base, "sh", "-c", "command -v sudo").returncode != 0
+    assert run(base, "bash", "-c", "command -v sudo").returncode != 0
 
 
 def test_agents_runtime_data_stays_out(base):
@@ -279,7 +279,7 @@ def test_claude_refuses_a_tampered_download(base, tamper, message):
         "[ ! -e /usr/local/bin/claude ] || echo INSTALLED >&2\n"
         "exit $s\n"
     )
-    r = run(base, "sh", "-c", script, opts=("-e", f"TAMPER={tamper}"))
+    r = run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
     assert r.returncode != 0
     assert f"claude: {message}" in r.stderr
     assert "INSTALLED" not in r.stderr
