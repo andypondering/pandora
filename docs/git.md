@@ -166,6 +166,9 @@ During a session, the agent's `origin` reaches your repo through Pandora:
 - **The agent reaches `origin` only during a session**: outside one, its fetch fails and
   names `git push pandora`; its push lands in the outbox, and you get the branch with your
   next `git fetch pandora`.
+- **Agents may ask you to pull.** Used to working in your checkout, an agent reads "behind
+  `origin/main`" as yours to fix. An instruction to update its own branches at session start
+  fixes it: [agent-clone.md](agent-clone.md).
 - **`pandora/*` mirrors the agent's local branches**, under the agent's own names. A push
   only triggers your fetch: what you get is the agent's branches, whatever it pushed.
 - **Deletes don't reach your repo**: a branch the agent deletes stays in your `pandora/*`
