@@ -338,7 +338,7 @@ def test_up_makes_installed_agents_links_after_the_config_ones(fake, p):
 
 
 def test_up_keeps_the_containers_when_a_link_fails(fake, p):
-    fake.fail_on = "exec sh"
+    fake.fail_on = "exec bash"
     with pytest.raises(Error, match="failed"):
         up(p, cfg=LINKS)
     assert not any(e.startswith("remove") for e in fake.events)
@@ -346,7 +346,7 @@ def test_up_keeps_the_containers_when_a_link_fails(fake, p):
 
 def run_link_script(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["sh", "-c", containers.LINK_SCRIPT, "sh", *args],
+        ["bash", "-c", containers.LINK_SCRIPT, "bash", *args],
         check=False, capture_output=True, text=True,
     )  # fmt: skip
 
@@ -373,7 +373,7 @@ def test_link_script_makes_parents_and_replaces_files_and_links(tmp_path):
 
 def test_link_script_is_in_the_docs_verbatim():
     docs = Path(__file__).resolve().parent.parent / "docs" / "config.md"
-    assert f"```sh\n{containers.LINK_SCRIPT}\n```" in docs.read_text()
+    assert f"```bash\n{containers.LINK_SCRIPT}\n```" in docs.read_text()
 
 
 def test_link_script_refuses_a_real_dir(tmp_path):

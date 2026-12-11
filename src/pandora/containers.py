@@ -446,7 +446,7 @@ done"""
 
 
 def link_argv(links: Iterable[tuple[str, str]]) -> list[str]:
-    return ["sh", "-c", LINK_SCRIPT, "sh", *(p for pair in links for p in pair)]
+    return ["bash", "-c", LINK_SCRIPT, "bash", *(p for pair in links for p in pair)]
 
 
 def _make_links(

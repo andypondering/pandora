@@ -289,3 +289,7 @@ def test_describe_change_without_a_record():
     assert containers.describe_change(None, ["x"], ["sha256:1"]) == [
         "config changed (no record of the previous one)"
     ]
+
+
+def test_link_argv_runs_bash():
+    assert containers.link_argv([("/t", "/l")])[:2] == ["bash", "-c"]

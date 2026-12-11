@@ -11,7 +11,7 @@ FROM $BASE_IMAGE
 USER root
 ARG NEW_UID
 ARG NEW_GID
-SHELL ["/bin/sh", "-c"]
+SHELL ["/bin/bash", "-c"]
 RUN eval $(sed -n "s/^agent:[^:]*:\([^:]*\):\([^:]*\):[^:]*:\([^:]*\).*/OLD_UID=\1;OLD_GID=\2;HOME_DIR=\3/p" /etc/passwd); \
     eval $(sed -n "s/^\([^:]*\):[^:]*:${NEW_UID}:.*/EXISTING_USER=\1/p" /etc/passwd); \
     eval $(sed -n "s/^\([^:]*\):[^:]*:${NEW_GID}:.*/EXISTING_GROUP=\1/p" /etc/group); \

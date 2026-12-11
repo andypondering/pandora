@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Install agy as /usr/local/bin/agy, run as root at image build: install.sh <version>, where
 # an empty version or `latest` means the manifest's current release.
 # As Google's install.sh does (release manifest, sha512 check), minus `agy install`'s rc edits;
@@ -9,7 +9,7 @@
 # skips; agy updates only by a rebuild.
 # TODO: no pinning: a pinned version breaks the build at the first cache miss after a new
 # release.
-set -eu
+set -euo pipefail
 WANT=${1:-latest}
 BASE=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests
 case "$(uname -m)" in

@@ -1,9 +1,9 @@
-#!/bin/sh
+#!/bin/bash
 # pandora-install-agent <name>[:<version>]: run as root in a project Dockerfile.
 # Installs a shipped agent with its install.sh, given the version (empty for a bare name: the
 # agent decides), and records its name in /etc/pandora/agents, where Pandora learns which
 # agents the built image holds.
-set -eu
+set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: pandora-install-agent <name>[:<version>]" >&2; exit 2; }
 name=${1%%:*}
 version=
@@ -19,5 +19,5 @@ if [ ! -f "$script" ]; then
     echo "pandora-install-agent: unknown agent '$name' (known: $(ls /opt/pandora/agents | tr '\n' ' '))" >&2
     exit 1
 fi
-sh "$script" "$version"
+bash "$script" "$version"
 grep -qxF "$name" /etc/pandora/agents || echo "$name" >> /etc/pandora/agents

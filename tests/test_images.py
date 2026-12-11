@@ -249,3 +249,28 @@ def test_installed_agents_reads_the_image(monkeypatch):
         ["docker", "run", "--rm", "--network", "none", "--entrypoint", "cat",
          "img", "/etc/pandora/agents"],
     ]  # fmt: skip
+
+
+DATA = Path(__file__).resolve().parent.parent / "src" / "pandora" / "data"
+ROOT = DATA.parent.parent.parent
+
+
+@pytest.mark.parametrize(
+    "script",
+    [*sorted((DATA / "bin").iterdir()), DATA / "images" / "firewall" / "pandora-firewall"],
+    ids=lambda p: p.name,
+)
+def test_image_scripts_are_bash(script):
+    # every image Pandora builds is Debian or Arch: bash is always there
+    assert script.read_text().startswith("#!/bin/bash\n")
+
+
+@pytest.mark.parametrize("wrapper", ["pandora", "git-remote-pandora"])
+def test_host_wrappers_are_bash(wrapper):
+    # env: bash isn't at /bin/bash on every host (NixOS)
+    assert (ROOT / wrapper).read_text().startswith("#!/usr/bin/env bash\n")
+
+
+def test_uid_dockerfile_runs_bash():
+    text = (DATA / "images" / "uid.Dockerfile").read_text()
+    assert 'SHELL ["/bin/bash", "-c"]' in text

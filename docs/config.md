@@ -140,7 +140,7 @@ links = ["/mnt/tool/config.toml:~/.config/tool/config.toml"]
 this as `agent` in the agent container, with each entry's target and link as arguments, in
 file order:
 
-```sh
+```bash
 set -e
 while [ $# -gt 0 ]; do
     if [ -d "$2" ] && [ ! -L "$2" ]; then

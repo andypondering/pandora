@@ -50,7 +50,7 @@ def test_claude():
 def test_shipped_definitions_are_well_formed(name):
     a = agents.load(name)
     assert all(p.startswith("/home/agent/") for p in a.volumes.values())
-    assert agents.install_script(name).read_text().startswith("#!/bin/sh")
+    assert agents.install_script(name).read_text().startswith("#!/bin/bash")
 
 
 @pytest.mark.parametrize("name", agents.names())

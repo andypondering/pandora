@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # pandora-firewall: the firewall container's entrypoint, at every container start.
 # A stopped container's netns loses its rules, so a plain `docker start` must reload them:
 # refuse a netns that already has rules, then load the ruleset Pandora copied in
@@ -7,7 +7,7 @@
 # reader dies, the container stops and the agent loses its network (fails closed).
 # Any failure exits before the log reader starts: the agent's netns is left with no rules,
 # but an agent can only join a running firewall.
-set -eu
+set -euo pipefail
 rules=/etc/pandora/firewall.nft
 fail() {
   echo "pandora-firewall: $*" >&2

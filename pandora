@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Pandora CLI entrypoint: thin wrapper over the python CLI
 src="$(dirname "$(readlink -f "$0")")/src"
 PYTHONPATH="$src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m pandora "$@"

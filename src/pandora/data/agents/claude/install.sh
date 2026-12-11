@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Install Claude Code as /usr/local/bin/claude, run as root at image build: install.sh <version>,
 # where <version> is X.Y.Z, `stable`, or empty or `latest` (the latest release).
 # As Anthropic's install.sh does (release manifest, sha256 check), minus `claude install`, which
@@ -7,7 +7,7 @@
 # Also creates agent.toml's volume mount point, owned by agent (a new volume copies it).
 # NOTE: root-owned on purpose: neither `claude update` nor the agent can replace it; claude
 # updates only by a rebuild (`latest`) or a new pinned version.
-set -eu
+set -euo pipefail
 WANT=${1:-latest}
 BASE=https://downloads.claude.ai/claude-code-releases
 FPR=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
@@ -35,8 +35,7 @@ latest | stable)
   ;;
 *) version=$WANT ;;
 esac
-echo "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?' ||
-  die "bad version '$version'"
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || die "bad version '$version'"
 
 get "$BASE/$version/manifest.json" "$tmp/manifest.json" || die "no release $version"
 get "$BASE/$version/manifest.json.sig" "$tmp/sig" || die "no signature for $version"
@@ -75,8 +74,9 @@ tRXBlKObfElkPN3lTUbUnJOW4U8uSjH8VRP+AujKWMDFe7x0zCs+iYY1mTOvbrTS
 -----END PGP PUBLIC KEY BLOCK-----
 KEY
 gpg --batch --quiet --import "$tmp/key.asc" 2>/dev/null || die "cannot import the release key"
-gpg --batch --status-fd 1 --verify "$tmp/sig" "$tmp/manifest.json" 2>/dev/null |
-  grep -q "^\[GNUPG:\] VALIDSIG $FPR " || die "bad signature on the $version manifest"
+# captured, not piped: under pipefail, grep -q's early exit could SIGPIPE gpg
+status=$(gpg --batch --status-fd 1 --verify "$tmp/sig" "$tmp/manifest.json" 2>/dev/null) || true
+grep -q "^\[GNUPG:\] VALIDSIG $FPR " <<<"$status" || die "bad signature on the $version manifest"
 
 # The signed manifest must be the one asked for, not another release's
 [ "$(jq -r .version "$tmp/manifest.json")" = "$version" ] || die "manifest is not for $version"

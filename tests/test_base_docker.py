@@ -84,7 +84,7 @@ CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
 # A curl ahead of the real one: TAMPER=manifest edits the downloaded manifest (its
 # signature no longer matches), TAMPER=binary serves a fake binary (not its checksum).
 FAKE_CURL = r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
-#!/bin/sh
+#!/bin/bash
 out=$3 url=$4
 case "$TAMPER:$url" in
 manifest:*/manifest.json) /usr/bin/curl "$@" && sed -i 's/"buildDate"/"buildDatE"/' "$out" ;;

@@ -31,7 +31,7 @@ def test_failed_build_names_it_without_repeating_its_output(capfd):
 def fake_docker(tmp_path, monkeypatch, script: str) -> None:
     """A `docker` on PATH that runs script (sh) with docker's arguments."""
     exe = tmp_path / "docker"
-    exe.write_text(f"#!/bin/sh\n{script}\n")
+    exe.write_text(f"#!/bin/bash\n{script}\n")
     exe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
 
