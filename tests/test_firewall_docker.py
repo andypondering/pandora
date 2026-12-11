@@ -45,10 +45,11 @@ def fw_image() -> str:
 
 @pytest.fixture
 def fw(tmp_path, fw_image):
-    """A started firewall allowing github.com, with a probe joined to its netns (as the
-    agent's, at p.container, not root either); both removed after."""
+    """A started firewall allowing github.com but docs.github.com, with a probe joined to its
+    netns (as the agent's, at p.container, not root either); both removed after."""
     p = make_project(tmp_path)
-    firewall.start(p, ["github.com"], fw_image, docker.image_id(fw_image))
+    entries = firewall.compose(["github.com"], [], denylist=["docs.github.com"])
+    firewall.start(p, entries, fw_image, docker.image_id(fw_image))
     sh("docker", "run", "-d", "--name", p.container, f"--network=container:{p.firewall}",
        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000",
        PROBE_IMAGE, "sleep", "infinity")  # fmt: skip
@@ -89,6 +90,12 @@ def lookup(container: str, name: str, server: str = "") -> subprocess.CompletedP
 def test_dns_answers_only_allowlisted_domains(fw):
     assert lookup(fw.container, "github.com").stdout.strip()
     assert not lookup(fw.container, "example.com").stdout.strip()  # no upstream for it
+
+
+def test_dns_answers_no_denied_subdomain_of_an_allowed_domain(fw):
+    assert not lookup(fw.container, "docs.github.com").stdout.strip()
+    assert not lookup(fw.container, "x.docs.github.com").stdout.strip()
+    assert lookup(fw.container, "www.github.com").stdout.strip()
 
 
 def test_agent_resolves_only_through_the_firewall(fw):

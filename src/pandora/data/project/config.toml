@@ -13,5 +13,6 @@
 #     "raw.githubusercontent.com",
 # ]
 firewall.allowlist = []
-# Entries taken out of every allowlist (machine's, local's, agents' own): exact, and final.
+# Entries taken out of every allowlist (machine's, local's, agents' own), final. A domain
+# covers its subdomains.
 # firewall.denylist = ["example.org"]

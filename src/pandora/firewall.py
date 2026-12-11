@@ -55,28 +55,47 @@ def compose(
     installed: Iterable[Agent],
     denylist: Iterable[str] = (),
 ) -> tuple[str, ...]:
-    """The firewall's allowlist: base, then each installed agent's, then the config's,
-    less the denylist (exact entries; one matching nothing is ignored)."""
+    """The firewall's entries: base, then each installed agent's, then the config's,
+    less the denylist, then a CARVE_OUT entry per denied subdomain of an allowed domain.
+    A denied domain covers its subdomains, as an allowed one does; a denied IP is exact."""
     entries = [*base_allowlist()]
     for agent in installed:
         entries += agent.allowlist
     entries += config_allowlist
-    denied = set(denylist)
-    return tuple(e for e in dict.fromkeys(entries) if e not in denied)
+    denied = tuple(dict.fromkeys(denylist))
+    kept = [e for e in dict.fromkeys(entries) if not any(_covers(d, e) for d in denied)]
+    carved = [d for d in denied if any(_covers(k, d) for k in kept)]  # never d itself
+    return (*kept, *(CARVE_OUT + d for d in carved))
+
+
+CARVE_OUT = "!"  # marks a denied name under an allowed domain: dnsmasq answers it nothing
+
+
+def _covers(entry: str, name: str) -> bool:
+    """Whether an allow- or denylist entry covers name: itself, or a subdomain of a domain."""
+    if entry == name:
+        return True
+    return not _is_ip(entry) and not _is_ip(name) and name.endswith("." + entry)
 
 
 def split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """(domains, IP addresses) of allowlist entries, each in order."""
+    """(domains, IP addresses) of the firewall's entries, each in order; no carve-outs."""
     domains: list[str] = []
     ips: list[str] = []
     for e in entries:
-        (ips if _is_ip(e) else domains).append(e)
+        if not e.startswith(CARVE_OUT):
+            (ips if _is_ip(e) else domains).append(e)
     return tuple(domains), tuple(ips)
 
 
-def dnsmasq_conf(domains: Iterable[str]) -> str:
+def carve_outs(entries: Iterable[str]) -> tuple[str, ...]:
+    """The names of the firewall's carve-out entries, in order."""
+    return tuple(e.removeprefix(CARVE_OUT) for e in entries if e.startswith(CARVE_OUT))
+
+
+def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
     """dnsmasq's config: add the domains' (and subdomains') answers to the allowed sets. Their
-    upstream servers come from SERVERS; any other name has none, so gets no answer."""
+    upstream servers come from SERVERS; any other name, and each carved name, gets none."""
     sets = f"4#inet#{TABLE}#allowed_v4,6#inet#{TABLE}#allowed_v6"
     lines = [
         "# Pandora's firewall: the agent's resolver; pandora-firewall runs it",
@@ -96,6 +115,12 @@ def dnsmasq_conf(domains: Iterable[str]) -> str:
         if not _DOMAIN.fullmatch(domain):  # the config's syntax uses / and #
             raise Error(f"firewall: {domain!r} is not a domain name")
         lines.append(f"nftset=/{domain}/{sets}")  # the entrypoint reads the domains here
+    for name in carved:
+        if not _DOMAIN.fullmatch(name):
+            raise Error(f"firewall: {name!r} is not a domain name")
+        # local only (no-hosts: NXDOMAIN); dnsmasq takes the most specific domain's servers,
+        # so this beats the allowed parent's server= line in SERVERS
+        lines.append(f"local=/{name}/")
     return "".join(f"{line}\n" for line in lines)
 
 
@@ -190,7 +215,10 @@ def start(
     allowlist = list(allowlist)
     domains, ips = split(allowlist)
     # before the container: nothing to clean up
-    files = {RULES: ruleset(ips), DNSMASQ_CONF: dnsmasq_conf(domains)}
+    files = {
+        RULES: ruleset(ips),
+        DNSMASQ_CONF: dnsmasq_conf(domains, carve_outs(allowlist)),
+    }
     project.state_dir.mkdir(parents=True, exist_ok=True)
     for dest, text in files.items():
         (project.state_dir / dest.rsplit("/", 1)[1]).write_text(text)

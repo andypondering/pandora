@@ -75,8 +75,11 @@ firewall.allowlist = [
 
 Entries taken out of the allowlist: from your config files' allowlists, and from installed
 agents' own. Use it to drop an entry you don't want, such as one in the team file. Same
-form as the allowlist; matching is exact (`example.com` doesn't take out
-`api.example.com`), and an entry that matches nothing is ignored. `pandora config` lists it.
+form as the allowlist, and a domain covers its subdomains here too: `example.com` takes
+out `example.com`, `api.example.com` and the rest. A denied subdomain of an allowed domain
+gets no DNS answer, while the rest of that domain stays allowed: `github.com` allowed and
+`docs.github.com` denied still allows `github.com` and `www.github.com`. An entry that
+matches nothing is ignored. `pandora config` lists it.
 
 ```toml
 # .pandora/config.local.toml

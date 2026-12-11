@@ -209,9 +209,16 @@ def describe_change(
     lines = ["image rebuilt"] if old_inputs[:1] != inputs[:1] else []
     lines += [f"- {a}" for a in old_argv if a not in argv]
     lines += [f"+ {a}" for a in argv if a not in old_argv]
-    lines += [f"- allowlist {e}" for e in old_inputs[1:] if e not in inputs[1:]]
-    lines += [f"+ allowlist {e}" for e in inputs[1:] if e not in old_inputs[1:]]
+    lines += [f"- {_entry(e)}" for e in old_inputs[1:] if e not in inputs[1:]]
+    lines += [f"+ {_entry(e)}" for e in inputs[1:] if e not in old_inputs[1:]]
     return lines or ["an env file or a host env value changed"]  # private_inputs
+
+
+def _entry(entry: str) -> str:
+    """A firewall entry as describe_change names it."""
+    if entry.startswith(firewall.CARVE_OUT):
+        return f"denylist {entry.removeprefix(firewall.CARVE_OUT)}"
+    return f"allowlist {entry}"
 
 
 # up: build, inspect, plan, ask, act; then the clone's remote and seed

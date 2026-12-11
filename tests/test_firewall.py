@@ -37,6 +37,35 @@ def test_compose_denylist_wins_over_every_source():
     assert composed == ("a.example.com", "github.com")
 
 
+def test_compose_denied_domain_takes_out_its_subdomains_too():
+    composed = firewall.compose(
+        ("github.com", "api.github.com", "notgithub.com", "pypi.org"), [],
+        denylist=("github.com",),
+    )
+    assert composed == ("notgithub.com", "pypi.org")
+
+
+def test_compose_denied_subdomain_of_an_allowed_domain_is_carved_out():
+    # github.com stays (and its other subdomains); docs.github.com gets no answer
+    composed = firewall.compose(
+        ("github.com", "docs.github.com", "pypi.org"), [],
+        denylist=("docs.github.com", "x.pypi.org.example"),
+    )
+    assert composed == ("github.com", "pypi.org", "!docs.github.com")
+
+
+def test_compose_ip_denylist_entries_match_exactly():
+    composed = firewall.compose(("1.2.3.4", "github.com"), [], denylist=("3.4",))
+    assert composed == ("1.2.3.4", "github.com")
+
+
+def test_split_leaves_out_carve_outs():
+    assert firewall.split(["github.com", "!docs.github.com", "1.2.3.4"]) == (
+        ("github.com",), ("1.2.3.4",)
+    )
+    assert firewall.carve_outs(["github.com", "!docs.github.com"]) == ("docs.github.com",)
+
+
 def test_compose_includes_shipped_agent_allowlist():
     agy = agents.load("agy")
     assert firewall.compose((), [agy]) == agy.allowlist
@@ -231,6 +260,15 @@ def test_dnsmasq_conf_forwards_and_adds_only_allowlisted_domains():
     ]
 
 
+def test_dnsmasq_conf_gives_carve_outs_no_answer():
+    # local= beats the allowed parent's server= line: the more specific domain wins
+    conf = firewall.dnsmasq_conf(["github.com"], ["docs.github.com"])
+    assert conf.endswith(
+        "nftset=/github.com/4#inet#pandora#allowed_v4,6#inet#pandora#allowed_v6\n"
+        "local=/docs.github.com/\n"
+    )
+
+
 def test_dnsmasq_conf_without_domains_answers_nothing():
     conf = firewall.dnsmasq_conf([])
     assert "no-resolv\n" in conf and "nftset=" not in conf
@@ -240,6 +278,8 @@ def test_dnsmasq_conf_without_domains_answers_nothing():
 def test_dnsmasq_conf_refuses_what_is_not_a_domain(domain):
     with pytest.raises(Error, match="not a domain name"):
         firewall.dnsmasq_conf([domain])
+    with pytest.raises(Error, match="not a domain name"):
+        firewall.dnsmasq_conf([], [domain])
 
 
 def test_resolver_is_the_local_dnsmasq():

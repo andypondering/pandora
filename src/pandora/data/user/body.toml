@@ -17,7 +17,8 @@
 # firewall.allowlist = [
 #     "example.com",
 {agents_firewall}# ]
-# Entries taken out of every allowlist; denies are final and cannot be re-allowed.
+# Entries taken out of every allowlist; a domain covers its subdomains. Denies are final
+# and cannot be re-allowed.
 # firewall.denylist = ["example.org"]
 
 # The agent's git identity. Default: host git's user.name and user.email in the project.

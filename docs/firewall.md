@@ -94,8 +94,10 @@ less every `firewall.denylist` entry from any of the config files. A denied entr
 over every allowlist, whatever the file; nothing allows it again.
 
 Entries are domain names or single IP addresses. An IP address goes into the ruleset as
-is. A domain **covers its subdomains**: `github.com` also allows `api.github.com` and
-`gist.github.com`.
+is. A domain **covers its subdomains**, in both lists: `github.com` allowed also allows
+`api.github.com` and `gist.github.com`; `github.com` denied takes all of them out. A denied
+subdomain of an allowed domain gets no answer from the resolver: with `github.com` allowed
+and `gist.github.com` denied, `github.com` and `www.github.com` still resolve.
 
 ### Domains: the firewall is the resolver
 
@@ -151,8 +153,8 @@ agent command restart the agent too.
   local model server).
 - **Build steps** in `.pandora/Dockerfile` run with the build's network, not the firewall.
 - **The denylist removes entries, not addresses**: a denied domain stays reachable through
-  any address it shares with an allowed domain (a shared CDN). It matches exact entries:
-  denying `example.com` leaves `api.example.com`.
+  any address it shares with an allowed domain (a shared CDN), such as a denied subdomain
+  served from its allowed parent's addresses. A denied IP address matches only itself.
 
 ## Alternatives' solutions
 

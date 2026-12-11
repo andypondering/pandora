@@ -261,6 +261,13 @@ def test_describe_change():
     assert lines == ["image rebuilt", "- A=1", "+ A=2", "+ allowlist pypi.org"]
 
 
+def test_describe_change_names_carve_outs_as_denied():
+    saved = {"argv": ["img"], "inputs": ["sha256:1", "github.com"]}
+    inputs = ["sha256:1", "github.com", "!docs.github.com"]
+    lines = containers.describe_change(saved, ["img"], inputs)
+    assert lines == ["+ denylist docs.github.com"]
+
+
 def test_describe_change_of_private_inputs_only():
     saved = {"argv": ["create", "img"], "inputs": ["sha256:1"]}
     lines = containers.describe_change(saved, ["create", "img"], ["sha256:1"])

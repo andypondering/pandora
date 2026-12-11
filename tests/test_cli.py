@@ -330,7 +330,8 @@ def test_config_text():
             args=("--settings", "/a b.json"), mounts=("type=bind,src=/f,dst=/f",),
         )},
     )  # fmt: skip
-    text = cli.config_text(PROJECT, cfg, (AGENT,), ("base.example", "github.com"))
+    composed = ("base.example", "github.com", "!docs.github.com")
+    text = cli.config_text(PROJECT, cfg, (AGENT,), composed)
     lines = text.splitlines()
     assert f"project: {PROJECT.main_worktree}" in lines
     assert f"agent container: {PROJECT.container}" in lines
@@ -340,7 +341,11 @@ def test_config_text():
     assert "fake: args = --settings '/a b.json'" in lines
     assert "git: Me <from host git>" in lines
     i = lines.index("allowlist (base, agents', config's):")
-    assert lines[i + 1 : i + 3] == ["  base.example", "  github.com"]
+    assert lines[i + 1 : i + 4] == [
+        "  base.example",
+        "  github.com",
+        "denylist (taken out of the allowlist):",  # the carve-out isn't listed
+    ]
     i = lines.index("denylist (taken out of the allowlist):")
     assert lines[i + 1] == "  x.example"
     i = lines.index("env:")
