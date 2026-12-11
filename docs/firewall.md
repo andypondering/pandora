@@ -123,7 +123,7 @@ chains). Only the firewall holds `NET_ADMIN`.
 The firewall's main process is the blocked-packet log reader. If it dies, the container
 stops, and the agent's namespace keeps only loopback: no network, rather than an unfiltered
 one. A restarted firewall doesn't reconnect a running agent: `pandora start`, `up` or the
-agent command restart the agent too, after asking if agent sessions are running.
+agent command restart the agent too.
 
 ## Limits
 

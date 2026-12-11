@@ -81,16 +81,10 @@ def down(p: Project, *, volumes=False) -> list[str]:
     return asked
 
 
-def asking(answer=True) -> tuple[list[str], list[str], dict]:
-    """asked, said, and the ask/say keywords that record into them."""
-    asked: list[str] = []
+def saying() -> tuple[list[str], dict]:
+    """said, and the say keyword that records into it."""
     said: list[str] = []
-
-    def ask(question):
-        asked.append(question)
-        return answer
-
-    return asked, said, {"ask": ask, "say": said.append}
+    return said, {"say": said.append}
 
 
 def in_clone(p: Project, *args: str) -> str:
@@ -221,12 +215,12 @@ def test_stop_then_start_keeps_the_containers_and_the_clone(project):
     agent_commit(p, "agent")
     ids = {c: container_id(c) for c in (p.container, p.firewall)}
 
-    _, said, kw = asking()
+    said, kw = saying()
     containers.stop(p, **kw)
     assert said == [f"stop {p.container}", f"stop {p.firewall}"]  # the agent first
     assert not running(p.container) and not running(p.firewall)
 
-    _, said, kw = asking()
+    said, kw = saying()
     containers.start(p, **kw)
     assert said == ["start firewall", "start agent"]
     assert running(p.firewall) and running(p.container)
@@ -239,18 +233,18 @@ def test_restart_is_stop_then_start(project):
     p = project
     up(p)
     for step in (containers.stop, containers.start):  # as the CLI's restart
-        step(p, **asking()[2])
+        step(p, **saying()[1])
     assert running(p.firewall) and running(p.container)
     assert "eth0" in interfaces(p.container)
 
 
 def test_stop_and_start_on_stopped_and_missing_containers(project):
     p = project
-    _, said, kw = asking()
+    said, kw = saying()
     containers.stop(p, **kw)  # missing: nothing to do
     assert said == []
     with pytest.raises(Error, match="not created: run `pandora up`"):
-        containers.start(p, **asking()[2])
+        containers.start(p, **saying()[1])
 
 
 # the agent command: ensure_running on missing, stopped and running containers
@@ -258,7 +252,7 @@ def test_stop_and_start_on_stopped_and_missing_containers(project):
 
 def test_ensure_running_creates_missing_containers(project):
     p = project
-    containers.ensure_running(p, CONFIG, **asking()[2])
+    containers.ensure_running(p, CONFIG, **saying()[1])
     assert running(p.firewall) and running(p.container)
     assert in_clone(p, "rev-parse", "origin/main") == git(
         p.main_worktree, "rev-parse", "main"
@@ -270,18 +264,18 @@ def test_ensure_running_starts_stopped_containers_without_a_change_check(project
     up(p)
     sh("docker", "stop", "-t", "1", p.container, p.firewall)
     changed = dataclasses.replace(CONFIG, env=("PANDORA_TEST=1",))
-    asked, said, kw = asking()
+    said, kw = saying()
     containers.ensure_running(p, changed, **kw)
-    assert asked == [] and said == ["start firewall", "start agent"]
+    assert said == ["start firewall", "start agent"]
     assert "PANDORA_TEST" not in sh("docker", "exec", p.container, "env")  # up's job
 
 
 def test_ensure_running_leaves_running_containers(project):
     p = project
     up(p)
-    asked, said, kw = asking()
+    said, kw = saying()
     containers.ensure_running(p, CONFIG, **kw)
-    assert asked == [] and said == []
+    assert said == []
 
 
 def test_an_agent_not_in_the_image_is_refused(project):

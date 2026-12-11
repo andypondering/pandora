@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--recreate", action="store_true", help="recreate both containers")
     up.add_argument(
         "--force", action="store_true",
-        help="recreate changed containers and stop running agent sessions without asking",
+        help="recreate changed containers without asking",
     )  # fmt: skip
     up.set_defaults(run=_up)
 
@@ -67,32 +67,19 @@ def build_parser() -> argparse.ArgumentParser:
     )  # fmt: skip
     down.add_argument(
         "--force", action="store_true",
-        help="stop running agent sessions, and with -v remove the volumes, without asking",
+        help="with -v, remove the volumes without asking",
     )  # fmt: skip
     down.set_defaults(run=_down)
 
     start = sub.add_parser("start", help="start the containers as they are")
-    start.add_argument(
-        "--force", action="store_true",
-        help="restart an agent whose firewall had stopped, stopping its sessions, "
-        "without asking",
-    )  # fmt: skip
     start.set_defaults(run=_start)
 
     stop = sub.add_parser("stop", help="stop the containers, keeping them")
-    stop.add_argument(
-        "--force", action="store_true",
-        help="stop running agent sessions without asking",
-    )  # fmt: skip
     stop.set_defaults(run=_stop)
 
     restart = sub.add_parser(
         "restart", help="stop, then start the containers (config changes need up)"
     )
-    restart.add_argument(
-        "--force", action="store_true",
-        help="stop running agent sessions without asking",
-    )  # fmt: skip
     restart.set_defaults(run=_restart)
 
     build = sub.add_parser("build", help="build the project image")
@@ -160,22 +147,18 @@ def main(argv: list[str] | None = None) -> int:
         return 130  # the shell's code for SIGINT, without a traceback
 
 
-def asker(
-    *,
-    force: bool,
-    stdin: TextIO,
-    stderr: TextIO,
-    fix: str = "rerun with --force to answer yes",
-) -> Callable[[str], bool]:
+def asker(*, force: bool, stdin: TextIO, stderr: TextIO) -> Callable[[str], bool]:
     """ask(question) -> bool: yes on force, else [y/N] on a terminal; without one, refuses
-    naming fix."""
+    naming --force."""
 
     def ask(question: str) -> bool:
         if force:
             return True
         text = question.rstrip("\n")
         if not stdin.isatty():
-            raise Error(f"{text}\nno terminal to answer on: {fix}")
+            raise Error(
+                f"{text}\nno terminal to answer on: rerun with --force to answer yes"
+            )
         # a listed question gets the prompt below it
         sep = "\n" if "\n" in text else " "
         stderr.write(f"{text}{sep}[y/N] ")
@@ -243,12 +226,12 @@ def _down(args: argparse.Namespace) -> None:
 
 def _start(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    containers.start(p, ask=_ask(args), say=_say)
+    containers.start(p, say=_say)
 
 
 def _stop(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    containers.stop(p, ask=_ask(args), say=_say)
+    containers.stop(p, say=_say)
 
 
 def _restart(args: argparse.Namespace) -> None:
@@ -259,11 +242,7 @@ def _restart(args: argparse.Namespace) -> None:
 def _agent(args: argparse.Namespace) -> int:
     p = project.locate(Path.cwd())
     cfg = config.load(p.main_worktree, os.environ)
-    ask = asker(
-        force=False, stdin=sys.stdin, stderr=sys.stderr,
-        fix="run `pandora up --force` first",  # the words after the name are the agent's
-    )  # fmt: skip
-    containers.ensure_running(p, cfg, ask=ask, say=_say)
+    containers.ensure_running(p, cfg, say=_say)
     containers.check_installed(p, args.agent)
     agent = agents.load(args.agent)
     argv = containers.agent_exec_argv(

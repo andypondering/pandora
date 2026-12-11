@@ -227,24 +227,6 @@ def test_plan_recreates_only_the_agent():
     ]  # fmt: skip
 
 
-def test_stops_agent():
-    assert containers.stops_agent([("remove", "agent")], RUNNING)
-    assert containers.stops_agent([("restart", "agent")], RUNNING)
-    assert not containers.stops_agent([("remove", "agent")], STOPPED)
-    assert not containers.stops_agent([("start", "firewall")], RUNNING)
-
-
-def test_sessions_skips_init_and_the_main_sleep():
-    top = (
-        "PID   COMMAND\n"
-        "4021  /sbin/docker-init -- sleep infinity\n"
-        "4040  sleep infinity\n"
-        "5011  agy --dangerously-skip-permissions\n"
-        "5100  bash\n"
-    )
-    assert containers.sessions(top) == ["agy --dangerously-skip-permissions", "bash"]
-
-
 def test_plan_restarts_an_agent_detached_from_a_restarted_firewall():
     detached = containers.Found("running", detached=True)
     assert plan(RUNNING, detached) == [("restart", "agent")]

@@ -75,8 +75,8 @@ def calls(monkeypatch) -> list[tuple]:
         recorded.append(("down", p, volumes, ask("Remove?")))
 
     def lifecycle(name):
-        def run(p, *, ask, say):
-            recorded.append((name, p, ask(f"{name}?")))
+        def run(p, *, say):
+            recorded.append((name, p))
 
         monkeypatch.setattr(containers, name, run)
 
@@ -146,14 +146,21 @@ def test_unknown_arguments_are_argparse_errors(argv, capsys):
 
 
 @pytest.mark.parametrize("command", ["start", "stop"])
-def test_start_and_stop(calls, no_tty, command):
-    assert main([command, "--force"]) == 0
-    assert calls == [(command, PROJECT, True)]
+def test_start_and_stop_ask_nothing(calls, no_tty, command):
+    assert main([command]) == 0
+    assert calls == [(command, PROJECT)]
+
+
+@pytest.mark.parametrize("command", ["start", "stop", "restart"])
+def test_start_stop_restart_take_no_force(command, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main([command, "--force"])
+    assert exc.value.code == 2
 
 
 def test_restart_is_stop_then_start(calls, no_tty):
-    assert main(["restart", "--force"]) == 0
-    assert calls == [("stop", PROJECT, True), ("start", PROJECT, True)]
+    assert main(["restart"]) == 0
+    assert calls == [("stop", PROJECT), ("start", PROJECT)]
 
 
 # the agent command
@@ -179,8 +186,8 @@ def agent_run(calls, monkeypatch) -> AgentRun:
     monkeypatch.setattr(agents, "load", lambda name: AGENT)
     monkeypatch.setattr(config, "load", lambda main_worktree, env: CONFIG)
 
-    def ensure_running(p, cfg, *, ask, say):
-        calls.append(("ensure_running", p, ask("Recreate?")))
+    def ensure_running(p, cfg, *, say):
+        calls.append(("ensure_running", p))
 
     monkeypatch.setattr(containers, "ensure_running", ensure_running)
     monkeypatch.setattr(
@@ -224,7 +231,7 @@ def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkey
     ]
     assert main(argv) == 0
     assert calls == [
-        ("ensure_running", PROJECT, True), ("installed", "fake"),
+        ("ensure_running", PROJECT), ("installed", "fake"),
         ("serving", PROJECT), ("child",), ("served", PROJECT),
     ]  # fmt: skip
     assert agent_run == [[
@@ -250,12 +257,6 @@ def test_agent_command_ends_the_session_when_the_child_fails(
     monkeypatch.setattr(docker, "run_child", boom)
     assert main(["fake"]) == 1
     assert calls[-1] == ("served", PROJECT)
-
-
-def test_agent_command_without_a_terminal_names_up_force(agent_run, no_tty, capsys):
-    assert main(["fake"]) == 1
-    assert "pandora up --force" in capsys.readouterr().err
-    assert agent_run == []
 
 
 @pytest.mark.parametrize("argv", [["-e", "A=1", "up"], ["--env-file", "f", "stop"]])

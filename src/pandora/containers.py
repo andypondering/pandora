@@ -177,23 +177,6 @@ def plan(
     return actions
 
 
-def stops_agent(actions: list[Action], agent: Found) -> bool:
-    """Whether actions stop the running agent (and so its sessions)."""
-    stopping = {("remove", "agent"), ("restart", "agent")}
-    return agent.state == "running" and any(a in stopping for a in actions)
-
-
-def sessions(top: str) -> list[str]:
-    """The commands in `docker top <agent> -o pid,args` output beyond init and the main sleep."""
-    commands = (
-        line.split(None, 1)[1] for line in top.splitlines()[1:] if " " in line.strip()
-    )
-    return [
-        c for c in commands
-        if c != "sleep infinity" and not c.startswith("/sbin/docker-init")
-    ]  # fmt: skip
-
-
 # What changed: each create's argv (without its hash label) and inputs, saved in the state dir
 
 
@@ -278,8 +261,6 @@ def up(
     volumes = _volumes(project, installed)
     recreate_fw, recreate_agent = _decide(project, specs, fw, agent, recreate, ask, say)
     actions = plan(fw, agent, recreate_fw, recreate_agent)
-    if stops_agent(actions, agent):
-        _confirm_sessions(project, ask)
     _act(project, specs, actions, volumes, allowlist, fw_image, fw_id, say)
     links = cfg.links_for(a.name for a in installed)
     _make_links(project, links, say)  # after _act: a failed link keeps the containers
@@ -367,16 +348,6 @@ def _decide(
         return fw.changed, agent.changed
     say("Keeping the existing containers: they run with the old config.")
     return False, False
-
-
-def _confirm_sessions(project: Project, ask: Callable[[str], bool]) -> None:
-    """Ask before stopping sessions running in the agent; refuse on no."""
-    top = docker.run(["docker", "top", project.container, "-o", "pid,args"])
-    running = sessions(top)
-    if running and not ask(
-        "Stop the running agent sessions?\n" + "".join(f"  {s}\n" for s in running)
-    ):
-        raise Error("agent sessions still running; nothing changed")
 
 
 def _act(
@@ -477,34 +448,26 @@ def _seed_if_new(project: Project) -> None:
 # start and stop: the containers as they are; stop keeps them
 
 
-def start(
-    project: Project, *, ask: Callable[[str], bool], say: Callable[[str], None]
-) -> None:
+def start(project: Project, *, say: Callable[[str], None]) -> None:
     """Start the firewall, then the agent, as created: no build, no change check; a
-    running agent whose firewall had stopped is restarted (after the session question)."""
+    running agent whose firewall had stopped is restarted."""
     fw, agent = _find_both(project, None, None)
     if "missing" in (fw.state, agent.state):
         raise Error("the containers are not created: run `pandora up`")
     actions = plan(fw, agent, recreate_fw=False, recreate_agent=False)
-    if stops_agent(actions, agent):
-        _confirm_sessions(project, ask)
     for verb, which in actions:
         say(f"{verb} {which}")
         _start(project, verb, which)
 
 
-def stop(
-    project: Project, *, ask: Callable[[str], bool], say: Callable[[str], None]
-) -> None:
-    """Stop the agent, then the firewall, keeping them; asks before stopping sessions."""
+def stop(project: Project, *, say: Callable[[str], None]) -> None:
+    """Stop the agent, then the firewall, keeping them."""
     found = [
         (c, data)
         for c in (project.container, project.firewall)
         if (data := _inspect_owned(project, c)) is not None
     ]
     running = [c for c, data in found if data["State"]["Running"]]
-    if project.container in running:
-        _confirm_sessions(project, ask)
     for container in running:
         say(f"stop {container}")
         docker.run(["docker", "stop", container])
@@ -514,19 +477,20 @@ def stop(
 
 
 def ensure_running(
-    project: Project,
-    cfg: Config,
-    *,
-    ask: Callable[[str], bool],
-    say: Callable[[str], None],
+    project: Project, cfg: Config, *, say: Callable[[str], None]
 ) -> None:
     """Create what is missing (up, with no change check), else start what is stopped;
     applying a config change stays up's job."""
     fw, agent = _find_both(project, None, None)
     if "missing" in (fw.state, agent.state):
-        up(project, cfg, recreate=False, ask=ask, say=say, check_changes=False)
+        up(project, cfg, recreate=False, ask=_unasked, say=say, check_changes=False)
     else:
-        start(project, ask=ask, say=say)
+        start(project, say=say)
+
+
+def _unasked(question: str) -> bool:
+    # up without check_changes asks nothing: its only question is about a change
+    raise AssertionError(f"unexpected question: {question}")
 
 
 def check_installed(project: Project, name: str) -> None:
@@ -556,9 +520,6 @@ def down(
         for c in (project.container, project.firewall)
         if (data := _inspect_owned(project, c)) is not None
     ]
-    agent = next((d for c, d in found if c == project.container), None)
-    if agent is not None and agent["State"]["Running"]:
-        _confirm_sessions(project, ask)
     names = _project_volumes(project) if volumes else []
     if names and not ask(
         "Remove these volumes? They hold the clone's unfetched commits, the agents' "

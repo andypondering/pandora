@@ -15,9 +15,9 @@ can.
 | `init` | writes the project's and your config files when missing |
 | `up [--recreate] [--force]` | builds, creates, starts or recreates the firewall and agent; seeds the clone |
 | `down [-v] [--force]` | removes both containers; with `-v`, the project's volumes too |
-| `start [--force]` | starts the containers as they are |
-| `stop [--force]` | stops the containers, keeping them |
-| `restart [--force]` | `stop`, then `start` |
+| `start` | starts the containers as they are |
+| `stop` | stops the containers, keeping them |
+| `restart` | `stop`, then `start` |
 | `build [--no-cache]` | builds the project image |
 | `config` | prints the effective config |
 | `blocked [-f] [-n N]` | the firewall's blocked-packet log |
@@ -84,8 +84,7 @@ On failure, `up` removes the containers it created in that run; volumes always s
 
 - `--recreate`: recreate both containers, changed or not. This also resolves the
   allowlist's domains again.
-- `--force`: answer yes to every question: recreate changed containers, stop running
-  agent sessions.
+- `--force`: answer yes to the question: recreate changed containers.
 
 ### `down`
 
@@ -108,11 +107,13 @@ command brings them back.
 
 ### Questions and `--force`
 
-Pandora asks before it stops running agent sessions (it lists them), recreates changed
-containers, or removes volumes. Questions are `[y/N]` on the terminal. Without a terminal,
-Pandora refuses and names the fix: `--force` for `up`, `down`, `start`, `stop` and
-`restart`; for the agent command, which has no flags of its own, run `pandora up --force`
-first.
+Pandora asks before it recreates changed containers (`up`) or removes volumes (`down -v`).
+Questions are `[y/N]` on the terminal. Without a terminal, Pandora refuses and names the
+fix, `--force`.
+
+Like `docker stop` and `compose down`, Pandora doesn't ask before it stops the agent
+container: running agent sessions end with it. Agents keep their session history in their
+volumes ([agents.md](agents.md)).
 
 ## Building
 
