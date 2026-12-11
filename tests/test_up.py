@@ -169,6 +169,13 @@ def test_up_creates_everything_then_seeds_a_new_clone(fake, p):
     assert fw_record and fw_record["inputs"] == [FW_ID, "agy.example.com", "github.com"]
 
 
+def test_up_makes_the_session_socket_dir(fake, p):
+    up(p)
+    sockets = p.state_dir / "origin"  # the agent's /run/pandora: a bind source must exist
+    assert sockets.is_dir()
+    assert sockets.stat().st_mode & 0o777 == 0o700
+
+
 def test_up_takes_the_denylist_out_of_the_firewall_allowlist(fake, p):
     fake.allowlist = ["github.com"]
     up(p, cfg=Config(allowlist=("github.com",), denylist=("agy.example.com",)))

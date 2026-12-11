@@ -33,13 +33,19 @@ def socket_dir(project: Project) -> Path:
     return project.state_dir / SOCKET_DIR
 
 
+def make_socket_dir(project: Project) -> Path:
+    """The socket dir, made 0700 if missing: the agent container's bind source."""
+    d = socket_dir(project)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    d.chmod(0o700)
+    return d
+
+
 @contextmanager
 def serving(project: Project) -> Generator[Path]:
     """Serve the agent's origin on <state dir>/origin/<pid>.sock until the block exits.
     WARN: binds via chdir, process-wide: enter before starting other threads."""
-    d = socket_dir(project)
-    d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    d.chmod(0o700)
+    d = make_socket_dir(project)
     _remove_stale(d)
     path = d / f"{os.getpid()}.sock"
     listener = _bind(path)

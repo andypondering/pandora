@@ -38,7 +38,7 @@ project directory is bind-mounted read-write. That setup has three holes:
 |---|---|---|
 | Pandora's code, shipped Dockerfiles, agent definitions | your Pandora checkout | trusted |
 | Machine config `~/.config/pandora/config.toml` | you, on the host | trusted |
-| State dir `~/.local/state/pandora/<project>/` | Pandora | trusted; only its `gitconfig` is mounted, read-only |
+| State dir `~/.local/state/pandora/<project>/` | Pandora | trusted; only its `gitconfig` and its session socket dir `origin/` are mounted, read-only |
 | Your repo: every worktree and `.git` | you; never mounted | trusted; Pandora only adds the `pandora` remote to its config |
 | `.pandora/` in your main worktree | you and your team, through git | applied as-is: your responsibility (below) |
 | The agent's clone, in a Docker volume | the agent | untrusted; the host only receives git pack data from it |
@@ -58,6 +58,12 @@ How each hole closes:
 3. **Clone mode.** Your repo is never mounted. The agent works in its own clone, in a Docker
    volume; work comes back as commits you fetch through a git remote, and host git never
    opens the agent's repo. See [git.md](git.md).
+   While `pandora AGENT` runs, the agent's `origin` reaches your repo through a socket
+   (state dir `origin/`, mounted read-only at `/run/pandora/`). Through it, the agent can
+   fetch your branches and tags, and nothing else: not your stash, other remotes' refs or
+   unreachable objects. It can't write to your repo through it: a push only signals
+   Pandora, which runs your `git fetch pandora`. Every commit you make on a branch is
+   fetchable at once, during a session.
 
 ## Your responsibilities
 

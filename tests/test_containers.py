@@ -55,6 +55,7 @@ def test_agent_create_argv():
         "-u", "agent",
         "--mount", f"type=volume,src={p.volume},dst=/workspaces",
         "--mount", f"type=bind,src={p.state_dir}/gitconfig,dst=/home/agent/.gitconfig,readonly",
+        "--mount", f"type=bind,src={p.state_dir}/origin,dst=/run/pandora,readonly",
         "--mount", "type=bind,src=/home/u/.ssh/known_hosts,dst=/home/agent/.ssh/known_hosts,readonly",
         "--mount", f"type=volume,src=pandora-{p.key}-agy-config,dst=/home/agent/.gemini",
         "-e", "AGY_NO_UPDATE=true", "-e", "SHARED=agent",
@@ -75,7 +76,7 @@ def test_agent_create_argv_mounts_installed_agents_mounts_after_the_config_ones(
     )
     argv = containers.agent_create_argv(project(), "img", "sha256:1", [AGENT], cfg)
     mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "--mount"]
-    assert mounts[2:4] == ["type=volume,src=top,dst=/top", "type=volume,src=a,dst=/a"]
+    assert mounts[3:5] == ["type=volume,src=top,dst=/top", "type=volume,src=a,dst=/a"]
     assert "type=volume,src=o,dst=/o" not in mounts
 
 

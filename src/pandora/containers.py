@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from pandora import Error, clone, config, docker, firewall, images
+from pandora import Error, clone, config, docker, firewall, images, session
 from pandora.agents import Agent
 from pandora.config import AgentSettings, Config
 from pandora.project import Project
@@ -18,6 +18,8 @@ from pandora.project import Project
 USER = "agent"
 WORKSPACES = "/workspaces"  # the clone's volume; the clone is at project.workspace
 GITCONFIG = "/home/agent/.gitconfig"
+# Read-only: the agent connects to the sessions' sockets but can't write in a host dir.
+SESSIONS = "/run/pandora"
 
 
 def agent_volume(project: Project, agent: str, what: str) -> str:
@@ -101,6 +103,7 @@ def _mounts(
     specs = [
         _mount("volume", project.volume, WORKSPACES),
         _mount("bind", project.state_dir / "gitconfig", GITCONFIG, readonly=True),
+        _mount("bind", session.socket_dir(project), SESSIONS, readonly=True),
         *mounts,  # as the user wrote them, bind sources made absolute
         *(
             _mount("volume", agent_volume(project, a.name, what), path)
@@ -252,6 +255,7 @@ def up(
     agent with cfg (merged), then seed a new clone; a failure removes what this run created.
     Without check_changes, existing containers count as unchanged."""
     config.write_gitconfig(project.state_dir / "gitconfig", project.main_worktree, cfg)
+    session.make_socket_dir(project)
     images.ensure_base(project)
     run_image = images.build_project(project)
     fw_image = images.ensure_firewall()
