@@ -143,6 +143,31 @@ def test_host_network_blocked(fw):
     assert not reaches(fw.container, gateway, 22)
 
 
+@pytest.fixture
+def listener(tmp_path, fw_image):
+    """A container on Docker's default bridge listening on port 8080; yields its (private)
+    address."""
+    name = f"pandora-test-listener-{tmp_path.name}"
+    sh("docker", "run", "-d", "--name", name, PROBE_IMAGE, "nc", "-lk", "8080")
+    data = json.loads(sh("docker", "inspect", name).stdout)[0]
+    yield data["NetworkSettings"]["Networks"]["bridge"]["IPAddress"]
+    docker.remove(name)
+
+
+def test_unlisted_container_blocked(fw, listener):
+    assert not reaches(fw.container, listener, 8080)
+
+
+@pytest.fixture
+def fw_private(tmp_path, fw_image, listener):
+    """As fw, allowing only the listener's private address."""
+    yield from started(tmp_path, fw_image, [listener], [])
+
+
+def test_allowlisted_private_address_reachable(fw_private, listener):
+    assert reaches(fw_private.container, listener, 8080)
+
+
 def test_blocked_packets_are_logged(fw):
     reaches(fw.container, OTHER_IP, 443)
     for _ in range(50):  # the log reader writes a moment after the reject

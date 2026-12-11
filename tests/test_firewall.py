@@ -10,9 +10,6 @@ import pytest
 from pandora import Error, agents, docker, firewall, images
 from pandora.project import Project, project_key
 
-PRIVATE_V4 = "10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16"
-
-
 def test_base_allowlist_is_empty():
     assert firewall.base_allowlist() == ()
 
@@ -176,9 +173,6 @@ def test_ruleset_output_chain_order():
         "meta skuid 0 ip daddr @dns_v4 tcp dport 53 accept",
         "meta skuid 0 ip6 daddr @dns_v6 udp dport 53 accept",
         "meta skuid 0 ip6 daddr @dns_v6 tcp dport 53 accept",
-        # private ranges before the allowed sets: an allowlisted private IP stays rejected
-        f"ip daddr {{ {PRIVATE_V4} }} {reject}",
-        f"ip6 daddr {{ fc00::/7, fe80::/10 }} {reject}",
         # denied before the allowed sets: deny wins, also over dnsmasq's answers
         f"ip daddr @denied_v4 {reject}",
         f"ip6 daddr @denied_v6 {reject}",

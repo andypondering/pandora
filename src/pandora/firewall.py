@@ -33,14 +33,6 @@ SERVERS = "/etc/pandora/servers.conf"
 RESOLVER = "127.0.0.1"  # dnsmasq, on the netns' loopback
 LOAD_POLLS, LOAD_POLL_SECONDS = 100, 0.05  # wait for the entrypoint to load the ruleset
 CHAINS = ("output", "input", "forward")  # each hooks the netfilter hook of its name
-PRIVATE_V4 = (
-    "10.0.0.0/8",
-    "100.64.0.0/10",
-    "169.254.0.0/16",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-)
-PRIVATE_V6 = ("fc00::/7", "fe80::/10")
 REJECT = "reject with icmpx type admin-prohibited"
 
 
@@ -189,9 +181,6 @@ def ruleset(addresses: Iterable[str], denied: Iterable[str] = ()) -> str:
             for family, version in (("ip", "v4"), ("ip6", "v6"))
             for proto in ("udp", "tcp")
         ),
-        # before the allowed sets: an allowlisted private address stays rejected
-        f"ip daddr {{ {', '.join(PRIVATE_V4)} }} {REJECT}",
-        f"ip6 daddr {{ {', '.join(PRIVATE_V6)} }} {REJECT}",
         # denied before the allowed sets: deny wins, also over dnsmasq's answers
         f"ip daddr @denied_v4 {REJECT}",
         f"ip6 daddr @denied_v6 {REJECT}",

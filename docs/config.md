@@ -56,8 +56,10 @@ list and each installed agent's own. See [firewall.md](firewall.md).
 
 A range is written as a network: `203.0.113.0/24`, `2001:db8::/32`. One with host bits set
 (`203.0.113.7/24`) is an error that names the network it means. `0.0.0.0/0` and `::/0`
-allow every public address. A private address stays blocked, alone or in a range
-([firewall.md](firewall.md#the-ruleset)).
+allow every address, your host and LAN included. Private and local addresses (a LAN host,
+a model server on your host) are allowed like any other
+([firewall.md](firewall.md#the-allowlist)); to keep a wide range off your LAN, deny its
+private part (`firewall.denylist = ["192.168.0.0/16"]`).
 
 ```toml
 firewall.allowlist = [

@@ -110,6 +110,7 @@ credentials in its env and mounts. Your choices that weaken the sandbox, and are
 | You configure | Effect |
 |---|---|
 | a domain in the allowlist | the agent can send data there |
+| a private address or range in the allowlist, or a domain whose DNS answers with one | the agent reaches that host on your LAN, your Docker host or a cloud VM's metadata service |
 | a read-write mount | the agent writes that host path, as your user |
 | a mount of the Docker socket | root on the Docker host: the sandbox is gone ([dev-env.md](dev-env.md#docker-inside-pandora)) |
 | `git config protocol.pandora.allow always` globally | any repo's `.gitmodules` can name a Pandora clone ([git.md](git.md#submodules)) |

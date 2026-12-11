@@ -22,6 +22,15 @@ firewall.allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
 firewall.denylist = ["registry.npmjs.org"]
 ```
 
+**Allow a model server on your host or LAN.** List its address (a range works too). Your
+Docker host is the default bridge's gateway, `172.17.0.1` unless your Docker config changes
+it (`docker network inspect bridge`). The server must listen on that address, not only on
+`127.0.0.1` (Ollama: `OLLAMA_HOST=0.0.0.0`):
+
+```toml
+firewall.allowlist = ["172.17.0.1", "192.168.1.50"]
+```
+
 **See what was blocked.**
 
 ```sh
@@ -70,10 +79,6 @@ Pandora builds one `table inet pandora` (IPv4 and IPv6 together):
   - accept loopback and replies (`established,related`);
   - accept DNS (port 53, UDP and TCP) to the upstream nameservers only, and only from root
     (uid 0): that is dnsmasq; the agent never runs as root, so it can only ask dnsmasq;
-  - reject private and local ranges: `10.0.0.0/8`, `100.64.0.0/10`, `169.254.0.0/16`,
-    `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `fe80::/10`. This blocks your host, your
-    LAN and other containers. It comes before the allowlist, so an allowlisted private
-    address stays rejected;
   - reject the denylist's addresses and ranges (the `denied_v4` and `denied_v6` sets). It
     comes before the allowlist, so a denied address stays rejected even inside an allowed
     range or in an allowed domain's DNS answer;
@@ -99,8 +104,12 @@ less every `firewall.denylist` entry from any of the config files. A denied entr
 over every allowlist, whatever the file; nothing allows it again.
 
 Entries are domain names, IP addresses or ranges (`203.0.113.0/24`, `2001:db8::/32`).
-Addresses and ranges go into the ruleset as is; a range inside a private range stays
-rejected, as a private address does. A domain **covers its subdomains**, in both lists: `github.com` allowed also allows
+Addresses and ranges go into the ruleset as is, private and local ones too: what you list
+is reachable, whatever its range, and `0.0.0.0/0` includes your host and LAN. Nothing
+unlisted is: your host, LAN and other containers stay out of reach until you allowlist
+them, or a domain you allowlist answers with their addresses.
+
+A domain **covers its subdomains**, in both lists: `github.com` allowed also allows
 `api.github.com` and `gist.github.com`; `github.com` denied takes all of them out. A denied
 subdomain of an allowed domain gets no answer from the resolver: with `github.com` allowed
 and `gist.github.com` denied, `github.com` and `www.github.com` still resolve. A denied
@@ -158,8 +167,9 @@ agent command restart the agent too.
   network), run `pandora restart`.
 - **Allowed domains accept anything** the agent sends them: see
   [security.md](security.md#what-pandora-does-not-protect-against).
-- **No way to allow a private address** (a LAN host, a local model server), alone or in a
-  range.
+- **Allowed domains choose their addresses**: an allowlisted domain whose DNS answers with a
+  private address (your LAN, your host) opens that address. Allowlist only domains whose DNS
+  you trust: not names anyone can point anywhere (`nip.io`-style, dynamic DNS).
 - **Build steps** in `.pandora/Dockerfile` run with the build's network, not the firewall.
 - **The denylist removes entries, not addresses**: a denied domain stays reachable through
   any address it shares with an allowed domain (a shared CDN), such as a denied subdomain
