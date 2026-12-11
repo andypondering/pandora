@@ -145,11 +145,6 @@ def test_mounts_and_links_for_installed_agents_only_after_the_top_level():
     assert c.mounts_for([]) == ("type=volume,src=top,dst=/top",)
 
 
-@pytest.mark.parametrize("key", ["mounts", "links"])
-def test_team_refuses_agent_mounts_and_links(tmp_path, key):
-    assert "fake" in refused(tmp_path, f"[fake]\n{key} = []", "team")
-
-
 # values
 
 
@@ -329,13 +324,6 @@ def test_link_entry_refused(tmp_path, entry):
     assert repr(entry) in refused(tmp_path, f"links = ['{entry}']")
 
 
-def test_team_refuses_links_naming_mounts(tmp_path):
-    message = refused(tmp_path, 'links = ["/a:/b"]', "team")
-    assert "links" in message
-    assert "mounts" in message
-    assert str(LOCAL_FILE) in message
-
-
 # the team and local files
 
 
@@ -346,26 +334,6 @@ def test_team_values(tmp_path):
         "team",
     )
     assert c == Config(allowlist=("pypi.org", "1.2.3.4"), env=("FOO=x",))
-
-
-@pytest.mark.parametrize(
-    "text, words",
-    [
-        ('mounts = ["type=bind,src=/x,dst=/x"]', "mounts"),
-        ('env_file = ["a.env"]', "env_file"),
-        ('env = ["HOST_SECRET"]', "HOST_SECRET"),
-        ('[git]\nname = "x"', "git"),
-        ("[fake]\nskip_permissions = true", "fake"),
-        ('[fake]\nargs = ["--x"]', "fake"),
-    ],
-)
-def test_team_refuses_local_only_keys_with_the_reason_and_the_fix(
-    tmp_path, text, words
-):
-    message = refused(tmp_path, text, "team")
-    assert words in message
-    assert "leak" in message
-    assert str(LOCAL_FILE) in message
 
 
 @pytest.mark.parametrize("kind", ["team", "local"])
@@ -379,7 +347,8 @@ def test_unknown_key_refused_in_project_files(tmp_path, kind):
     assert "nope" in refused(tmp_path, "nope = 1", kind)
 
 
-def test_local_takes_the_personal_keys(tmp_path):
+@pytest.mark.parametrize("kind", ["team", "local"])
+def test_project_files_take_every_project_key(tmp_path, kind):
     c = load_text(
         tmp_path,
         """
@@ -394,7 +363,7 @@ name = "Me"
 [fake]
 skip_permissions = false
 """,
-        "local",
+        kind,
     )
     assert c.mounts == ("type=bind,src=/repo/x,dst=/x,readonly",)
     assert c.env == ("HOST_ONLY",)
@@ -445,6 +414,28 @@ def test_merge_in_order_machine_team_local():
         agents_settings={"fake": AgentSettings(skip_permissions=True)},
         git_name="Local",
         git_email="m@x",
+    )
+
+
+def test_merge_settings_last_file_wins():
+    """git.* and skip_permissions: the last file that sets one wins; args append."""
+    machine = Config(
+        git_name="Machine",
+        git_email="m@x",
+        agents_settings={"fake": AgentSettings(skip_permissions=False, args=("-m",))},
+    )
+    team = Config(
+        git_name="Team",
+        git_email="t@x",
+        agents_settings={"fake": AgentSettings(skip_permissions=True, args=("-t",))},
+    )
+    local = Config(
+        git_email="l@x", agents_settings={"fake": AgentSettings(args=("-l",))}
+    )
+    merged = merge(machine, team, local)
+    assert (merged.git_name, merged.git_email) == ("Team", "l@x")
+    assert merged.agent_settings("fake") == AgentSettings(
+        skip_permissions=True, args=("-m", "-t", "-l")
     )
 
 

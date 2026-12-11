@@ -1,8 +1,8 @@
 """The config files: load, validate and merge (machine, then team, then local).
 
 Machine: `config.toml` in Pandora's config dir; every key.
-Team: `.pandora/config.toml`, committed: only the allowlist and `KEY=VAL` env.
-Local: `.pandora/config.local.toml`, gitignored (checked): all but base_image and agents.
+Team `.pandora/config.toml` (committed) and local `.pandora/config.local.toml`
+(gitignored, checked): every key but base_image and agents.
 `links` entries are "target:link" paths in the agent container; `~` is the agent's home.
 An agent's own `mounts` and `links` (`claude.mounts`) join the top-level ones when it is
 installed.
@@ -33,7 +33,6 @@ Kind = Literal["machine", "team", "local"]
 
 _MACHINE_ONLY = {"base_image", "agents"}  # only init reads them
 _LOCAL_KEYS = {"firewall", "mounts", "links", "env", "env_file", "git"}  # + agents
-_TEAM_KEYS = {"firewall", "env"}  # never host files or host env: see _team_refusal
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
@@ -108,8 +107,8 @@ def load_file(
 
 
 def merge(machine: Config, team: Config, local: Config) -> Config:
-    """The three files in order: allow- and denylists unioned, lists appended, local's
-    settings win."""
+    """The three files in order: allow- and denylists unioned, lists appended, the last
+    file's settings win."""
     files = (machine, team, local)
     return replace(
         machine,
@@ -121,27 +120,28 @@ def merge(machine: Config, team: Config, local: Config) -> Config:
         env_file=tuple(f for c in files for f in c.env_file),
         agents_settings={
             a: _merge_agent(
-                machine.agents_settings.get(a), local.agents_settings.get(a)
+                [c.agents_settings[a] for c in files if a in c.agents_settings]
             )
-            for a in {**machine.agents_settings, **local.agents_settings}
+            for a in dict.fromkeys(a for c in files for a in c.agents_settings)
         },
-        git_name=local.git_name or machine.git_name,
-        git_email=local.git_email or machine.git_email,
+        git_name=_last(c.git_name for c in files),
+        git_email=_last(c.git_email for c in files),
     )
 
 
-def _merge_agent(
-    machine: AgentSettings | None, local: AgentSettings | None
-) -> AgentSettings:
-    """Per key: local's skip_permissions wins when set; lists appended."""
-    m, lo = machine or AgentSettings(), local or AgentSettings()
-    skip = m.skip_permissions if lo.skip_permissions is None else lo.skip_permissions
+def _merge_agent(tables: list[AgentSettings]) -> AgentSettings:
+    """Per key: the last skip_permissions set wins; lists appended."""
     return AgentSettings(
-        skip_permissions=skip,
-        args=m.args + lo.args,
-        mounts=m.mounts + lo.mounts,
-        links=m.links + lo.links,
+        skip_permissions=_last(t.skip_permissions for t in tables),
+        args=tuple(x for t in tables for x in t.args),
+        mounts=tuple(x for t in tables for x in t.mounts),
+        links=tuple(x for t in tables for x in t.links),
     )
+
+
+def _last(values: Iterable[T | None]) -> T | None:
+    """The last value that is set."""
+    return next((v for v in reversed(list(values)) if v is not None), None)
 
 
 def write_gitconfig(path: Path, main_worktree: Path, cfg: Config) -> None:
@@ -233,7 +233,7 @@ def _parse(
             _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
         ),
         links=tuple(_link(e) for e in _str_list(data.get("links", []), "links")),
-        env=tuple(_env_entry(e, kind) for e in _str_list(data.get("env", []), "env")),
+        env=tuple(_env_entry(e) for e in _str_list(data.get("env", []), "env")),
         env_file=tuple(
             path(f, f"env_file {f!r}")
             for f in _str_list(data.get("env_file", []), "env_file")
@@ -251,23 +251,8 @@ def _check_top_keys(data: dict[str, Any], kind: Kind) -> None:
     for key in data:
         if key in _MACHINE_ONLY and kind != "machine":
             raise Error(f"{key} is read only from Pandora's machine config.toml")
-        if key == "links" and kind == "team":
-            raise Error(
-                "links is not allowed in the team config: it links files that mounts "
-                f"bring in, and mounts are personal; move it to {LOCAL_FILE} (gitignored)"
-            )
-        if key in local and kind == "team" and key not in _TEAM_KEYS:
-            raise Error(_team_refusal(key))
         if key not in local | _MACHINE_ONLY:
             raise Error(f"unknown key {key}")
-
-
-def _team_refusal(what: str) -> str:
-    return (
-        f"{what} is not allowed in the team config: the agent can change this file "
-        "through commits you merge, and could use it to leak your secrets or host files; "
-        f"move it to {LOCAL_FILE} (gitignored)"
-    )
 
 
 def _firewall_list(data: dict[str, Any], key: str) -> tuple[str, ...]:
@@ -349,13 +334,11 @@ def _firewall_range(value: str, key: str) -> str:
     return str(net)
 
 
-def _env_entry(entry: str, kind: Kind) -> str:
-    """A `docker -e` value: KEY=VAL, or a bare KEY (host machine value; not in the team file)."""
-    name, eq, _ = entry.partition("=")
+def _env_entry(entry: str) -> str:
+    """A `docker -e` value: KEY=VAL, or a bare KEY (the host's value)."""
+    name = entry.partition("=")[0]
     if not _ENV_NAME.fullmatch(name):
         raise Error(f"env entry {entry!r}: {name!r} is not a valid variable name")
-    if not eq and kind == "team":
-        raise Error(_team_refusal(f"env entry {entry!r} (the host's value of {name})"))
     return entry
 
 

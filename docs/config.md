@@ -5,8 +5,8 @@ Three TOML files, merged in this order:
 | File | Who writes it | May hold |
 |---|---|---|
 | machine: `~/.config/pandora/config.toml` | you | every key |
-| team: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) | `firewall.allowlist` and `firewall.denylist`; `env` as `KEY=VAL` only |
-| local: `.pandora/config.local.toml`, gitignored | you | every key but `base_image` and `agents` |
+| team: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) | every key but `base_image` and `agents` |
+| local: `.pandora/config.local.toml`, gitignored | you | the same keys as the team file |
 
 `pandora init` writes the ones that are missing, with every key shown as a comment, plus
 `.pandora/Dockerfile` and `.pandora/.gitignore`. A teammate who clones the repo runs
@@ -23,19 +23,12 @@ Three TOML files, merged in this order:
   uncommented, its keys commented out under it. One file can't use both `[claude]` and
   `claude.args = ...`.
 
-## Why the team file is limited
+## Team and local files
 
-The team file is committed: the agent can change it through commits you merge, and so can a
-teammate. A mount, a host env value (bare `KEY`) or an env file there would pull your files
-or secrets into the container, and an allowlist entry would let them leave. So those keys
-are refused in the team file (a `denylist` entry only takes access away, so it is allowed).
-`links` is refused there too: it links what mounts bring in, and mounts are personal.
-
-```
-pandora: .../.pandora/config.toml: mounts is not allowed in the team config: the agent can
-change this file through commits you merge, and could use it to leak your secrets or host
-files; move it to .pandora/config.local.toml (gitignored)
-```
+Both take the same keys. Put in the team file what every teammate needs, and in your local
+file what is yours: your mounts, host env values, git identity. The team file is reviewed as
+code: the agent can change it through commits you merge, and so can a teammate
+([security.md](security.md)).
 
 The local file sits next to the project, as `settings.local.json` sits next to Claude Code's
 `settings.json`. Pandora refuses it unless git ignores it and doesn't track it, so it can't
@@ -49,9 +42,10 @@ be committed by accident.
 - **`mounts`, `env`, `env_file`** are passed to Docker in file order (machine, team, local).
   For env, Docker keeps a name's last value, so local wins. A mount target given twice is
   Docker's error.
-- **`links`** are made in file order (machine, then local): for a link path given twice,
-  local wins.
-- **`git.*` and agent settings**: local wins over machine; agents' `args` from both apply.
+- **`links`** are made in file order (machine, team, local): for a link path given twice,
+  the last one wins.
+- **`git.*` and `skip_permissions`**: the last file that sets one wins. Agents' `args`,
+  `mounts` and `links` from every file apply, in file order.
 
 ## Keys
 
@@ -100,7 +94,7 @@ address it shares with an allowed one ([firewall.md](firewall.md#limits)).
 ### `env`
 
 Docker's `-e` forms. A bare `KEY` takes the value from the environment you run `pandora`
-in, and is refused in the team file.
+in.
 
 ```toml
 env = ["NODE_ENV=development", "OPENAI_API_KEY"]

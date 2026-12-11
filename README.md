@@ -12,7 +12,8 @@ It closes three holes of the usual "firewall inside a dev container" setup:
 - **The agent can't change its firewall.** The rules live in a separate container; the
   agent's container has no capabilities.
 - **The agent can't change how its container runs.** Pandora reads its config on the host,
-  and mounts, privileges and host secrets can't be set from the committed project config.
+  from your main worktree: the agent's changes to it apply only once you merge them, and no
+  config sets privileges or capabilities.
 - **The agent can't plant code that host git runs.** Your repo is never mounted: the agent
   works in its own clone, and host git never opens it.
 
@@ -124,13 +125,11 @@ Details: [cli.md](docs/cli.md).
 | File | Who writes it | May hold |
 |---|---|---|
 | `~/.config/pandora/config.toml` | you | everything |
-| `.pandora/config.toml`, committed | your team | the allowlist and denylist, and `KEY=VAL` env |
-| `.pandora/config.local.toml`, gitignored | you | everything but `base_image` and `agents` |
+| `.pandora/config.toml`, committed | your team | everything but `base_image` and `agents` |
+| `.pandora/config.local.toml`, gitignored | you | the same keys, for you only |
 | `.pandora/Dockerfile`, committed | your team | the base image, the agents, your project's build steps |
 
-Mounts, links, host env values and env files are refused in the committed `config.toml`:
-the agent can change that file through commits you merge. Details:
-[config.md](docs/config.md), [images.md](docs/images.md), [agents.md](docs/agents.md).
+Details: [config.md](docs/config.md), [images.md](docs/images.md), [agents.md](docs/agents.md).
 
 ## Common tasks
 
@@ -187,11 +186,13 @@ with, and Pandora applies your main worktree's copy as-is at every `up`, with no
 step. Review changes to it before you trust it to cage your agent:
 
 - an allowlist entry lets the agent send data to that domain;
+- a mount, a host env value (bare `KEY`) or an env file hands the agent your host files or
+  secrets;
 - `Dockerfile` changes what runs in the container, and its `RUN` steps run at build time
   **without the firewall**;
 - changes arrive through the agent's commits you merge, your other worktrees, teammates, or
-  a repo you clone. If you have the agent edit Pandora's config, review its commits before
-  merging.
+  a repo you clone: read a cloned repo's `.pandora/` before your first `up` there. If you
+  have the agent edit Pandora's config, review its commits before merging.
 
 **Review the agent's commits** as a pull request from an untrusted contributor: build
 scripts, test config, `.gitattributes`, CI files are code you will run.

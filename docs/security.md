@@ -52,9 +52,9 @@ How each hole closes:
    `--security-opt no-new-privileges`: it cannot change a rule, and nothing in it can raise
    privileges (the base images have no `sudo`). See [firewall.md](firewall.md).
 2. **Pandora's config is read on the host.** Pandora reads `.pandora/` from your main
-   worktree, never from the agent's copy. Host mounts, privileges and capabilities are never
-   configurable from `.pandora/` at all; mounts, host env values and env files are refused
-   in the committed `.pandora/config.toml`. See [config.md](config.md).
+   worktree, never from the agent's copy: an agent's change to it applies only after you
+   merge it and run `pandora up`. Privileges and capabilities are never configurable. See
+   [config.md](config.md).
 3. **Clone mode.** Your repo is never mounted. The agent works in its own clone, in a Docker
    volume; work comes back as commits you fetch through a git remote, and host git never
    opens the agent's repo. See [git.md](git.md).
@@ -79,7 +79,8 @@ worktree's `.pandora/` as-is at every `up`. A change to it can:
 - **`Dockerfile`**: run any command at build time, **without the firewall** (`RUN` steps
   have the build's network), and change what runs in the container;
 - **`config.toml`**: add domains to the allowlist, giving the agent new places to send data;
-  set env values.
+  mount your host files, pass your host env values or env files into the container, giving
+  it your secrets; change the agent's args and permissions.
 
 Changes arrive by:
 
@@ -88,7 +89,9 @@ Changes arrive by:
 - teammates' commits;
 - cloning a repo that already has `.pandora/`.
 
-Review `.pandora/` changes as you would a CI config change from an outside contributor.
+Review `.pandora/` changes as you would a CI config change from an outside contributor,
+and read a cloned repo's `.pandora/` before your first `up` in it: it is a repo's code that
+Pandora itself runs, with your host's reach.
 If you have the agent edit Pandora's config, the result reaches you only as commits:
 review them before merging.
 

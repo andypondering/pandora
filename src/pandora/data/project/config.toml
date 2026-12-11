@@ -1,4 +1,5 @@
-# Pandora container config
+# Pandora container config, committed: what every teammate needs. It takes every key
+# config.local.toml does; personal ones (mounts, host env values, git identity) go there.
 
 # Environment variables for the agent container: KEY=value entries.
 # Recommendation: keep secrets out (this file is committed).
