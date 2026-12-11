@@ -1,0 +1,234 @@
+"""The session proxy: while `pandora AGENT` runs, it serves the agent's `origin` on a unix
+socket in <state dir>/origin/, which the agent container sees at /run/pandora/.
+
+One request line per connection, from the image's `pandora-origin`:
+- `upload-pack`: the agent's fetch from the host repo; branches and tags only, protocol v0.
+- `published`: the agent pushed to its outbox; fetch `pandora` into the host's `pandora/*`.
+Anything else, including pandora-origin's empty liveness probe, just closes.
+"""
+
+import os
+import socket
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
+from pathlib import Path
+
+from pandora import HOST_GIT, Error
+from pandora.clone import REMOTE
+from pandora.project import Project
+
+SOCKET_DIR = "origin"  # in the state dir; mounted at /run/pandora/
+LOG = "session.log"  # in the state dir: failures the agent's fullscreen UI would hide
+REQUEST_MAX = 32  # bytes of the request line
+REQUEST_TIMEOUT = 10  # seconds to send it
+ACCEPT_POLL = 0.1  # seconds between checks for the session's end
+# Only branches and tags: not the stash, other remotes' refs, notes or anything else.
+HIDE_REFS = ("refs/", "!refs/heads/", "!refs/tags/")
+
+
+def socket_dir(project: Project) -> Path:
+    return project.state_dir / SOCKET_DIR
+
+
+@contextmanager
+def serving(project: Project) -> Generator[Path]:
+    """Serve the agent's origin on <state dir>/origin/<pid>.sock until the block exits.
+    WARN: binds via chdir, process-wide: enter before starting other threads."""
+    d = socket_dir(project)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    d.chmod(0o700)
+    _remove_stale(d)
+    path = d / f"{os.getpid()}.sock"
+    listener = _bind(path)
+    server = _Server(project, listener, _git_dir(project), _logger(project))
+    thread = threading.Thread(target=server.accept_loop, daemon=True)
+    thread.start()
+    try:
+        yield path
+    finally:
+        server.stopped.set()
+        thread.join()
+        listener.close()
+        path.unlink(missing_ok=True)
+
+
+def read_request(conn: socket.socket) -> str:
+    """The connection's first line, read a byte at a time (what follows is git's); "" on
+    EOF or an overlong line."""
+    line = b""
+    while len(line) <= REQUEST_MAX:
+        c = conn.recv(1)
+        if not c:
+            return ""
+        if c == b"\n":
+            return line.decode("ascii", "replace")
+        line += c
+    return ""
+
+
+def upload_pack_argv(git_dir: str) -> list[str]:
+    hide = (a for ref in HIDE_REFS for a in ("-c", f"uploadpack.hideRefs={ref}"))
+    return [*HOST_GIT, *hide, "upload-pack", "--strict", git_dir]
+
+
+def upload_pack_env(environ: Mapping[str, str]) -> dict[str, str]:
+    # WARN: with v2, upload-pack serves any object by SHA, hidden refs' too; v0 refuses.
+    return {k: v for k, v in environ.items() if k != "GIT_PROTOCOL"}
+
+
+class Fetcher:
+    """Runs fetch on trigger(), in a thread; triggers during a run coalesce into one more."""
+
+    def __init__(self, fetch: Callable[[], None]):
+        self._fetch = fetch
+        self._lock = threading.Lock()
+        self._running = False
+        self._queued = False
+
+    @property
+    def busy(self) -> bool:
+        with self._lock:
+            return self._running
+
+    def trigger(self) -> None:
+        with self._lock:
+            if self._running:
+                self._queued = True
+                return
+            self._running = True
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        while True:
+            try:
+                self._fetch()
+            finally:
+                with self._lock:
+                    if not self._queued:
+                        self._running = False
+                        return
+                    self._queued = False
+
+
+class _Server:
+    def __init__(
+        self,
+        project: Project,
+        listener: socket.socket,
+        git_dir: str,
+        log: Callable[[str], None],
+    ):
+        self.project = project
+        self.listener = listener
+        self.git_dir = git_dir
+        self.log = log
+        self.stopped = threading.Event()
+        self.fetcher = Fetcher(self.fetch_published)
+
+    def accept_loop(self) -> None:
+        self.listener.settimeout(ACCEPT_POLL)
+        while not self.stopped.is_set():
+            try:
+                conn, _ = self.listener.accept()
+            except TimeoutError:
+                continue
+            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+
+    def handle(self, conn: socket.socket) -> None:
+        with conn:
+            conn.settimeout(REQUEST_TIMEOUT)
+            try:
+                request = read_request(conn)
+            except OSError:
+                return
+            conn.setblocking(True)  # upload-pack gets the fd itself
+            if request == "upload-pack":
+                self.upload_pack(conn)
+            elif request == "published":
+                self.fetcher.trigger()
+
+    def upload_pack(self, conn: socket.socket) -> None:
+        r = subprocess.run(
+            upload_pack_argv(self.git_dir),
+            stdin=conn.fileno(), stdout=conn.fileno(), stderr=subprocess.PIPE,
+            env=upload_pack_env(os.environ), check=False,
+        )  # fmt: skip
+        if r.returncode:
+            self.log(f"upload-pack: {r.stderr.decode(errors='replace').strip()}")
+
+    def fetch_published(self) -> None:
+        # --no-write-fetch-head: a `git pull` of the user's may be reading it
+        argv = [*HOST_GIT, "-C", str(self.project.main_worktree)]
+        argv += ["fetch", "-q", "--no-write-fetch-head", REMOTE]
+        try:
+            r = subprocess.run(
+                argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                check=False,
+            )  # fmt: skip
+        except OSError as e:
+            self.log(f"git fetch {REMOTE}: {e}")
+            return
+        if r.returncode:
+            self.log(f"git fetch {REMOTE}: {r.stderr.strip()}")
+
+
+def _remove_stale(d: Path) -> None:
+    """Remove the sockets of sessions whose process is gone."""
+    for sock in d.glob("*.sock"):
+        if not sock.stem.isdigit() or not _alive(int(sock.stem)):
+            sock.unlink(missing_ok=True)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # another user's process
+        return True
+    return True
+
+
+def _bind(path: Path) -> socket.socket:
+    """A listening socket at path, mode 0600. Bound relative to its dir: sun_path holds 108
+    bytes, and the state dir's path can be longer."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    cwd = os.open(".", os.O_RDONLY)
+    try:
+        os.chdir(path.parent)
+        path.unlink(missing_ok=True)
+        s.bind(path.name)
+    finally:
+        os.fchdir(cwd)
+        os.close(cwd)
+    path.chmod(0o600)  # the dir is 0700 already: no window for others
+    s.listen()
+    return s
+
+
+def _git_dir(project: Project) -> str:
+    """The host repo's git dir: upload-pack --strict takes no work tree."""
+    r = subprocess.run(
+        [*HOST_GIT, "-C", str(project.main_worktree), "rev-parse",
+         "--path-format=absolute", "--git-common-dir"],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    if r.returncode:
+        where = project.main_worktree
+        raise Error(f"git rev-parse failed in {where}: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def _logger(project: Project) -> Callable[[str], None]:
+    path = project.state_dir / LOG
+    lock = threading.Lock()
+
+    def log(message: str) -> None:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with lock, path.open("a") as f:
+            f.write(f"{stamp} {message}\n")
+
+    return log

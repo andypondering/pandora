@@ -1,0 +1,203 @@
+"""Tests for the session proxy: socket, requests, upload-pack limits, the coalesced fetch."""
+
+import os
+import socket
+import stat
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from pandora import session
+from pandora.project import Project
+
+# Plays pandora-origin in the clone: one request line, then stdin/stdout over the socket.
+RELAY = r"""import os, socket, sys, threading
+s = socket.socket(socket.AF_UNIX)
+os.chdir(os.path.dirname(sys.argv[1]))
+s.connect(os.path.basename(sys.argv[1]))
+s.sendall(b"upload-pack\n")
+def up():
+    while data := os.read(0, 65536):
+        s.sendall(data)
+    s.shutdown(socket.SHUT_WR)
+threading.Thread(target=up, daemon=True).start()
+while data := s.recv(65536):
+    os.write(1, data)
+"""
+
+
+def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=cwd, check=check, capture_output=True, text=True,
+    )  # fmt: skip
+
+
+def wait_for(predicate, seconds: float = 10) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch) -> Project:
+    """A host repo (main, tag v1, a stash) whose state dir path is longer than sun_path."""
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    host = tmp_path / "proj"
+    host.mkdir()
+    git(host, "init", "-q", "-b", "main")
+    git(host, "commit", "-q", "--allow-empty", "-m", "one")
+    git(host, "tag", "v1")
+    (host / "f").write_text("secret\n")
+    git(host, "add", "f")
+    git(host, "stash", "-q")
+    state_dir = tmp_path / ("s" * 120) / "key"
+    return Project(main_worktree=host, here=host, key="key", state_dir=state_dir)
+
+
+def connect(path: Path) -> socket.socket:
+    s = socket.socket(socket.AF_UNIX)
+    cwd = os.open(".", os.O_RDONLY)
+    try:
+        os.chdir(path.parent)
+        s.connect(path.name)
+    finally:
+        os.fchdir(cwd)
+        os.close(cwd)
+    s.settimeout(10)
+    return s
+
+
+def clone(tmp_path: Path, sock: Path) -> Path:
+    """The agent's clone, its origin served through sock by the relay."""
+    relay = tmp_path / "relay.py"
+    relay.write_text(RELAY)
+    agent = tmp_path / "agent"
+    agent.mkdir()
+    git(agent, "init", "-q", "-b", "main")
+    git(agent, "remote", "add", "origin", "/pandora/origin")
+    git(agent, "config", "remote.origin.uploadpack", f"{sys.executable} {relay} {sock} #")
+    return agent
+
+
+def test_read_request_stops_at_the_newline():
+    a, b = socket.socketpair()
+    with a, b:
+        a.sendall(b"upload-pack\nPACK")
+        assert session.read_request(b) == "upload-pack"
+        assert b.recv(4) == b"PACK"  # left for git
+
+
+@pytest.mark.parametrize("sent", [b"", b"x" * 100])
+def test_read_request_empty_on_eof_or_overlong(sent):
+    a, b = socket.socketpair()
+    with a, b:
+        a.sendall(sent)
+        a.shutdown(socket.SHUT_WR)
+        assert session.read_request(b) == ""
+
+
+def test_socket_modes_and_removal(project):
+    with session.serving(project) as sock:
+        assert sock == project.state_dir / "origin" / f"{os.getpid()}.sock"
+        assert len(bytes(sock)) > 108  # bound relative to its dir
+        assert stat.S_ISSOCK(sock.stat().st_mode)
+        assert stat.S_IMODE(sock.stat().st_mode) == 0o600
+        assert stat.S_IMODE(sock.parent.stat().st_mode) == 0o700
+    assert not sock.exists()
+
+
+def test_stale_sockets_removed_live_kept(project):
+    d = project.state_dir / "origin"
+    d.mkdir(parents=True)
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    (d / f"{dead.pid}.sock").touch()
+    (d / f"{os.getppid()}.sock").touch()  # a live process: another session
+    with session.serving(project):
+        assert not (d / f"{dead.pid}.sock").exists()
+        assert (d / f"{os.getppid()}.sock").exists()
+
+
+@pytest.mark.parametrize("request_", [b"", b"bogus\n", b"receive-pack\n"])
+def test_other_requests_close(project, request_):
+    with session.serving(project) as sock, connect(sock) as c:
+        c.sendall(request_)
+        c.shutdown(socket.SHUT_WR)
+        assert c.recv(1) == b""
+
+
+def test_upload_pack_serves_branches_and_tags(project, tmp_path):
+    with session.serving(project) as sock:
+        agent = clone(tmp_path, sock)
+        refs = git(agent, "ls-remote", "origin").stdout.split()[1::2]
+        git(agent, "pull", "-q", "origin", "main")
+    assert refs == ["HEAD", "refs/heads/main", "refs/tags/v1"]  # no stash
+    assert git(agent, "log", "--format=%s").stdout.strip() == "one"
+
+
+def test_upload_pack_refuses_a_hidden_sha_even_asked_for_v2(
+    project, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("GIT_PROTOCOL", "version=2")  # the proxy must drop it
+    stash = git(project.main_worktree, "rev-parse", "refs/stash").stdout.strip()
+    with session.serving(project) as sock:
+        agent = clone(tmp_path, sock)
+        r = git(agent, "fetch", "origin", stash, check=False)
+    assert r.returncode != 0
+    assert git(agent, "cat-file", "-e", stash, check=False).returncode != 0
+
+
+def test_published_fetches_into_pandora_refs(project, tmp_path):
+    host = project.main_worktree
+    pushed = tmp_path / "clone"  # stands in for the clone behind the pandora remote
+    git(tmp_path, "clone", "-q", str(host), str(pushed))
+    git(pushed, "commit", "-q", "--allow-empty", "-m", "agent work")
+    git(host, "remote", "add", "pandora", str(pushed))
+    git(host, "config", "remote.pandora.fetch", "+refs/heads/*:refs/remotes/pandora/*")
+    head = git(pushed, "rev-parse", "HEAD").stdout.strip()
+
+    def fetched() -> bool:
+        r = git(host, "rev-parse", "-q", "--verify", "pandora/main", check=False)
+        return r.stdout.strip() == head
+
+    with session.serving(project) as sock:
+        with connect(sock) as c:
+            c.sendall(b"published\n")
+        assert wait_for(fetched)
+    assert not (host / ".git" / "FETCH_HEAD").exists()
+
+
+def test_published_failure_goes_to_the_log(project):
+    with session.serving(project) as sock:  # no pandora remote: the fetch fails
+        with connect(sock) as c:
+            c.sendall(b"published\n")
+        log = project.state_dir / "session.log"
+        assert wait_for(lambda: log.exists() and "pandora" in log.read_text())
+
+
+def test_fetcher_coalesces_triggers_during_a_run():
+    started, release = threading.Semaphore(0), threading.Event()
+    runs = []
+
+    def fetch():
+        runs.append(1)
+        started.release()
+        release.wait()
+
+    f = session.Fetcher(fetch)
+    f.trigger()
+    assert started.acquire(timeout=5)
+    for _ in range(3):
+        f.trigger()  # one queued run covers all three
+    release.set()
+    assert started.acquire(timeout=5)
+    assert wait_for(lambda: not f.busy)
+    assert len(runs) == 2
