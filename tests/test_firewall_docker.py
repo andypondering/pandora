@@ -145,10 +145,11 @@ def test_host_network_blocked(fw):
 
 @pytest.fixture
 def listener(tmp_path, fw_image):
-    """A container on Docker's default bridge listening on port 8080; yields its (private)
-    address."""
+    """A container on Docker's default bridge listening on ports 8080 and 8081; yields its
+    (private) address."""
     name = f"pandora-test-listener-{tmp_path.name}"
-    sh("docker", "run", "-d", "--name", name, PROBE_IMAGE, "nc", "-lk", "8080")
+    sh("docker", "run", "-d", "--name", name, PROBE_IMAGE,
+       "sh", "-c", "nc -lk 8081 & exec nc -lk 8080")  # fmt: skip
     data = json.loads(sh("docker", "inspect", name).stdout)[0]
     yield data["NetworkSettings"]["Networks"]["bridge"]["IPAddress"]
     docker.remove(name)
@@ -166,6 +167,18 @@ def fw_private(tmp_path, fw_image, listener):
 
 def test_allowlisted_private_address_reachable(fw_private, listener):
     assert reaches(fw_private.container, listener, 8080)
+    assert reaches(fw_private.container, listener, 8081)
+
+
+@pytest.fixture
+def fw_port(tmp_path, fw_image, listener):
+    """As fw, allowing only port 8080 of the listener."""
+    yield from started(tmp_path, fw_image, [f"{listener}:8080"], [])
+
+
+def test_allowlisted_port_only(fw_port, listener):
+    assert reaches(fw_port.container, listener, 8080)
+    assert not reaches(fw_port.container, listener, 8081)
 
 
 def test_blocked_packets_are_logged(fw):

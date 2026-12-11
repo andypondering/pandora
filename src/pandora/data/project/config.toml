@@ -5,8 +5,9 @@
 # Recommendation: keep secrets out (this file is committed).
 # env = ["KEY=value"]
 
-# Domains and IP addresses the agent may reach, added to the machine's and the agents' own.
-# A domain covers its subdomains.
+# Domains, IP addresses and ranges the agent may reach, added to the machine's and the
+# agents' own. A domain covers its subdomains; an address or range may name a port
+# ("192.168.1.50:11434", "[fd00::1]:443").
 # Example: allow GitHub (git over HTTPS/SSH, the API, release and raw downloads):
 # firewall.allowlist = [
 #     "github.com",

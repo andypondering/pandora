@@ -208,6 +208,37 @@ def test_allowlist_malformed_range(tmp_path, entry):
         load_text(tmp_path, f'[firewall]\nallowlist = ["{entry}"]')
 
 
+def test_allowlist_ports_on_addresses_and_ranges(tmp_path):
+    entries = ["1.2.3.4:443", "[2001:DB8::1]:11434", "10.0.0.0/8:22",
+               "[2001:db8::/32]:443", "1.2.3.4/32:80"]  # fmt: skip
+    c = load_text(tmp_path, f"[firewall]\nallowlist = {entries!r}".replace("'", '"'))
+    assert c.allowlist == (
+        "1.2.3.4:443", "[2001:db8::1]:11434", "10.0.0.0/8:22", "[2001:db8::/32]:443",
+        "1.2.3.4:80",
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("entry", "error"),
+    [
+        ("github.com:443", "a port goes with an IP address or range only"),
+        ("1.2.3.4:0", "port 0 is not 1-65535"),
+        ("1.2.3.4:65536", "port 65536 is not 1-65535"),
+        ("[1.2.3.4]:80", "not a domain name, IP address or range"),
+        ("[2001:db8::1]", "not a domain name, IP address or range"),
+        ("1.2.3.4:x", "not a domain name, IP address or range"),
+    ],
+)
+def test_allowlist_bad_port(tmp_path, entry, error):
+    with pytest.raises(Error, match=error):
+        load_text(tmp_path, f'[firewall]\nallowlist = ["{entry}"]')
+
+
+def test_denylist_takes_no_port(tmp_path):
+    with pytest.raises(Error, match="denylist entry '1.2.3.4:22': a denied entry takes no port"):
+        load_text(tmp_path, '[firewall]\ndenylist = ["1.2.3.4:22"]')
+
+
 def test_denylist_ranges(tmp_path):
     c = load_text(tmp_path, '[firewall]\ndenylist = ["203.0.113.0/24"]')
     assert c.denylist == ("203.0.113.0/24",)

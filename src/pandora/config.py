@@ -21,7 +21,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
-from pandora import HOST_GIT, Error, agents
+from pandora import HOST_GIT, Error, agents, firewall
 
 KNOWN_AGENTS = agents.names()
 
@@ -315,7 +315,10 @@ def _agent(name: str) -> str:
 
 def _firewall_entry(value: str, key: str) -> str:
     """A domain name, IP address or range, normalized (lowercase, canonical IP form; a
-    full-length prefix is its address)."""
+    full-length prefix is its address); an allowed address or range may carry a port."""
+    host, port = firewall.split_port(value)
+    if port is not None:
+        return _firewall_ported(value, host, port, key)
     if "/" in value:
         return _firewall_range(value, key)
     try:
@@ -330,6 +333,19 @@ def _firewall_entry(value: str, key: str) -> str:
 
 
 _NOT_AN_ENTRY = "not a domain name, IP address or range"
+
+
+def _firewall_ported(value: str, host: str, port: int, key: str) -> str:
+    if key == "denylist":
+        raise Error(f"{key} entry {value!r}: a denied entry takes no port")
+    if not 1 <= port <= 65535:
+        raise Error(f"{key} entry {value!r}: port {port} is not 1-65535")
+    entry = _firewall_entry(host, key)
+    if not firewall.is_net(entry):
+        raise Error(f"{key} entry {value!r}: a port goes with an IP address or range only")
+    if value.startswith("[") != (":" in entry):  # brackets for IPv6 only
+        raise Error(f"{key} entry {value!r} is {_NOT_AN_ENTRY}")
+    return firewall.with_port(entry, port)
 
 
 def _firewall_range(value: str, key: str) -> str:

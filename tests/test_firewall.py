@@ -65,6 +65,14 @@ def test_compose_denied_range_takes_out_the_addresses_and_ranges_it_covers():
     assert composed == ("10.0.0.0/7", "2001:db8::1", "github.com", "!10.0.0.0/8")
 
 
+def test_compose_denied_address_or_range_takes_out_its_port_entries():
+    composed = firewall.compose(
+        ("1.2.3.4:443", "10.1.2.3:22", "10.0.0.0/7:80", "5.6.7.8:443"), [],
+        denylist=("1.2.3.4", "10.0.0.0/8"),
+    )
+    assert composed == ("10.0.0.0/7:80", "5.6.7.8:443", "!1.2.3.4", "!10.0.0.0/8")
+
+
 def test_compose_carves_out_every_denied_address():
     # the ruleset rejects them, also when an allowed domain resolves to one
     composed = firewall.compose(
@@ -91,11 +99,12 @@ def test_compose_includes_shipped_agent_allowlist():
 
 def test_split_domains_and_addresses():
     assert firewall.split(
-        ("github.com", "1.2.3.4", "2001:db8::1", "x.example.com", "10.0.0.0/8")
+        ("github.com", "1.2.3.4", "2001:db8::1", "x.example.com", "10.0.0.0/8",
+         "1.2.3.4:443", "[2001:db8::1]:80")
     ) == (
         ("github.com", "x.example.com"),
-        ("1.2.3.4", "2001:db8::1", "10.0.0.0/8"),
-    )
+        ("1.2.3.4", "2001:db8::1", "10.0.0.0/8", "1.2.3.4:443", "[2001:db8::1]:80"),
+    )  # fmt: skip
 
 
 def ruleset() -> str:
@@ -136,6 +145,21 @@ def test_ruleset_ranges_go_to_their_own_interval_sets():
         "\tset allowed_nets_v6 {\n\t\ttype ipv6_addr\n\t\tflags interval\n"
         "\t\telements = { 2001:db8::/32 }\n\t}\n"
     ) in text
+
+
+def test_ruleset_port_entries_go_to_their_own_sets():
+    text = firewall.ruleset(
+        ["10.0.0.0/8:22", "1.2.3.4:443", "1.2.3.4:80", "[2001:db8::1]:11434"]
+    )
+    assert (
+        "\tset allowed_ports_v4 {\n\t\ttype ipv4_addr . inet_service\n\t\tflags interval\n"
+        "\t\telements = { 1.2.3.4 . 80, 1.2.3.4 . 443, 10.0.0.0/8 . 22 }\n\t}\n"
+    ) in text
+    assert (
+        "\tset allowed_ports_v6 {\n\t\ttype ipv6_addr . inet_service\n\t\tflags interval\n"
+        "\t\telements = { 2001:db8::1 . 11434 }\n\t}\n"
+    ) in text
+    assert "\tset allowed_v4 {\n\t\ttype ipv4_addr\n\t}\n" in text  # no port-less entry
 
 
 def test_ruleset_denied_addresses_and_ranges_in_interval_sets():
@@ -180,6 +204,8 @@ def test_ruleset_output_chain_order():
         "ip6 daddr @allowed_v6 accept",
         "ip daddr @allowed_nets_v4 accept",
         "ip6 daddr @allowed_nets_v6 accept",
+        "meta l4proto { tcp, udp } ip daddr . th dport @allowed_ports_v4 accept",
+        "meta l4proto { tcp, udp } ip6 daddr . th dport @allowed_ports_v6 accept",
         f'log group {firewall.LOG_GROUP} prefix "pandora blocked: "',
         reject,
     ]

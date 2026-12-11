@@ -61,6 +61,10 @@ a model server on your host) are allowed like any other
 ([firewall.md](firewall.md#the-allowlist)); to keep a wide range off your LAN, deny its
 private part (`firewall.denylist = ["192.168.0.0/16"]`).
 
+An address or range may name a port, so only that port (TCP and UDP) opens:
+`192.168.1.50:11434`, `10.0.0.0/8:22`. An IPv6 one goes in brackets: `[fd00::1]:443`,
+`[2001:db8::/32]:443`. Domains take no port.
+
 ```toml
 firewall.allowlist = [
     "github.com",
@@ -76,12 +80,12 @@ firewall.allowlist = [
 
 Entries taken out of the allowlist: from your config files' allowlists, and from installed
 agents' own. Use it to drop an entry you don't want, such as one in the team file. Same
-form as the allowlist, and a domain covers its subdomains here too: `example.com` takes
+form as the allowlist, without ports, and a domain covers its subdomains here too: `example.com` takes
 out `example.com`, `api.example.com` and the rest. A denied subdomain of an allowed domain
 gets no DNS answer, while the rest of that domain stays allowed: `github.com` allowed and
 `docs.github.com` denied still allows `github.com` and `www.github.com`. A denied address or
-range is rejected by the firewall, even inside an allowed range or when an allowed domain
-resolves to it. A domain entry that matches nothing is ignored. `pandora config` lists it.
+range is rejected by the firewall on every port, even inside an allowed range or when an
+allowed domain resolves to it. A domain entry that matches nothing is ignored. `pandora config` lists it.
 
 ```toml
 # .pandora/config.local.toml

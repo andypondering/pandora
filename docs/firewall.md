@@ -22,13 +22,13 @@ firewall.allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
 firewall.denylist = ["registry.npmjs.org"]
 ```
 
-**Allow a model server on your host or LAN.** List its address (a range works too). Your
+**Allow a model server on your host or LAN.** List its address and port. Your
 Docker host is the default bridge's gateway, `172.17.0.1` unless your Docker config changes
 it (`docker network inspect bridge`). The server must listen on that address, not only on
 `127.0.0.1` (Ollama: `OLLAMA_HOST=0.0.0.0`):
 
 ```toml
-firewall.allowlist = ["172.17.0.1", "192.168.1.50"]
+firewall.allowlist = ["172.17.0.1:11434", "192.168.1.50:8000"]
 ```
 
 **See what was blocked.**
@@ -85,6 +85,8 @@ Pandora builds one `table inet pandora` (IPv4 and IPv6 together):
   - accept the allowed addresses (the `allowed_v4` and `allowed_v6` sets: the allowlist's
     addresses and dnsmasq's answers) and ranges (`allowed_nets_v4`, `allowed_nets_v6`), on
     any port;
+  - accept TCP and UDP to the allowlist's entries with a port, on that port only
+    (`allowed_ports_v4`, `allowed_ports_v6`: address or range, then port);
   - log, then reject everything else (`admin-prohibited`, so the agent's tools fail fast
     instead of timing out).
 - **input**, policy drop: loopback and replies only.
@@ -103,7 +105,9 @@ The firewall's allowlist is the union of:
 less every `firewall.denylist` entry from any of the config files. A denied entry wins
 over every allowlist, whatever the file; nothing allows it again.
 
-Entries are domain names, IP addresses or ranges (`203.0.113.0/24`, `2001:db8::/32`).
+Entries are domain names, IP addresses or ranges (`203.0.113.0/24`, `2001:db8::/32`). An
+allowed address or range may name a port, TCP and UDP: `192.168.1.50:11434`,
+`[fd00::1]:443`, `10.0.0.0/8:22`; without one, every port is open.
 Addresses and ranges go into the ruleset as is, private and local ones too: what you list
 is reachable, whatever its range, and `0.0.0.0/0` includes your host and LAN. Nothing
 unlisted is: your host, LAN and other containers stay out of reach until you allowlist
@@ -160,7 +164,8 @@ agent command restart the agent too.
 
 - **IP filtering**: a domain on a shared CDN opens every other site on the same addresses,
   once the agent has looked the domain up.
-- **All ports**: an allowed address is open on every port.
+- **All ports for domains**: an allowed domain's addresses are open on every port. An address
+  or range is too, unless its entry names a port.
 - **DNS carries data out to allowlisted domains**: queries for names under an allowlisted
   domain reach its nameservers (`<data>.example.com`). Other names never leave.
 - **Upstream nameservers change only at a start**: if the host's DNS changes (a VPN, another

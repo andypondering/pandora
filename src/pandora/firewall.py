@@ -58,7 +58,7 @@ def compose(
     denied = tuple(dict.fromkeys(denylist))
     kept = [e for e in dict.fromkeys(entries) if not any(_covers(d, e) for d in denied)]
     # never d itself; every denied address: the ruleset rejects it, whatever resolves to it
-    carved = [d for d in denied if _is_net(d) or any(_covers(k, d) for k in kept)]
+    carved = [d for d in denied if is_net(d) or any(_covers(k, d) for k in kept)]
     return (*kept, *(CARVE_OUT + d for d in carved))
 
 
@@ -69,17 +69,35 @@ CARVE_OUT = "!"
 
 def _covers(entry: str, name: str) -> bool:
     """Whether an allow- or denylist entry covers name: itself, a subdomain of a domain, or
-    an address or range inside a range."""
+    an address or range inside a range; an entry with no port covers name's every port."""
     if entry == name:
         return True
-    if _is_net(entry) and _is_net(name):
+    entry, name = split_port(entry)[0], split_port(name)[0]
+    if is_net(entry) and is_net(name):
         inner, outer = ipaddress.ip_network(name), ipaddress.ip_network(entry)
         return (
             inner.version == outer.version
             and inner.prefixlen >= outer.prefixlen
             and inner.supernet(new_prefix=outer.prefixlen) == outer
         )  # subnet_of, which the type checker refuses on a v4|v6 union
-    return not _is_net(entry) and not _is_net(name) and name.endswith("." + entry)
+    return not is_net(entry) and not is_net(name) and name.endswith("." + entry)
+
+
+def split_port(entry: str) -> tuple[str, int | None]:
+    """(address or range, port) of an `ADDR:PORT` or `[V6]:PORT` entry; (entry, None) for
+    one with no port. Neither part is checked."""
+    m = _PORTED.fullmatch(entry)
+    if not m:
+        return entry, None
+    return m["v6"] or m["v4"], int(m["port"])
+
+
+def with_port(net: str, port: int) -> str:
+    return f"[{net}]:{port}" if ":" in net else f"{net}:{port}"
+
+
+# a bare IPv6 address has colons of its own: with a port it goes in brackets
+_PORTED = re.compile(r"(?:\[(?P<v6>[^]]+)\]|(?P<v4>[^:[\]]+)):(?P<port>\d+)")
 
 
 def split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -99,7 +117,7 @@ def _split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     domains: list[str] = []
     nets: list[str] = []
     for e in entries:
-        (nets if _is_net(e) else domains).append(e)
+        (nets if is_net(e) else domains).append(e)
     return tuple(domains), tuple(nets)
 
 
@@ -166,9 +184,12 @@ def ruleset(addresses: Iterable[str], denied: Iterable[str] = ()) -> str:
     dnsmasq adds its answers) less denied (addresses and ranges); upstream DNS, for dnsmasq
     only, goes to the sets dns_v4/dns_v6, which the entrypoint fills from UPSTREAM in the
     same transaction."""
-    addresses = list(addresses)
-    v4, v6 = _by_version(a for a in addresses if _is_ip(a))
-    nets_v4, nets_v6 = _nets_by_version(a for a in addresses if not _is_ip(a))
+    plain, ported = [], []
+    for a in addresses:
+        (plain if split_port(a)[1] is None else ported).append(a)
+    v4, v6 = _by_version(a for a in plain if _is_ip(a))
+    nets_v4, nets_v6 = _nets_by_version(a for a in plain if not _is_ip(a))
+    ports_v4, ports_v6 = _ported_by_version(ported)
     denied_v4, denied_v6 = _nets_by_version(denied)
     replies = "ct state established,related accept"
     output = [
@@ -188,6 +209,9 @@ def ruleset(addresses: Iterable[str], denied: Iterable[str] = ()) -> str:
         "ip6 daddr @allowed_v6 accept",
         "ip daddr @allowed_nets_v4 accept",
         "ip6 daddr @allowed_nets_v6 accept",
+        # th: the transport header's port, for either protocol
+        "meta l4proto { tcp, udp } ip daddr . th dport @allowed_ports_v4 accept",
+        "meta l4proto { tcp, udp } ip6 daddr . th dport @allowed_ports_v6 accept",
         f'log group {LOG_GROUP} prefix "pandora blocked: "',
         REJECT,
     ]
@@ -199,6 +223,8 @@ def ruleset(addresses: Iterable[str], denied: Iterable[str] = ()) -> str:
             _set("allowed_v6", "ipv6_addr", v6),
             _set("allowed_nets_v4", "ipv4_addr", nets_v4, interval=True),
             _set("allowed_nets_v6", "ipv6_addr", nets_v6, interval=True),
+            _set("allowed_ports_v4", "ipv4_addr . inet_service", ports_v4, interval=True),
+            _set("allowed_ports_v6", "ipv6_addr . inet_service", ports_v6, interval=True),
             _set("denied_v4", "ipv4_addr", denied_v4, interval=True),
             _set("denied_v6", "ipv6_addr", denied_v6, interval=True),
             _set("dns_v4", "ipv4_addr", []),
@@ -339,10 +365,10 @@ def _is_ip(entry: str) -> bool:
     return True
 
 
-def _is_net(entry: str) -> bool:
-    """Whether entry is an address or range (not a domain)."""
+def is_net(entry: str) -> bool:
+    """Whether entry is an address or range, with or without a port (not a domain)."""
     try:
-        ipaddress.ip_network(entry)
+        ipaddress.ip_network(split_port(entry)[0])
     except ValueError:
         return False
     return True
@@ -354,6 +380,19 @@ def _nets_by_version(nets: Iterable[str]) -> tuple[list[str], list[str]]:
     text = [
         (n.version, str(n.network_address if n.prefixlen == n.max_prefixlen else n))
         for n in found
+    ]
+    return [t for v, t in text if v == 4], [t for v, t in text if v == 6]
+
+
+def _ported_by_version(entries: Iterable[str]) -> tuple[list[str], list[str]]:
+    """(v4, v6) nft elements `net . port` of port entries, sorted, unique."""
+    found = sorted(
+        {(ipaddress.ip_network(net), port) for net, port in map(split_port, entries)},
+        key=lambda np: (np[0].version, np[0], np[1]),
+    )
+    text = [
+        (n.version, f"{n.network_address if n.prefixlen == n.max_prefixlen else n} . {p}")
+        for n, p in found
     ]
     return [t for v, t in text if v == 4], [t for v, t in text if v == 6]
 
