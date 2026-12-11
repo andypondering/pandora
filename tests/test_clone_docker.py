@@ -47,6 +47,10 @@ def project(tmp_path, monkeypatch, project_image):
     """A host repo with its volume, image tag and running agent container; removed after."""
     monkeypatch.setenv("PATH", f"{ROOT}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    # Host git in these tests must not depend on the user's global or system config.
+    (tmp_path / "test.gitconfig").touch()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "test.gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     host = tmp_path / "proj"
     host.mkdir()
     git(host, "init", "-q", "-b", "main")

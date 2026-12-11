@@ -232,6 +232,11 @@ def agent_env(env, tmp_path, monkeypatch):
     (host, project, the agent's clone)."""
     host, _ = env
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    # The agent's git reads only Pandora's gitconfig: a user's global core.hooksPath would
+    # skip the outbox's post-receive. Host git (HOST_GIT) overrides hooksPath anyway.
+    (tmp_path / "agent.gitconfig").touch()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "agent.gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     origin = tmp_path / "bin" / "pandora-origin"
     origin.write_text(FAKE_ORIGIN)
     origin.chmod(0o755)
