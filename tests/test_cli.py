@@ -322,7 +322,7 @@ def test_build(replaced, monkeypatch, argv, no_cache):
 
 def test_config_text():
     cfg = config.Config(
-        agents=("fake",), allowlist=("github.com",), denylist=("x.example",),
+        init_agents=("fake",), allowlist=("github.com",), denylist=("x.example",),
         mounts=("type=bind,src=/a,dst=/a",),
         env=("A=1", "HOST"), git_name="Me",
         links=(("/a/rc", "/home/agent/.rc"),),
@@ -337,6 +337,8 @@ def test_config_text():
     assert f"agent container: {PROJECT.container}" in lines
     assert f"firewall container: {PROJECT.firewall}" in lines
     assert "installed agents: fake" in lines
+    assert "init.base_image: pandora:1" in lines
+    assert "init.agents: fake" in lines
     assert "fake: skip_permissions = true" in lines
     assert "fake: args = --settings '/a b.json'" in lines
     assert "git: Me <from host git>" in lines
@@ -399,7 +401,7 @@ def test_init_writes_every_file(fresh):
     assert (pandora / "config.local.toml").read_text() == config.local_template()
     assert (pandora / ".gitignore").read_text() == "config.local.toml\n"
     assert said == [
-        f"wrote Pandora's machine config {machine} (base_image and agents for init)",
+        f"wrote Pandora's machine config {machine} ([init]: a new project's base image and agents)",
         *(f"wrote {pandora / n}"
           for n in ("Dockerfile", "config.toml", "config.local.toml", ".gitignore")),
     ]  # fmt: skip
@@ -411,12 +413,12 @@ def test_init_result_loads(fresh):
     assert config.load(main, env) == config.Config()  # the local file is gitignored
 
 
-def test_init_uses_machine_base_image_and_agents(fresh):
+def test_init_uses_machine_init_table(fresh):
     main, env = fresh
     machine = Path(env["PANDORA_CONFIG_DIR"])
     machine.mkdir()
     (machine / "config.toml").write_text(
-        'base_image = "pandora:1-arch"\nagents = ["agy"]'
+        '[init]\nbase_image = "pandora:1-arch"\nagents = ["agy"]'
     )
     said = run_init(main, env)
     text = (main / ".pandora" / "Dockerfile").read_text()

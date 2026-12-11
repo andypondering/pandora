@@ -41,11 +41,11 @@ so project build steps install as root; containers run as `agent`. For system pa
 To use Arch for new projects, set it in your machine config before `pandora init`:
 
 ```toml
-base_image = "pandora:1-arch"
+init.base_image = "pandora:1-arch"
 ```
 
-For an existing project, edit the `FROM` line of `.pandora/Dockerfile`. `base_image` may
-also name your own image built `FROM pandora:1`.
+For an existing project, edit the `FROM` line of `.pandora/Dockerfile`. `init.base_image`
+may also name your own image built `FROM pandora:1`.
 
 ## The project image
 

@@ -2,7 +2,7 @@
 
 Machine: `config.toml` in Pandora's config dir; every key.
 Team `.pandora/config.toml` (committed) and local `.pandora/config.local.toml`
-(gitignored, checked): every key but base_image and agents.
+(gitignored, checked): every key but [init], which only `init` reads.
 `links` entries are "target:link" paths in the agent container; `~` is the agent's home.
 An agent's own `mounts` and `links` (`claude.mounts`) join the top-level ones when it is
 installed.
@@ -31,8 +31,7 @@ LOCAL_FILE = Path(".pandora/config.local.toml")
 T = TypeVar("T")
 Kind = Literal["machine", "team", "local"]
 
-_MACHINE_ONLY = {"base_image", "agents"}  # only init reads them
-_LOCAL_KEYS = {"firewall", "mounts", "links", "env", "env_file", "git"}  # + agents
+_PROJECT_KEYS = {"firewall", "mounts", "links", "env", "env_file", "git"}  # + agents
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
@@ -49,8 +48,8 @@ class AgentSettings:
 
 @dataclass(frozen=True)
 class Config:
-    base_image: str = "pandora:1"
-    agents: tuple[str, ...] = ()  # the default `init` writes to a new project
+    init_base_image: str = "pandora:1"  # what `init` writes to a new project's Dockerfile
+    init_agents: tuple[str, ...] = ()
     allowlist: tuple[str, ...] = ()
     denylist: tuple[str, ...] = ()  # taken out of every allowlist, agents' included
     mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
@@ -218,15 +217,19 @@ def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T
 def _parse(
     data: dict[str, Any], kind: Kind, env: Mapping[str, str], main_worktree: Path
 ) -> Config:
-    _check_top_keys(data, kind)
+    _check_top_keys(data, kind, config_dir(env) / "config.toml")
     git = _git(_table(data, "git"))
+    init = _table(data, "init")
+    _check_keys(init, {"base_image", "agents"}, "init.")
 
     def path(value: str, what: str) -> Path:
         return main_worktree / _expand(value, env, what)  # an absolute path wins
 
     return Config(
-        base_image=_base_image(data.get("base_image", "pandora:1")),
-        agents=tuple(_agent(a) for a in _str_list(data.get("agents", []), "agents")),
+        init_base_image=_base_image(init.get("base_image", "pandora:1")),
+        init_agents=tuple(
+            _agent(a) for a in _str_list(init.get("agents", []), "init.agents")
+        ),
         allowlist=_firewall_list(data, "allowlist"),
         denylist=_firewall_list(data, "denylist"),
         mounts=tuple(
@@ -246,12 +249,19 @@ def _parse(
     )
 
 
-def _check_top_keys(data: dict[str, Any], kind: Kind) -> None:
-    local = _LOCAL_KEYS | set(KNOWN_AGENTS)
+def _check_top_keys(data: dict[str, Any], kind: Kind, machine: Path) -> None:
+    allowed = _PROJECT_KEYS | set(KNOWN_AGENTS)
     for key in data:
-        if key in _MACHINE_ONLY and kind != "machine":
-            raise Error(f"{key} is read only from Pandora's machine config.toml")
-        if key not in local | _MACHINE_ONLY:
+        if key == "init" and kind == "machine":
+            continue
+        if key == "init":
+            raise Error(
+                f"[init] is read only from Pandora's machine config {machine}: it sets "
+                "the base image and agents `pandora init` writes to a new project's "
+                ".pandora/Dockerfile; move it there, and change this project's image "
+                "and agents in its .pandora/Dockerfile"
+            )
+        if key not in allowed:
             raise Error(f"unknown key {key}")
 
 
@@ -291,7 +301,7 @@ def _str_list(value: Any, key: str) -> list[str]:
 
 def _base_image(value: Any) -> str:
     if not isinstance(value, str) or not value:
-        raise Error("base_image must be a non-empty string")
+        raise Error("init.base_image must be a non-empty string")
     return value
 
 

@@ -93,8 +93,8 @@ def test_missing_file_gives_defaults(tmp_path, kind):
 def test_empty_file_gives_defaults(tmp_path):
     c = load_text(tmp_path, "")
     assert c == Config()
-    assert c.base_image == "pandora:1"
-    assert c.agents == ()
+    assert c.init_base_image == "pandora:1"
+    assert c.init_agents == ()
 
 
 def test_skip_permissions_defaults_to_true():
@@ -152,11 +152,12 @@ def test_full_machine_config(tmp_path):
     c = load_text(
         tmp_path,
         """
-base_image = "pandora:1"
-agents = ["fake"]
 mounts = ["type=bind,src=~/my,dst=/opt/my,readonly", "type=volume,src=v,dst=/v"]
 env = ["FOO=bar", "HOST_ONLY"]
 env_file = ["~/a.env"]
+[init]
+base_image = "pandora:1"
+agents = ["fake"]
 [firewall]
 allowlist = ["Example.com", "pypi.org"]
 [git]
@@ -166,7 +167,7 @@ email = "a@b.c"
 skip_permissions = false
 """,
     )
-    assert c.base_image == "pandora:1"
+    assert c.init_base_image == "pandora:1"
     assert c.allowlist == ("example.com", "pypi.org")
     assert c.mounts == (
         "type=bind,src=/home/u/my,dst=/opt/my,readonly",
@@ -176,7 +177,7 @@ skip_permissions = false
     assert c.env_file == (Path("/home/u/a.env"),)
     assert c.git_name == "Agent"
     assert c.git_email == "a@b.c"
-    assert c.agents == ("fake",)
+    assert c.init_agents == ("fake",)
     assert c.agent_settings("fake").skip_permissions is False
 
 
@@ -269,14 +270,18 @@ def test_env_file_relative_to_main_worktree(tmp_path):
 @pytest.mark.parametrize(
     "text, words",
     [
-        ("agents = [", "config.toml"),
+        ("env = [", "config.toml"),
         ("nope = 1", "nope"),
         ("[firewall]\nnope = 1", "firewall.nope"),
         ("[fake]\nnope = 1", "fake.nope"),
-        ("base_image = 1", "base_image"),
-        ('base_image = ""', "base_image"),
-        ('agents = "fake"', "agents"),
-        ('agents = ["nope"]', "nope"),
+        ("init = 1", "init"),
+        ("[init]\nnope = 1", "init.nope"),
+        ("[init]\nbase_image = 1", "init.base_image"),
+        ('[init]\nbase_image = ""', "init.base_image"),
+        ('[init]\nagents = "fake"', "init.agents"),
+        ('[init]\nagents = ["nope"]', "nope"),
+        ('base_image = "x"', "unknown key base_image"),
+        ("agents = []", "unknown key agents"),
         ("[firewall]\nallowlist = [1]", "allowlist"),
         ('[firewall]\nallowlist = ["https://x.com"]', "https://x.com"),
         ('[firewall]\nallowlist = ["localhost"]', "localhost"),
@@ -337,9 +342,12 @@ def test_team_values(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["team", "local"])
-@pytest.mark.parametrize("text", ["agents = []", "base_image = 'x'"])
-def test_only_the_machine_config_sets_base_image_and_agents(tmp_path, kind, text):
-    assert "machine config" in refused(tmp_path, text, kind)
+@pytest.mark.parametrize("text", ["[init]\nagents = []", "init.base_image = 'x'"])
+def test_only_the_machine_config_sets_init(tmp_path, kind, text):
+    msg = refused(tmp_path, text, kind)
+    assert "[init] is read only from Pandora's machine config" in msg
+    assert str(config.config_dir(ENV) / "config.toml") in msg
+    assert ".pandora/Dockerfile" in msg  # where an existing project's choice lives
 
 
 @pytest.mark.parametrize("kind", ["team", "local"])
@@ -379,8 +387,8 @@ skip_permissions = false
 
 def test_merge_in_order_machine_team_local():
     machine = Config(
-        base_image="img",
-        agents=("fake",),
+        init_base_image="img",
+        init_agents=("fake",),
         allowlist=("a.com", "b.com"),
         mounts=("m",),
         links=(("/m", "/home/agent/f"),),
@@ -403,8 +411,8 @@ def test_merge_in_order_machine_team_local():
     )
     merged = merge(machine, team, local)
     assert merged == Config(
-        base_image="img",
-        agents=("fake",),
+        init_base_image="img",
+        init_agents=("fake",),
         allowlist=("a.com", "b.com", "c.com", "d.com"),
         denylist=("x.com", "y.com"),
         mounts=("m", "l"),
@@ -666,7 +674,7 @@ def test_machine_template_loads_as_defaults(tmp_path):
 
 
 def test_machine_template_lists_valid_agents():
-    assert '# agents = ["fake"]\nagents = []\n' in config.machine_template()
+    assert '# init.agents = ["fake"]\ninit.agents = []\n' in config.machine_template()
 
 
 def test_local_template_loads_as_empty(tmp_path):
@@ -676,6 +684,7 @@ def test_local_template_loads_as_empty(tmp_path):
 def test_local_template_has_no_machine_only_key():
     assert "base_image" not in config.local_template()
     assert "agents =" not in config.local_template()
+    assert "[init]" not in config.local_template()
 
 
 @pytest.mark.parametrize("kind", ["machine", "local"])

@@ -6,7 +6,7 @@ agent: [agents.md](../agents.md).
 ## Enabling agy
 
 Uncomment its line in `.pandora/Dockerfile` (`pandora init` already did if your machine
-config's `agents` names `agy`), then run `pandora up`:
+config's `init.agents` names `agy`), then run `pandora up`:
 
 ```dockerfile
 RUN pandora-install-agent agy:latest

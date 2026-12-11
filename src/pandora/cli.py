@@ -184,15 +184,16 @@ def init_files(
     main_worktree: Path, env: Mapping[str, str], say: Callable[[str], None]
 ) -> None:
     """Write each missing config file, the machine's first: it holds the Dockerfile's
-    base_image and agents. Says what it wrote and skipped."""
+    [init]: the Dockerfile's base image and agents. Says what it wrote and skipped."""
     machine = config.config_dir(env) / "config.toml"
     if not machine.exists():
         _write(machine, config.machine_template())
         say(
-            f"wrote Pandora's machine config {machine} (base_image and agents for init)"
+            f"wrote Pandora's machine config {machine} "
+            "([init]: a new project's base image and agents)"
         )
     cfg = config.load_file(machine, "machine", env, main_worktree)
-    dockerfile = images.project_dockerfile(cfg.base_image, cfg.agents)
+    dockerfile = images.project_dockerfile(cfg.init_base_image, cfg.init_agents)
     pandora = main_worktree / ".pandora"
     for name, text in (
         ("Dockerfile", dockerfile),
@@ -306,8 +307,8 @@ def config_text(
         f"firewall container: {p.firewall}",
         f"image: {p.image}",
         f"clone: volume {p.volume} at {p.workspace}",
-        f"base_image (for init): {cfg.base_image}",
-        f"agents (for init): {' '.join(cfg.agents) or '-'}",
+        f"init.base_image: {cfg.init_base_image}",
+        f"init.agents: {' '.join(cfg.init_agents) or '-'}",
         "installed agents: "
         + (" ".join(names) if installed is not None
            else "unknown (the project image is not built)"),
