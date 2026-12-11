@@ -23,6 +23,7 @@ RUN pacman -Syu --noconfirm --needed \
     nano \
     poppler \
     procps-ng \
+    socat \
     tzdata \
     unzip \
     vim \
@@ -34,5 +35,5 @@ RUN groupadd -g 1000 agent && useradd -m -u 1000 -g agent -s /bin/bash agent \
 
 ENV SHELL=/bin/bash EDITOR=vim VISUAL=vim
 
-COPY --chmod=755 bin/pandora-install-agent /usr/local/bin/
+COPY --chmod=755 bin/pandora-install-agent bin/pandora-origin /usr/local/bin/
 COPY agents/ /opt/pandora/agents/
