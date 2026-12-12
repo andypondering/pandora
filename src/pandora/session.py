@@ -161,11 +161,13 @@ class _Server:
         if r.returncode:
             error = r.stderr.decode(errors="replace").strip()
             activity.write(self.project, "agent fetch", f"failed: {error}")
+        else:
+            activity.write(self.project, "agent fetch", "served")
 
     def fetch_published(self) -> None:
         # --no-write-fetch-head: a `git pull` of the user's may be reading it
         argv = [*HOST_GIT, "-C", str(self.project.main_worktree)]
-        argv += ["fetch", "-q", "--no-write-fetch-head", REMOTE]
+        argv += ["fetch", "--porcelain", "--no-write-fetch-head", REMOTE]  # not -q: hides it
         try:
             r = subprocess.run(
                 argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
@@ -176,6 +178,16 @@ class _Server:
             return
         if r.returncode:
             activity.write(self.project, "agent push", f"fetch failed: {r.stderr.strip()}")
+            return
+        for update in fetched_updates(r.stdout) or ["nothing new"]:
+            activity.write(self.project, "agent push", f"fetched {REMOTE}: {update}")
+
+
+def fetched_updates(porcelain: str) -> list[str]:
+    """`git fetch --porcelain` output as `<ref> <old>..<new>` lines."""
+    # each line: a one-character flag (maybe a space), old, new, ref
+    fields = (ln[2:].split(" ", 2) for ln in porcelain.splitlines() if ln)
+    return [f"{ref} {old}..{new}" for old, new, ref in fields]
 
 
 def _remove_stale(d: Path) -> None:

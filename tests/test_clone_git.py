@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from pandora import Error, session
+from pandora import Error, activity, session
 from pandora.clone import add_remote, seed
 from pandora.project import Project, locate
 
@@ -300,6 +300,7 @@ def test_fetch_agent_work_through_running_container(env, tmp_path):
     git(host, "fetch", "-q", "pandora")
     assert git(host, "log", "-1", "--format=%s", "pandora/main") == "agent"
     assert "exec" in docker_log(tmp_path)
+    assert last_logged(host) == "git fetch pandora: started"
 
 
 def test_fetch_with_agent_stopped_uses_throwaway_container(env, tmp_path):
@@ -322,6 +323,12 @@ def test_push_refreshes_origin_only(env):
     git(host, "push", "-q", "pandora")
     assert git(clone, "log", "-1", "--format=%s", "origin/main") == "host"
     assert git(clone, "rev-parse", "main") == agent_head
+    assert last_logged(host) == "git push pandora: started"
+
+
+def last_logged(host: Path) -> str | None:
+    lines = activity.read(locate(host).state_dir)
+    return lines[-1][20:] if lines else None
 
 
 def helper_fails(host: Path) -> str:
@@ -355,4 +362,6 @@ def test_helper_refuses_another_projects_key(env, tmp_path):
     seeded(host)
     other = "pandora::other-" + "0" * 64
     git(host, "config", "remote.pandora.url", other)
+    before = activity.read(locate(host).state_dir)
     assert "not this project's remote" in helper_fails(host)
+    assert activity.read(locate(host).state_dir) == before

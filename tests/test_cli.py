@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from pandora import (
-    Error, __version__, agents, cli, config, containers, docker, project, session,
+    Error, __version__, activity, agents, cli, config, containers, docker, project, session,
 )
 from pandora.agents import Agent
 from pandora.cli import main
@@ -61,7 +61,17 @@ class Tty(io.StringIO):
 
 
 @pytest.fixture
-def calls(monkeypatch) -> list[tuple]:
+def logged(monkeypatch) -> list[tuple[str, str]]:
+    """Each activity log write: (source, message)."""
+    writes: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        activity, "write", lambda p, source, message: writes.append((source, message))
+    )
+    return writes
+
+
+@pytest.fixture
+def calls(monkeypatch, logged) -> list[tuple]:
     """Each up/down call with its arguments; the config is a stand-in."""
     recorded: list[tuple] = []
     monkeypatch.setattr(project, "locate", lambda cwd: PROJECT)
@@ -96,11 +106,12 @@ def no_tty(monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
 
 
-def test_up_with_flags_and_progress_on_stderr(calls, no_tty, capsys):
+def test_up_with_flags_and_progress_on_stderr_and_logged(calls, logged, no_tty, capsys):
     assert main(["up", "--recreate", "--force"]) == 0
     assert calls == [("up", PROJECT, "CONFIG", True, True)]
     out, err = capsys.readouterr()
     assert out == "" and "progress" in err
+    assert logged == [("up", "progress")]
 
 
 def test_down_with_volumes(calls, no_tty):
@@ -256,14 +267,15 @@ def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkey
     ]]  # fmt: skip
 
 
-def test_agent_command_exits_with_the_agents_code(agent_run, monkeypatch):
+def test_agent_command_exits_with_the_agents_code(agent_run, logged, monkeypatch):
     monkeypatch.setattr("sys.stdin", Tty("y\n"))
     agent_run.exit_code = 3
     assert main(["fake"]) == 3
+    assert logged == [("fake", "session started"), ("fake", "session ended (exit 3)")]
 
 
 def test_agent_command_ends_the_session_when_the_child_fails(
-    agent_run, calls, monkeypatch
+    agent_run, calls, logged, monkeypatch
 ):
     def boom(argv):
         raise Error("cannot run docker")
@@ -272,6 +284,7 @@ def test_agent_command_ends_the_session_when_the_child_fails(
     monkeypatch.setattr(docker, "run_child", boom)
     assert main(["fake"]) == 1
     assert calls[-1] == ("served", PROJECT)
+    assert logged[-1] == ("fake", "session failed: cannot run docker")
 
 
 @pytest.mark.parametrize("argv", [["-e", "A=1", "up"], ["--env-file", "f", "stop"]])

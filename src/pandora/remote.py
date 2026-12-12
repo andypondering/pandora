@@ -13,9 +13,11 @@ import sys
 from pathlib import Path
 from typing import BinaryIO
 
-from pandora import Error
+from pandora import Error, activity
 from pandora.clone import SERVICES, check_key, transport
 from pandora.project import locate
+
+VERBS = {"git-upload-pack": "git fetch pandora", "git-receive-pack": "git push pandora"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,6 +33,8 @@ def main(argv: list[str] | None = None) -> int:
         if service is None:
             return 0
         argv_ = build(project, service)
+        # the outcome is git's to print: the exec below leaves no one to log it
+        activity.write(project, VERBS[service], "started")
     except Error as e:
         print(f"git-remote-pandora: {e}", file=sys.stderr)
         return 1

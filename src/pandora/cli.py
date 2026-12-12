@@ -18,6 +18,7 @@ from typing import TextIO
 from pandora import (
     Error,
     __version__,
+    activity,
     agents,
     config,
     containers,
@@ -198,6 +199,16 @@ def _say(message: str) -> None:
     print(message, file=sys.stderr)
 
 
+def _logged_say(p: project.Project, source: str) -> Callable[[str], None]:
+    """_say that also writes each message to p's activity log, as source's."""
+
+    def say(message: str) -> None:
+        _say(message)
+        activity.write(p, source, message)
+
+    return say
+
+
 def _ask(args: argparse.Namespace) -> Callable[[str], bool]:
     return asker(force=args.force, stdin=sys.stdin, stderr=sys.stderr)
 
@@ -243,22 +254,23 @@ def _write(path: Path, text: str) -> None:
 def _up(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
     cfg = config.load(p.main_worktree, os.environ)
-    containers.up(p, cfg, recreate=args.recreate, ask=_ask(args), say=_say)
+    say = _logged_say(p, "up")
+    containers.up(p, cfg, recreate=args.recreate, ask=_ask(args), say=say)
 
 
 def _down(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    containers.down(p, volumes=args.volumes, ask=_ask(args), say=_say)
+    containers.down(p, volumes=args.volumes, ask=_ask(args), say=_logged_say(p, "down"))
 
 
 def _start(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    containers.start(p, say=_say)
+    containers.start(p, say=_logged_say(p, "start"))
 
 
 def _stop(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    containers.stop(p, say=_say)
+    containers.stop(p, say=_logged_say(p, "stop"))
 
 
 def _restart(args: argparse.Namespace) -> None:
@@ -269,7 +281,7 @@ def _restart(args: argparse.Namespace) -> None:
 def _agent(args: argparse.Namespace) -> int:
     p = project.locate(Path.cwd())
     cfg = config.load(p.main_worktree, os.environ)
-    containers.ensure_running(p, cfg, say=_say)
+    containers.ensure_running(p, cfg, say=_logged_say(p, args.agent))
     containers.check_installed(p, args.agent)
     agent = agents.load(args.agent)
     argv = containers.agent_exec_argv(
@@ -277,8 +289,15 @@ def _agent(args: argparse.Namespace) -> int:
         env=args.env, env_files=args.env_file,
     )  # fmt: skip
     # a child, not exec: Pandora serves the agent's origin while it runs
-    with session.serving(p):
-        return docker.run_child(argv)
+    activity.write(p, args.agent, "session started")
+    try:
+        with session.serving(p):
+            code = docker.run_child(argv)
+    except Error as e:
+        activity.write(p, args.agent, f"session failed: {e}")
+        raise
+    activity.write(p, args.agent, f"session ended (exit {code})")
+    return code
 
 
 def _exec(args: argparse.Namespace) -> None:
@@ -327,7 +346,7 @@ def _table(lines: list[tuple[str, ...]]) -> str:
 def _fw_reload(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
     cfg = config.load(p.main_worktree, os.environ)
-    containers.reload_firewall(p, cfg, say=_say)
+    containers.reload_firewall(p, cfg, say=_logged_say(p, "fw reload"))
 
 
 def _logs(args: argparse.Namespace) -> None:

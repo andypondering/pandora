@@ -141,6 +141,7 @@ def test_upload_pack_serves_branches_and_tags(project, tmp_path):
         git(agent, "pull", "-q", "origin", "main")
     assert refs == ["HEAD", "refs/heads/main", "refs/tags/v1"]  # no stash
     assert git(agent, "log", "--format=%s").stdout.strip() == "one"
+    assert logged(project) == ["agent fetch: served"] * 2
 
 
 def test_upload_pack_refuses_a_hidden_sha_even_asked_for_v2(
@@ -172,6 +173,8 @@ def test_published_fetches_into_pandora_refs(project, tmp_path):
         with connect(sock) as c:
             c.sendall(b"published\n")
         assert wait_for(fetched)
+        update = f"agent push: fetched pandora: refs/remotes/pandora/main {'0' * 40}..{head}"
+        assert wait_for(lambda: update in logged(project))
     assert not (host / ".git" / "FETCH_HEAD").exists()
 
 
