@@ -40,12 +40,10 @@ but not `down -v`. Pandora sets `CLAUDE_CONFIG_DIR=/home/agent/.claude`, so clau
 `.claude.json` (your preferences, trusted folders, MCP servers) in that volume too, rather
 than in `~`, where a recreate would lose it.
 
-The firewall allows claude's runtime domain automatically: `api.anthropic.com`, which also
-serves sign-in and token refresh. Claude's telemetry hosts stay blocked and show up in
-`pandora logs`. `platform.claude.com`, which Anthropic's docs name for the sign-in's
-token exchange, is reachable too: it shares `api.anthropic.com`'s address (the firewall
-filters by address). If a sign-in ever fails, look in `pandora logs` first: allowing
-`platform.claude.com` is the first thing to try.
+The firewall allows claude's runtime domains automatically: `api.anthropic.com`, which also
+serves token refresh, and `platform.claude.com`, the sign-in's token exchange. Claude's
+telemetry hosts stay blocked and show up in `pandora logs`. If a sign-in ever fails, look
+in `pandora logs` first.
 
 ## Permission prompts
 

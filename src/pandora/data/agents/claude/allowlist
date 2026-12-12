@@ -1,6 +1,5 @@
 # claude's runtime domains: the API, as Claude Code's own devcontainer allows. Its download
 # host is needed only at build; telemetry hosts stay blocked.
-# NOTE: sign-in and token refresh work with this alone; the docs also name
-# platform.claude.com (token exchange), reachable as it shares this host's address
-# (2026-12-10): the first suspect if a sign-in fails.
 api.anthropic.com
+# sign-in: oauth token exchange
+platform.claude.com

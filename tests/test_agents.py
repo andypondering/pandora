@@ -43,7 +43,7 @@ def test_claude():
         "DISABLE_UPDATES": "1",
     }
     assert a.volumes == {"config": "/home/agent/.claude"}
-    assert a.allowlist == ("api.anthropic.com",)
+    assert a.allowlist == ("api.anthropic.com", "platform.claude.com")
 
 
 @pytest.mark.parametrize("name", agents.names())
