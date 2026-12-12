@@ -451,7 +451,8 @@ def test_init_writes_every_file(fresh):
 def test_init_result_loads(fresh):
     main, env = fresh
     run_init(main, env)
-    assert config.load(main, env) == config.Config()  # the local file is gitignored
+    # the local file is gitignored; the machine file holds the log dir, written out
+    assert config.load(main, env) == config.Config(log_dir=project.state_home())
 
 
 def test_init_uses_machine_init_table(fresh):

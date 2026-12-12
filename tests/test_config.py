@@ -784,8 +784,19 @@ def uncomment(text: str, line: str) -> str:
     return text.replace(f"# {line}\n", f"{line}\n")
 
 
-def test_machine_template_loads_as_defaults(tmp_path):
-    assert load_text(tmp_path, config.machine_template()) == Config()
+def test_machine_template_loads_as_defaults_with_the_log_dir_written_out(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / 'st "q"'))  # quoted as TOML
+    text = config.machine_template()
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "moved"))
+    c = load_text(tmp_path, text)
+    assert c == Config(log_dir=tmp_path / 'st "q"' / "pandora")  # frozen at init
+    assert c.log_dir_for("k") == tmp_path / 'st "q"' / "pandora" / "k"
+
+
+def test_local_template_comments_the_log_dir_out():
+    assert '\n# log.dir = "~/logs/pandora"\n' in config.local_template()
 
 
 @pytest.mark.parametrize("kind", ["machine", "local"])

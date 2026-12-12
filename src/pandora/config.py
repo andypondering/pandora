@@ -11,6 +11,7 @@ installed.
 import csv
 import io
 import ipaddress
+import json
 import os
 import re
 import subprocess
@@ -515,18 +516,22 @@ def _expand(value: str, env: Mapping[str, str], what: str) -> str:
 
 
 def machine_template() -> str:
-    """The machine config `init` writes when missing: the valid agents, the rest commented."""
+    """The machine config `init` writes when missing: the valid agents and the log dir set,
+    the rest commented."""
     valid = ", ".join(f'"{a}"' for a in KNOWN_AGENTS)
-    return _template("machine.toml").format(valid=valid, body=_user_body())
+    # written out, so the user sees the path and a later state home leaves it where it is
+    log_dir = f"log.dir = {json.dumps(str(state_home()), ensure_ascii=False)}"  # a TOML string
+    return _template("machine.toml").format(valid=valid, body=_user_body(log_dir))
 
 
 def local_template() -> str:
     """The `.pandora/config.local.toml` `init` writes: every key commented out."""
-    return _template("local.toml").format(body=_user_body())
+    return _template("local.toml").format(body=_user_body('# log.dir = "~/logs/pandora"'))
 
 
-def _user_body() -> str:
-    """The keys the machine and local files share, commented, with each agent's snippets."""
+def _user_body(log_dir: str) -> str:
+    """The keys the machine and local files share, commented, with each agent's snippets;
+    log_dir is the file's log.dir line."""
     env = "".join(agents.config_snippet(a, "env") for a in KNOWN_AGENTS)
     firewall = "".join(agents.config_snippet(a, "firewall") for a in KNOWN_AGENTS)
     # headers uncommented: uncommenting a key under one is enough; an empty table is no-op
@@ -534,7 +539,7 @@ def _user_body() -> str:
         f"\n[{a}]\n{agents.config_snippet(a, 'section')}" for a in KNOWN_AGENTS
     )
     body = _template("body.toml").format(
-        agents_env=env, agents_firewall=firewall, agent_sections=sections
+        agents_env=env, agents_firewall=firewall, agent_sections=sections, log_dir=log_dir
     )
     return body.rstrip("\n")  # the including template ends the file
 

@@ -229,6 +229,9 @@ log.max_size = "20m"         # per file: a size with k, m or g; "-1": unlimited,
 log.max_file = 5             # files kept, the current one included
 ```
 
+- `pandora init` writes `log.dir` to a new machine config set to Pandora's state dir as it
+  resolves then, so the path is in plain sight and stays put if `$XDG_STATE_HOME` changes
+  later. A machine config without it uses the state dir of the moment.
 - `log.dir` takes `~` and `$VAR`; a relative path resolves from the main worktree, so a
   team file can keep each clone's logs inside it (gitignore that dir).
 - Each project gets its own `<project-key>` dir, so projects can share one `log.dir`.
