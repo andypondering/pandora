@@ -1,6 +1,8 @@
 """Docker smoke tests for the base images, per variant: user, tools, agents, no sudo.
+Installer-logic tests (refusals, tampered downloads) run on the default variant only.
 
-Docker tests are slow: `uv run pytest -m docker` to run these.
+Docker tests are slow: `uv run pytest -m docker` to run these, the default variant only;
+`--all-variants` adds the others.
 """
 
 import subprocess
@@ -40,7 +42,8 @@ def image_id(tag: str) -> str:
 
 @pytest.fixture(scope="session", params=VARIANTS)
 def base(request) -> str:
-    """Each base image, built with --pull (fetches the distro)."""
+    """Each base image, built with --pull (fetches the distro); conftest drops all but the
+    default variant without --all-variants."""
     return images.build_base(request.param)
 
 
@@ -274,20 +277,20 @@ def test_agents_runtime_data_stays_out(base):
 
 
 @pytest.mark.parametrize("spec", ["nope", "nope:1.2.3"])
-def test_install_agent_refuses_unknown(base, spec):
-    r = run(base, "pandora-install-agent", spec)
+def test_install_agent_refuses_unknown(default_base, spec):
+    r = run(default_base, "pandora-install-agent", spec)
     assert r.returncode == 1
     assert "unknown agent 'nope'" in r.stderr
 
 
-def test_install_agent_refuses_an_empty_version(base):
-    r = run(base, "pandora-install-agent", "agy:")
+def test_install_agent_refuses_an_empty_version(default_base):
+    r = run(default_base, "pandora-install-agent", "agy:")
     assert r.returncode == 2
     assert "empty version in 'agy:'" in r.stderr
 
 
-def test_install_agent_takes_one_argument(base):
-    r = run(base, "pandora-install-agent", "agy", "latest")
+def test_install_agent_takes_one_argument(default_base):
+    r = run(default_base, "pandora-install-agent", "agy", "latest")
     assert r.returncode == 2
     assert "usage: pandora-install-agent <name>[:<version>]" in r.stderr
 
@@ -321,8 +324,8 @@ def test_claude_installed(with_claude):
     assert out(with_claude, "stat", "-c", "%U", "/home/agent/.claude") == "agent"
 
 
-def test_claude_refuses_a_missing_release(base):
-    r = run(base, "pandora-install-agent", "claude:0.0.1")
+def test_claude_refuses_a_missing_release(default_base):
+    r = run(default_base, "pandora-install-agent", "claude:0.0.1")
     assert r.returncode != 0
     assert "claude: no release 0.0.1" in r.stderr
 
@@ -331,13 +334,13 @@ def test_claude_refuses_a_missing_release(base):
     ("tamper", "message"),
     [("manifest", "bad signature"), ("binary", "checksum mismatch")],
 )
-def test_claude_refuses_a_tampered_download(base, tamper, message):
+def test_claude_refuses_a_tampered_download(default_base, tamper, message):
     script = FAKE_CURL + (
         "PATH=/tmp/bin:$PATH pandora-install-agent claude:stable; s=$?\n"
         "[ ! -e /usr/local/bin/claude ] || echo INSTALLED >&2\n"
         "exit $s\n"
     )
-    r = run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
+    r = run(default_base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
     assert r.returncode != 0
     assert f"claude: {message}" in r.stderr
     assert "INSTALLED" not in r.stderr
@@ -372,12 +375,12 @@ chmod +x /tmp/bin/cosign
 """
 
 
-def test_codex_checks_the_exact_signer_and_keeps_a_cosign_on_path(base):
+def test_codex_checks_the_exact_signer_and_keeps_a_cosign_on_path(default_base):
     script = FAKE_CURL + FAKE_COSIGN + (
         f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{CODEX_PINNED} >&2\n"
         "cat /tmp/cosign.args; PATH=/tmp/bin:$PATH command -v cosign\n"
     )
-    *args, path = out(base, "bash", "-c", script).splitlines()
+    *args, path = out(default_base, "bash", "-c", script).splitlines()
     workflow = "https://github.com/openai/codex/.github/workflows/rust-release.yml"
     assert args[:2] == ["verify-blob", "--bundle"]
     assert args[2].endswith("/codex-package.tar.gz.sigstore")
@@ -396,20 +399,20 @@ def codex_with_fake_curl(
     return run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
 
 
-def test_codex_refuses_a_release_with_no_signature(base):
-    r = codex_with_fake_curl(base, "codex:0.154.0")
+def test_codex_refuses_a_release_with_no_signature(default_base):
+    r = codex_with_fake_curl(default_base, "codex:0.154.0")
     assert r.returncode != 0
     assert "codex: no signature for 0.154.0 (signed from 0.155.0)" in r.stderr
 
 
-def test_codex_refuses_a_missing_release(base):
-    r = codex_with_fake_curl(base, "codex:0.0.1")
+def test_codex_refuses_a_missing_release(default_base):
+    r = codex_with_fake_curl(default_base, "codex:0.0.1")
     assert r.returncode != 0
     assert "codex: no release 0.0.1" in r.stderr
 
 
-def test_codex_tells_a_refusal_from_a_missing_release(base):
-    r = codex_with_fake_curl(base, f"codex:{CODEX_PINNED}", tamper="ratelimit")
+def test_codex_tells_a_refusal_from_a_missing_release(default_base):
+    r = codex_with_fake_curl(default_base, f"codex:{CODEX_PINNED}", tamper="ratelimit")
     assert r.returncode != 0
     assert "codex: GitHub's API refused (HTTP 403), likely its rate limit" in r.stderr
 
@@ -422,13 +425,13 @@ def test_codex_tells_a_refusal_from_a_missing_release(base):
         ("signature", "signature check failed for 0.176.1"),
     ],
 )
-def test_codex_refuses_a_tampered_download(base, tamper, message):
+def test_codex_refuses_a_tampered_download(default_base, tamper, message):
     script = FAKE_CURL + (
         f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{CODEX_PINNED}; s=$?\n"
         "[ ! -e /usr/local/bin/codex ] || echo INSTALLED >&2\n"
         "exit $s\n"
     )
-    r = run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
+    r = run(default_base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
     assert r.returncode != 0
     assert f"codex: {message}" in r.stderr
     assert "INSTALLED" not in r.stderr

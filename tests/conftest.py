@@ -1,11 +1,34 @@
 """Shared fixtures: Pandora's config and state dirs in tmp; recording the git commands
-Pandora runs on the host; the default base image."""
+Pandora runs on the host; the default base image. --all-variants: Docker tests on every base
+variant, not only the default one."""
 
 import subprocess
 
 import pytest
 
 from pandora import images
+
+
+def pytest_addoption(parser) -> None:
+    parser.addoption(
+        "--all-variants", action="store_true",
+        help="Docker tests on every base image variant (slow), not only the default one",
+    )  # fmt: skip
+
+
+def pytest_collection_modifyitems(config, items) -> None:
+    """Without --all-variants, drop the Docker tests on a non-default base variant."""
+    if config.getoption("--all-variants"):
+        return
+    keep, drop = [], []
+    for item in items:
+        params = item.callspec.params if hasattr(item, "callspec") else {}
+        variant = params.get("base", images.DEFAULT_VARIANT)
+        other = item.get_closest_marker("docker") and variant != images.DEFAULT_VARIANT
+        (drop if other else keep).append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
 
 
 @pytest.fixture(autouse=True)

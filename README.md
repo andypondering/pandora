@@ -237,6 +237,7 @@ Pandora itself needs only Python's standard library (`./pandora` runs from the c
 ```sh
 uv run pytest              # unit tests: no Docker needed
 uv run pytest -m docker    # Docker tests: slow; a Linux host with rootful Docker Engine
+uv run pytest -m docker --all-variants  # also on the Arch base image: slower
 uv run ty check            # typecheck
 uv run ruff check          # lint
 ```
@@ -261,7 +262,9 @@ Layout:
 
 Most logic is pure (it takes and returns plain data) and is unit-tested without Docker;
 the `-m docker` tests cover images, the firewall's behaviour, clone mode and the lifecycle
-against a real daemon.
+against a real daemon. They use the default (Debian) base image; run them with
+`--all-variants` before a release, and after a change to the Arch Dockerfile or an agent's
+`install.sh`.
 
 Keep `__version__` in `src/pandora/__init__.py` in step with `pyproject.toml`'s version (a
 test checks it).
