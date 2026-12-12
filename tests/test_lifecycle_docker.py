@@ -206,6 +206,26 @@ def test_down_keeps_volumes_and_down_volumes_removes_them(project):
     assert docker.inspect_volume(p.volume) is None
 
 
+def test_ls_follows_the_project_through_stop_and_down(project):
+    p = project
+
+    def status(*, all: bool) -> str | None:
+        rows = containers.list_projects(all=all)
+        found = [r for r in rows if r.directory == str(p.main_worktree)]
+        assert [r.name for r in found] in ([], [p.main_worktree.name])
+        return found[0].status if found else None
+
+    up(p)
+    assert status(all=False) == "running(2)"
+    containers.stop(p, say=lambda s: None)
+    assert status(all=False) is None
+    assert status(all=True) == "exited(2)"
+    down(p)
+    assert status(all=True) == f"volumes({len(containers._project_volumes(p))})"
+    down(p, volumes=True)
+    assert status(all=True) is None
+
+
 # start, stop, restart: the containers as they are, kept
 
 

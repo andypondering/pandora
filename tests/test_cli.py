@@ -452,3 +452,40 @@ def test_init_command(monkeypatch, capsys):
     monkeypatch.setattr(cli, "init_files", lambda main, env, say: got.append(main))
     assert main(["init"]) == 0
     assert got == [PROJECT.main_worktree]
+
+
+ROWS = [
+    containers.Listed("a", "running(2)", "/r/a"),
+    containers.Listed("project-with-a-long-name", "volumes(1)", "/s/x"),
+]
+
+
+def test_ls_table_aligns_as_compose():
+    # compose's tabwriter: columns at least 20 wide, 3 spaces after the widest cell
+    assert cli.ls_text(ROWS, quiet=False, fmt="table") == (
+        "NAME                       STATUS              DIRECTORY\n"
+        "a                          running(2)          /r/a\n"
+        "project-with-a-long-name   volumes(1)          /s/x\n"
+    )
+
+
+def test_ls_json_and_quiet():
+    assert cli.ls_text(ROWS[:1], quiet=False, fmt="json") == (
+        '[{"Name":"a","Status":"running(2)","Directory":"/r/a"}]\n'
+    )
+    assert cli.ls_text([], quiet=False, fmt="json") == "[]\n"
+    assert cli.ls_text(ROWS, quiet=True, fmt="json") == "/r/a\n/s/x\n"
+
+
+def test_ls_command(monkeypatch, capsys):
+    got = {}
+
+    def list_projects(*, all):
+        got["all"] = all
+        return ROWS[:1]
+
+    monkeypatch.setattr(containers, "list_projects", list_projects)
+    monkeypatch.setattr(project, "locate", lambda cwd: pytest.fail("needs no project"))
+    assert main(["ls", "-a", "-q"]) == 0
+    assert got == {"all": True}
+    assert capsys.readouterr().out == "/r/a\n"

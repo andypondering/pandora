@@ -1,11 +1,12 @@
-"""The agent container's docker arguments, `up`: bring the firewall and agent up, and
-`down`: remove them."""
+"""The agent container's docker arguments, `up`: bring the firewall and agent up,
+`down`: remove them, and `ls`: every project on the machine, as compose lists them."""
 
 import csv
 import hashlib
 import io
 import json
 import os
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -551,3 +552,48 @@ def _project_volumes(project: Project) -> list[str]:
     label = f"{docker.PROJECT_LABEL}={project.main_worktree}"
     out = docker.run(["docker", "volume", "ls", "-q", "--filter", f"label={label}"])
     return out.split()
+
+
+@dataclass(frozen=True)
+class Listed:
+    """A project in `ls`: its dir name, compose-style status, main worktree path."""
+
+    name: str
+    status: str
+    directory: str
+
+
+def list_projects(*, all: bool) -> list[Listed]:
+    """The projects with running containers; with all, also stopped ones and those with
+    only volumes left (the clone may hold unfetched work)."""
+    label = f"label={docker.PROJECT_LABEL}"
+    owner = f'{{{{.Label "{docker.PROJECT_LABEL}"}}}}'
+    state = "{{.State}}"
+    out = docker.run(["docker", "ps", *(["-a"] if all else []),
+                      "--filter", label, "--format", f"{owner}\t{state}"])  # fmt: skip
+    pairs = (line.rpartition("\t") for line in out.splitlines())
+    states = [(directory, s) for directory, _, s in pairs]
+    if not all:
+        return listed(states, [])
+    out = docker.run(["docker", "volume", "ls", "--filter", label, "--format", owner])
+    return listed(states, out.splitlines())
+
+
+def listed(states: Iterable[tuple[str, str]], volumes: Iterable[str]) -> list[Listed]:
+    """Projects from (directory, container state) pairs and volumes' directories, sorted
+    by name, then directory. Status as compose's: each state's count; else `volumes(N)`."""
+    by_dir: dict[str, Counter[str]] = {}
+    for directory, state in states:
+        by_dir.setdefault(directory, Counter())[state] += 1
+    volume_counts = Counter(volumes)
+    rows = [
+        Listed(Path(d).name, _status(by_dir.get(d), volume_counts[d]), d)
+        for d in by_dir.keys() | volume_counts.keys()
+    ]
+    return sorted(rows, key=lambda r: (r.name, r.directory))
+
+
+def _status(states: Counter[str] | None, volumes: int) -> str:
+    if not states:
+        return f"volumes({volumes})"
+    return ", ".join(f"{s}({n})" for s, n in sorted(states.items()))

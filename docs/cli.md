@@ -20,6 +20,7 @@ can.
 | `restart` | `stop`, then `start` |
 | `build [--no-cache]` | builds the project image |
 | `config` | prints the effective config |
+| `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
 | `blocked [-f] [-n N]` | the firewall's blocked-packet log |
 | `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
 
@@ -131,10 +132,31 @@ pandora ps                           # docker ps of the project's containers
 pandora ps -a --format '{{.Names}} {{.Status}}'
 pandora top                          # processes in the agent container (running sessions)
 pandora blocked -f                   # follow the firewall's blocked-packet log
+pandora ls                           # every project with running containers, from any dir
+pandora ls -a                        # also stopped ones, and those down with volumes kept
 ```
 
 `config` prints the merged config of the three files ([config.md](config.md)) and the
 allowlist the firewall gets. Before the first build it can't know the installed agents.
+
+`ls` lists projects as `docker compose ls` does, by the labels on their containers:
+
+```
+NAME                 STATUS              DIRECTORY
+myproject            running(2)          /home/me/code/myproject
+old                  volumes(3)          /home/me/code/old
+```
+
+- NAME is the main worktree's directory name. DIRECTORY, the main worktree's path, tells
+  projects with the same name apart; `-q` prints only it.
+- STATUS counts the containers in each state; a running project has two (firewall and
+  agent).
+- `-a` adds stopped projects, and projects taken `down` without `-v`: their volumes, the
+  clone's included, are still there (`volumes(N)`). Remove those from the project's dir
+  with `pandora down -v`.
+- `--format json` prints one JSON array of `Name`, `Status`, `Directory`.
+- A moved or deleted repo still shows its old path, and `down` can't find it there; its
+  objects carry the label `pandora.project=<path>` for `docker ... --filter label=...`.
 
 ## Docker pass-through
 
@@ -164,7 +186,7 @@ pandora cp :/workspaces/myproject/out.csv .             # copy out
 ## Output and errors
 
 - Errors print as `pandora: <message>` on stderr, exit code 1.
-- Progress goes to stderr, so `config` and `ps` output stays clean on stdout.
+- Progress goes to stderr, so `config`, `ls` and `ps` output stays clean on stdout.
 - Each image build prints `build <image>`, then streams `docker build`'s output to stderr:
   BuildKit's live view on a terminal, plain lines when piped. A failed build's error names
   the image; the failing step's output is above it.

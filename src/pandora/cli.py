@@ -7,6 +7,7 @@ passes ARGS to the agent untouched.
 """
 
 import argparse
+import json
 import os
 import shlex
 import sys
@@ -92,6 +93,19 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("config", help="print the effective config").set_defaults(
         run=_config
     )
+
+    ls = sub.add_parser("ls", help="list running projects (with -a, all of them)")
+    ls.add_argument(
+        "-a", "--all", action="store_true",
+        help="also stopped projects, and those with only volumes left",
+    )  # fmt: skip
+    ls.add_argument(
+        "-q", "--quiet", action="store_true", help="only the projects' directories"
+    )
+    ls.add_argument(
+        "--format", choices=("table", "json"), default="table", help="output format"
+    )
+    ls.set_defaults(run=_ls)
 
     blocked = sub.add_parser("blocked", help="the firewall's blocked-packet log")
     blocked.add_argument("-f", "--follow", action="store_true", help="wait for more")
@@ -270,6 +284,32 @@ def _top(args: argparse.Namespace) -> None:
 
 def _ps(args: argparse.Namespace) -> None:
     docker.replace(passthrough.ps_argv(project.locate(Path.cwd()), args.args))
+
+
+def _ls(args: argparse.Namespace) -> None:
+    rows = containers.list_projects(all=args.all)
+    print(ls_text(rows, quiet=args.quiet, fmt=args.format), end="")
+
+
+def ls_text(rows: list[containers.Listed], *, quiet: bool, fmt: str) -> str:
+    """`ls` output: compose's table or a one-line json array; quiet: directories only."""
+    if quiet:
+        return "".join(f"{r.directory}\n" for r in rows)
+    if fmt == "json":
+        items = [{"Name": r.name, "Status": r.status, "Directory": r.directory}
+                 for r in rows]  # fmt: skip
+        return json.dumps(items, separators=(",", ":"), ensure_ascii=False) + "\n"
+    return _table([("NAME", "STATUS", "DIRECTORY"),
+                   *((r.name, r.status, r.directory) for r in rows)])  # fmt: skip
+
+
+def _table(lines: list[tuple[str, ...]]) -> str:
+    """Columns as compose's tabwriter: at least 20 wide, 3 spaces past the widest cell."""
+    widths = [max(20, max(len(c) for c in col) + 3) for col in zip(*lines)]
+    return "".join(
+        "".join(c.ljust(w) for c, w in zip(line[:-1], widths)) + line[-1] + "\n"
+        for line in lines
+    )
 
 
 def _blocked(args: argparse.Namespace) -> None:

@@ -115,6 +115,7 @@ git-remote-pandora ── docker exec ──▶    │
 | `start`, `stop`, `restart` | starts, stops or restarts the containers, keeping them |
 | `build [--no-cache]` | builds the project image |
 | `config` | prints the effective config |
+| `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
 | `blocked [-f] [-n N]` | the firewall's blocked-packet log |
 | `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
 

@@ -282,3 +282,43 @@ def test_describe_change_without_a_record():
 
 def test_link_argv_runs_bash():
     assert containers.link_argv([("/t", "/l")])[:2] == ["bash", "-c"]
+
+
+def test_listed_counts_container_states_as_compose():
+    states = [("/r/b", "running"), ("/r/a", "running"),
+              ("/r/a", "exited"), ("/r/b", "running")]  # fmt: skip
+    assert containers.listed(states, []) == [
+        containers.Listed("a", "exited(1), running(1)", "/r/a"),
+        containers.Listed("b", "running(2)", "/r/b"),
+    ]
+
+
+def test_listed_shows_volumes_only_without_containers():
+    states = [("/r/a", "running"), ("/r/a", "running")]
+    volumes = ["/r/a", "/s/a", "/s/a"]
+    assert containers.listed(states, volumes) == [
+        containers.Listed("a", "running(2)", "/r/a"),
+        containers.Listed("a", "volumes(2)", "/s/a"),
+    ]
+
+
+@pytest.mark.parametrize("all_", [False, True])
+def test_list_projects_queries_docker(monkeypatch, all_):
+    argvs: list[list[str]] = []
+    out = {"ps": "/r/a\trunning\n/r/b\texited\n", "volume": "/r/c\n"}
+
+    def run(argv):
+        argvs.append(argv)
+        return out[argv[1]]
+
+    monkeypatch.setattr(docker, "run", run)
+    rows = containers.list_projects(all=all_)
+    label = "label=pandora.project"
+    owner = '{{.Label "pandora.project"}}'
+    assert argvs[0] == ["docker", "ps", *(["-a"] if all_ else []), "--filter", label,
+                        "--format", f"{owner}\t{{{{.State}}}}"]  # fmt: skip
+    if not all_:
+        assert len(argvs) == 1
+        return
+    assert argvs[1] == ["docker", "volume", "ls", "--filter", label, "--format", owner]
+    assert [r.directory for r in rows] == ["/r/a", "/r/b", "/r/c"]
