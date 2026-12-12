@@ -9,4 +9,10 @@
 # init.agents = [{valid}]
 init.agents = []
 
+# Only from this file: the activity log (`pandora logs pandora`) rotates as Docker's `local`
+# log driver. Per file: a size with k, m or g ("-1": unlimited, no rotation):
+# log.max_size = "20m"
+# Files kept, the current one included:
+# log.max_file = 5
+
 {body}

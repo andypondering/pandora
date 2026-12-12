@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from pandora import session
+from pandora import activity, session
 from pandora.project import Project
 
 # Plays pandora-origin in the clone: one request line, then stdin/stdout over the socket.
@@ -175,12 +175,17 @@ def test_published_fetches_into_pandora_refs(project, tmp_path):
     assert not (host / ".git" / "FETCH_HEAD").exists()
 
 
-def test_published_failure_goes_to_the_log(project):
+def logged(project: Project) -> list[str]:
+    """The activity log's messages, timestamps cut."""
+    return [ln[20:] for ln in activity.read(project.state_dir)]
+
+
+def test_published_failure_goes_to_the_activity_log(project):
     with session.serving(project) as sock:  # no pandora remote: the fetch fails
         with connect(sock) as c:
             c.sendall(b"published\n")
-        log = project.state_dir / "session.log"
-        assert wait_for(lambda: log.exists() and "pandora" in log.read_text())
+        failed = "agent push: fetch failed: fatal: 'pandora' does not appear"
+        assert wait_for(lambda: any(m.startswith(failed) for m in logged(project)))
 
 
 def test_fetcher_coalesces_triggers_during_a_run():

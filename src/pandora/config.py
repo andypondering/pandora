@@ -2,7 +2,7 @@
 
 Machine: `config.toml` in Pandora's config dir; every key.
 Team `.pandora/config.toml` (committed) and local `.pandora/config.local.toml`
-(gitignored, checked): every key but [init], which only `init` reads.
+(gitignored, checked): every key but [init], which only `init` reads, and [log].
 `links` entries are "target:link" paths in the agent container; `~` is the agent's home.
 An agent's own `mounts` and `links` (`claude.mounts`) join the top-level ones when it is
 installed.
@@ -35,6 +35,15 @@ _PROJECT_KEYS = {"firewall", "mounts", "links", "env", "env_file", "git"}  # + a
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+# Docker's size syntax (go-units RAMInBytes): 1024-based, unit letter, optional i and b
+_SIZE = re.compile(r"(\d+(?:\.\d+)?) ?([kmgtp])?i?b?", re.IGNORECASE)
+_MACHINE_ONLY = {
+    "init": "it sets the base image and agents `pandora init` writes to a new project's "
+    ".pandora/Dockerfile; move it there, and change this project's image and agents in "
+    "its .pandora/Dockerfile",
+    "log": "it sizes Pandora's activity log, which a project's files must not shrink; "
+    "move it there",
+}
 AGENT_HOME = "/home/agent"
 
 
@@ -60,6 +69,8 @@ class Config:
     agents_settings: Mapping[str, AgentSettings] = field(default_factory=dict)
     git_name: str | None = None
     git_email: str | None = None
+    log_max_size: str = "20m"  # Docker's `local` log driver's defaults; "-1": unlimited
+    log_max_file: int = 5
 
     def agent_settings(self, agent: str) -> AgentSettings:
         """agent's settings, an unset skip_permissions made true."""
@@ -223,6 +234,8 @@ def _parse(
     git = _git(_table(data, "git"))
     init = _table(data, "init")
     _check_keys(init, {"base_image", "agents"}, "init.")
+    log = _table(data, "log")
+    _check_keys(log, {"max_size", "max_file"}, "log.")
 
     def path(value: str, what: str) -> Path:
         return main_worktree / _expand(value, env, what)  # an absolute path wins
@@ -246,6 +259,8 @@ def _parse(
         ),
         git_name=git.get("name"),
         git_email=git.get("email"),
+        log_max_size=_max_size(log.get("max_size", "20m")),
+        log_max_file=_max_file(log.get("max_file", 5)),
         agents_settings={
             a: _agent_settings(data, a, path) for a in KNOWN_AGENTS if data.get(a)
         },  # an empty table (the templates' bare headers) sets nothing
@@ -255,14 +270,12 @@ def _parse(
 def _check_top_keys(data: dict[str, Any], kind: Kind, machine: Path) -> None:
     allowed = _PROJECT_KEYS | set(KNOWN_AGENTS)
     for key in data:
-        if key == "init" and kind == "machine":
+        if key in _MACHINE_ONLY and kind == "machine":
             continue
-        if key == "init":
+        if key in _MACHINE_ONLY:
             raise Error(
-                f"[init] is read only from Pandora's machine config {machine}: it sets "
-                "the base image and agents `pandora init` writes to a new project's "
-                ".pandora/Dockerfile; move it there, and change this project's image "
-                "and agents in its .pandora/Dockerfile"
+                f"[{key}] is read only from Pandora's machine config {machine}: "
+                + _MACHINE_ONLY[key]
             )
         if key not in allowed:
             raise Error(f"unknown key {key}")
@@ -312,6 +325,31 @@ def _str_list(value: Any, key: str) -> list[str]:
 def _base_image(value: Any) -> str:
     if not isinstance(value, str) or not value:
         raise Error("init.base_image must be a non-empty string")
+    return value
+
+
+def size_bytes(value: str) -> int | None:
+    """A size in Docker's syntax (`20m`) in bytes; None for "-1", unlimited."""
+    if value == "-1":
+        return None
+    m = _SIZE.fullmatch(value)
+    if m is None:
+        raise Error(f"log.max_size {value!r} is not a size such as \"20m\", or \"-1\"")
+    power = "kmgtp".find(m[2].lower()) + 1 if m[2] else 0
+    return int(float(m[1]) * 1024**power)
+
+
+def _max_size(value: Any) -> str:
+    if not isinstance(value, str):
+        raise Error('log.max_size must be a string such as "20m"')
+    if size_bytes(value) == 0:
+        raise Error("log.max_size must be more than 0 (\"-1\": unlimited)")
+    return value
+
+
+def _max_file(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise Error("log.max_file must be a whole number, at least 1")
     return value
 
 

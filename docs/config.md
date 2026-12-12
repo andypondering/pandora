@@ -247,6 +247,17 @@ init.base_image = "pandora:1-arch"   # the FROM line; default "pandora:1" (Debia
 init.agents = ["claude"]             # the agents' lines uncommented; default none
 ```
 
+### Machine only: `log.max_size`, `log.max_file`
+
+**Accepted only in the machine config**, so a project's files can't shrink the activity
+log (`activity.log` in the state dir). It rotates as Docker's `local` log driver, with its
+defaults:
+
+```toml
+log.max_size = "20m"   # per file: a size with k, m or g; "-1": unlimited, no rotation
+log.max_file = 5       # files kept, the current one included
+```
+
 Changing them later changes no existing project: there, the Dockerfile is the source of
 truth, so edit it directly ([images.md](images.md)).
 

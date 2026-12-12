@@ -1,10 +1,19 @@
-"""Shared fixtures: recording the git commands Pandora runs on the host; the default base image."""
+"""Shared fixtures: Pandora's config and state dirs in tmp; recording the git commands
+Pandora runs on the host; the default base image."""
 
 import subprocess
 
 import pytest
 
 from pandora import images
+
+
+@pytest.fixture(autouse=True)
+def pandora_dirs(tmp_path_factory, monkeypatch) -> None:
+    """No test reads the user's machine config or writes their state dir."""
+    base = tmp_path_factory.mktemp("pandora-dirs")
+    monkeypatch.setenv("PANDORA_CONFIG_DIR", str(base / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(base / "state"))
 
 
 @pytest.fixture

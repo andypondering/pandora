@@ -144,7 +144,7 @@ During a session, the agent's `origin` reaches your repo through Pandora:
 - **Push.** A push lands in `/workspaces/.pandora-outbox.git`. Its `post-receive` hook
   signals the session, and Pandora runs `git fetch pandora` in your repo: the same fetch you
   run, with your refspec, writing only `pandora/*`. Signals that arrive during a fetch coalesce
-  into one more. A failed fetch goes to `session.log` in the state dir, not to your
+  into one more. A failed fetch goes to `activity.log` in the state dir, not to your
   terminal, which the agent owns.
 - Nothing the agent sends names a ref or a path on your host: fetch negotiation, and a
   signal that starts your own fetch.

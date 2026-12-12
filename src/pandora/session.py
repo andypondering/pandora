@@ -11,17 +11,15 @@ import os
 import socket
 import subprocess
 import threading
-import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from pandora import HOST_GIT, Error
+from pandora import HOST_GIT, Error, activity
 from pandora.clone import REMOTE
 from pandora.project import Project
 
 SOCKET_DIR = "origin"  # in the state dir; mounted at /run/pandora/
-LOG = "session.log"  # in the state dir: failures the agent's fullscreen UI would hide
 REQUEST_MAX = 32  # bytes of the request line
 REQUEST_TIMEOUT = 10  # seconds to send it
 ACCEPT_POLL = 0.1  # seconds between checks for the session's end
@@ -49,7 +47,7 @@ def serving(project: Project) -> Generator[Path]:
     _remove_stale(d)
     path = d / f"{os.getpid()}.sock"
     listener = _bind(path)
-    server = _Server(project, listener, _git_dir(project), _logger(project))
+    server = _Server(project, listener, _git_dir(project))
     thread = threading.Thread(target=server.accept_loop, daemon=True)
     thread.start()
     try:
@@ -125,12 +123,10 @@ class _Server:
         project: Project,
         listener: socket.socket,
         git_dir: str,
-        log: Callable[[str], None],
     ):
         self.project = project
         self.listener = listener
         self.git_dir = git_dir
-        self.log = log
         self.stopped = threading.Event()
         self.fetcher = Fetcher(self.fetch_published)
 
@@ -163,7 +159,8 @@ class _Server:
             env=upload_pack_env(os.environ), check=False,
         )  # fmt: skip
         if r.returncode:
-            self.log(f"upload-pack: {r.stderr.decode(errors='replace').strip()}")
+            error = r.stderr.decode(errors="replace").strip()
+            activity.write(self.project, "agent fetch", f"failed: {error}")
 
     def fetch_published(self) -> None:
         # --no-write-fetch-head: a `git pull` of the user's may be reading it
@@ -175,10 +172,10 @@ class _Server:
                 check=False,
             )  # fmt: skip
         except OSError as e:
-            self.log(f"git fetch {REMOTE}: {e}")
+            activity.write(self.project, "agent push", f"fetch failed: {e}")
             return
         if r.returncode:
-            self.log(f"git fetch {REMOTE}: {r.stderr.strip()}")
+            activity.write(self.project, "agent push", f"fetch failed: {r.stderr.strip()}")
 
 
 def _remove_stale(d: Path) -> None:
@@ -226,15 +223,3 @@ def _git_dir(project: Project) -> str:
         where = project.main_worktree
         raise Error(f"git rev-parse failed in {where}: {r.stderr.strip()}")
     return r.stdout.strip()
-
-
-def _logger(project: Project) -> Callable[[str], None]:
-    path = project.state_dir / LOG
-    lock = threading.Lock()
-
-    def log(message: str) -> None:
-        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        with lock, path.open("a") as f:
-            f.write(f"{stamp} {message}\n")
-
-    return log

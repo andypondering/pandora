@@ -97,6 +97,24 @@ def test_empty_file_gives_defaults(tmp_path):
     assert c.init_agents == ()
 
 
+def test_log_defaults_are_dockers_local_driver():
+    assert (Config().log_max_size, Config().log_max_file) == ("20m", 5)
+
+
+def test_log_keys(tmp_path):
+    c = load_text(tmp_path, '[log]\nmax_size = "1g"\nmax_file = 2')
+    assert (c.log_max_size, c.log_max_file) == ("1g", 2)
+
+
+@pytest.mark.parametrize(
+    "value, size",
+    [("512", 512), ("1k", 1024), ("20m", 20 << 20), ("1g", 1 << 30), ("1.5k", 1536),
+     ("2KiB", 2048), ("3 MB", 3 << 20), ("-1", None)],
+)  # fmt: skip
+def test_size_bytes_reads_dockers_syntax(value, size):
+    assert config.size_bytes(value) == size
+
+
 def test_skip_permissions_defaults_to_true():
     assert Config().agent_settings("fake") == AgentSettings(skip_permissions=True)
 
@@ -311,6 +329,14 @@ def test_env_file_relative_to_main_worktree(tmp_path):
         ('[init]\nbase_image = ""', "init.base_image"),
         ('[init]\nagents = "fake"', "init.agents"),
         ('[init]\nagents = ["nope"]', "nope"),
+        ("[log]\nnope = 1", "log.nope"),
+        ("[log]\nmax_size = 20", "log.max_size"),
+        ('[log]\nmax_size = "20x"', "20x"),
+        ('[log]\nmax_size = "0"', "log.max_size"),
+        ('[log]\nmax_size = "-2"', "-2"),
+        ("[log]\nmax_file = 0", "log.max_file"),
+        ('[log]\nmax_file = "5"', "log.max_file"),
+        ("[log]\nmax_file = true", "log.max_file"),
         ('base_image = "x"', "unknown key base_image"),
         ("agents = []", "unknown key agents"),
         ("[firewall]\nallowlist = [1]", "allowlist"),
@@ -371,6 +397,14 @@ def test_team_values(tmp_path):
         "team",
     )
     assert c == Config(allowlist=("pypi.org", "1.2.3.4"), env=("FOO=x",))
+
+
+@pytest.mark.parametrize("kind", ["team", "local"])
+@pytest.mark.parametrize("text", ["[log]\nmax_file = 1", "log.max_size = '1k'"])
+def test_only_the_machine_config_sets_log(tmp_path, kind, text):
+    msg = refused(tmp_path, text, kind)
+    assert "[log] is read only from Pandora's machine config" in msg
+    assert str(config.config_dir(ENV) / "config.toml") in msg
 
 
 @pytest.mark.parametrize("kind", ["team", "local"])
@@ -726,6 +760,13 @@ def uncomment(text: str, line: str) -> str:
 
 def test_machine_template_loads_as_defaults(tmp_path):
     assert load_text(tmp_path, config.machine_template()) == Config()
+
+
+def test_machine_template_log_examples_are_the_defaults(tmp_path):
+    text = config.machine_template()
+    for line in ('log.max_size = "20m"', "log.max_file = 5"):
+        text = uncomment(text, line)
+    assert load_text(tmp_path, text) == Config()
 
 
 def test_machine_template_lists_valid_agents():
