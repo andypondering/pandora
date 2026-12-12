@@ -331,26 +331,54 @@ def replaced(monkeypatch, no_tty) -> list[list[str]]:
          "/var/log/pandora/blocked.log"]),
     ],
 )  # fmt: skip
-def test_passthrough_commands(replaced, argv, expected):
+def test_passthrough_commands(replaced, logged, argv, expected):
     assert main(argv) == 0
     assert replaced == [expected]
 
 
 @pytest.mark.parametrize(
+    "argv, entry",
+    [
+        (["exec", "sh", "-c", "echo hi"], ("exec", "sh -c 'echo hi'")),
+        (["cp", "a", ":/tmp/a"], ("cp", "a :/tmp/a")),
+    ],
+)
+def test_exec_and_cp_are_logged_before_docker_runs(replaced, logged, argv, entry):
+    assert main(argv) == 0
+    assert logged == [entry]
+
+
+@pytest.mark.parametrize(
     "argv, no_cache", [(["build"], False), (["build", "--no-cache"], True)]
 )
-def test_build(replaced, monkeypatch, argv, no_cache):
+def test_build(replaced, logged, monkeypatch, argv, no_cache):
     from pandora import images
 
     built: list[tuple] = []
     monkeypatch.setattr(images, "ensure_base", lambda p: built.append(("base", p)))
-    monkeypatch.setattr(
-        images,
-        "build_project",
-        lambda p, *, no_cache: built.append(("project", no_cache)),
-    )
+
+    def build_project(p, *, no_cache):
+        built.append(("project", no_cache))
+        return "img-uid"
+
+    monkeypatch.setattr(images, "build_project", build_project)
     assert main(argv) == 0
     assert built == [("base", PROJECT), ("project", no_cache)]
+    started = "started" + (" (--no-cache)" if no_cache else "")
+    assert logged == [("build", started), ("build", "built img-uid")]
+
+
+def test_a_failed_build_is_logged(replaced, logged, monkeypatch):
+    from pandora import images
+
+    monkeypatch.setattr(images, "ensure_base", lambda p: None)
+
+    def build_project(p, *, no_cache):
+        raise Error("docker build failed")
+
+    monkeypatch.setattr(images, "build_project", build_project)
+    assert main(["build"]) == 1
+    assert logged == [("build", "started"), ("build", "failed: docker build failed")]
 
 
 def test_config_text():

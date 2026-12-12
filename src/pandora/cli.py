@@ -312,11 +312,14 @@ def _agent(args: argparse.Namespace) -> int:
 
 def _exec(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
+    activity.write(p, "exec", shlex.join(args.args))  # at start: docker replaces Pandora
     docker.replace(passthrough.exec_argv(p, args.args, tty=sys.stdin.isatty()))
 
 
 def _cp(args: argparse.Namespace) -> None:
-    docker.replace(passthrough.cp_argv(project.locate(Path.cwd()), args.args))
+    p = project.locate(Path.cwd())
+    activity.write(p, "cp", shlex.join(args.args))  # at start: docker replaces Pandora
+    docker.replace(passthrough.cp_argv(p, args.args))
 
 
 def _top(args: argparse.Namespace) -> None:
@@ -378,8 +381,14 @@ def _running(container: str) -> bool:
 
 def _build(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    images.ensure_base(p)
-    images.build_project(p, no_cache=args.no_cache)
+    activity.write(p, "build", "started" + (" (--no-cache)" if args.no_cache else ""))
+    try:
+        images.ensure_base(p)
+        image = images.build_project(p, no_cache=args.no_cache)
+    except Error as e:
+        activity.write(p, "build", f"failed: {e}")
+        raise
+    activity.write(p, "build", f"built {image}")
 
 
 def _config(args: argparse.Namespace) -> None:
