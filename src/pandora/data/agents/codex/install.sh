@@ -44,6 +44,8 @@ esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 get() { curl -fsSL -o "$2" "$1"; } # NOTE: the docker tests' fake curl expects this shape
+# release <url> <file>: prints the HTTP status, which tells a missing release from a refusal
+release() { curl -sSL -o "$2" "$1" -w '%{http_code}'; } # NOTE: as get, for the fake curl
 check() { echo "$1  $2" | sha256sum -c --quiet >/dev/null 2>&1; }
 
 # verify <tag> <file>: check <file>.sigstore with cosign, installed for the check if missing
@@ -77,7 +79,14 @@ cosign_remove() {
   fi
 }
 
-get "$meta" "$tmp/release.json" || die "no release $WANT"
+status=$(release "$meta" "$tmp/release.json") || die "cannot reach GitHub's API"
+case $status in
+200) ;;
+404) die "no release $WANT" ;;
+403 | 429) die "GitHub's API refused (HTTP $status), likely its rate limit of 60 calls an hour" \
+  "per IP: try again later" ;;
+*) die "GitHub's API answered HTTP $status for $WANT" ;;
+esac
 tag=$(jq -r .tag_name "$tmp/release.json")
 version=${tag#rust-v}
 [ "$WANT" = latest ] || [ "$version" = "$WANT" ] || die "release is not $WANT"

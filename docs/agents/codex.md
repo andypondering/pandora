@@ -150,4 +150,5 @@ pandora up                    # asks to recreate the agent container
 `--no-cache` is needed because Docker caches the install line as written: the same line
 never reinstalls. Recreating keeps the volume: sign-in and sessions stay. Builds run without
 the firewall, so GitHub needs no allowlist entry. The build asks GitHub's API for the
-release, which allows 60 unauthenticated requests an hour per address.
+release, which allows 60 unauthenticated requests an hour per address; past that, the build
+fails with `GitHub's API refused (HTTP 403)`: build again later.
