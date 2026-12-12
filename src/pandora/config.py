@@ -2,7 +2,7 @@
 
 Machine: `config.toml` in Pandora's config dir; every key.
 Team `.pandora/config.toml` (committed) and local `.pandora/config.local.toml`
-(gitignored, checked): every key but [init], which only `init` reads.
+(gitignored by `init`): every key but [init], which only `init` reads.
 `links` entries are "target:link" paths in the agent container; `~` is the agent's home.
 An agent's own `mounts` and `links` (`claude.mounts`) join the top-level ones when it is
 installed.
@@ -122,12 +122,6 @@ def config_dir(env: Mapping[str, str]) -> Path:
 
 def load(root: Path, env: Mapping[str, str]) -> Config:
     """The merged config of `.pandora/` in root (a worktree); env expands paths."""
-    _check_local_ignored(root)
-    return load_unchecked(root, env)
-
-
-def load_unchecked(root: Path, env: Mapping[str, str]) -> Config:
-    """load without the local file's git check: no git call, for the activity log."""
     return merge(
         load_file(config_dir(env) / "config.toml", "machine", env, root),
         load_file(root / TEAM_FILE, "team", env, root),
@@ -204,25 +198,6 @@ def write_gitconfig(path: Path, main_worktree: Path, cfg: Config) -> None:
     # inode it saw at start, so only a write to that inode reaches it
     path.write_bytes(tmp.read_bytes())
     tmp.unlink()
-
-
-def _check_local_ignored(root: Path) -> None:
-    """Refuse a local file that git tracks or does not ignore: it would be committed."""
-    if not (root / LOCAL_FILE).exists():
-        return
-    git = [*HOST_GIT, "-C", str(root)]
-    where = root / LOCAL_FILE
-    tracked = [*git, "ls-files", "--error-unmatch", "--", str(LOCAL_FILE)]
-    if subprocess.run(tracked, check=False, capture_output=True).returncode == 0:
-        raise Error(
-            f"{where} is tracked by git; untrack it (git rm --cached) and ignore it"
-        )
-    ignored = [*git, "check-ignore", "-q", "--", str(LOCAL_FILE)]
-    r = subprocess.run(ignored, check=False, capture_output=True, text=True)
-    if r.returncode == 1:
-        raise Error(f"{where} is not gitignored; add it to .pandora/.gitignore")
-    if r.returncode:
-        raise Error(f"git check-ignore failed for {where}: {r.stderr.strip()}")
 
 
 def _host_git_config(main_worktree: Path, key: str, override: str) -> str:

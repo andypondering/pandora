@@ -60,8 +60,8 @@ code: the agent can change it through commits you merge, and so can a teammate
 ([security.md](security.md)).
 
 The local file sits next to the project, as `settings.local.json` sits next to Claude Code's
-`settings.json`. Pandora refuses it unless git ignores it and doesn't track it, so it can't
-be committed by accident.
+`settings.json`. `pandora init` adds it to `.pandora/.gitignore`, so it isn't committed by
+accident; whether to commit it is yours.
 
 ## Merging
 

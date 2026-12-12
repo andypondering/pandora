@@ -606,38 +606,12 @@ def test_load_merges_the_three_files(project):
     (Path(env["PANDORA_CONFIG_DIR"]) / "config.toml").write_text('env = ["A=m"]')
     (main / TEAM_FILE).write_text('env = ["A=t"]')
     (main / LOCAL_FILE).write_text('env = ["A=l"]')
-    (main / ".pandora" / ".gitignore").write_text("config.local.toml\n")
     assert load(main, env).env == ("A=m", "A=t", "A=l")
 
 
 def test_load_without_files_gives_defaults(project):
     main, env = project
     assert load(main, env) == Config()
-
-
-def test_load_refuses_a_local_file_not_gitignored(project):
-    main, env = project
-    (main / LOCAL_FILE).write_text("")
-    with pytest.raises(Error, match=r"config\.local\.toml.*not gitignored"):
-        load(main, env)
-
-
-def test_load_refuses_a_tracked_local_file(project):
-    main, env = project
-    (main / LOCAL_FILE).write_text("")
-    subprocess.run(["git", "-C", str(main), "add", str(LOCAL_FILE)], check=True)
-    (main / ".pandora" / ".gitignore").write_text("config.local.toml\n")
-    with pytest.raises(Error, match=r"config\.local\.toml.*tracked"):
-        load(main, env)
-
-
-def test_load_git_calls_are_hardened(project, git_calls):
-    main, env = project
-    (main / LOCAL_FILE).write_text("")
-    (main / ".pandora" / ".gitignore").write_text("config.local.toml\n")
-    git_calls.clear()
-    load(main, env)
-    assert git_calls and all(c[: len(HOST_GIT)] == list(HOST_GIT) for c in git_calls)
 
 
 # gitconfig
