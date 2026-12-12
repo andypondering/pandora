@@ -10,15 +10,15 @@ allowlisted, so an address a CDN shares with other sites opens only the allowlis
 ## Quick ref: Common tasks
 
 **Allow a domain.** Add it to the team's `.pandora/config.toml` (shared) or your
-`.pandora/config.local.toml` / machine config (yours only), then run `pandora up`. Pandora
-shows the change and asks to recreate the firewall and agent:
+`.pandora/config.local.toml` / machine config (yours only), then run `pandora fw reload`:
+the firewall applies it, and the agent keeps running ([Reloading](#reloading)):
 
 ```toml
 firewall.allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
 ```
 
 **Take out a domain someone else allowed** (a team entry, an agent's own). Add it to your
-`.pandora/config.local.toml` or machine config, then run `pandora up`:
+`.pandora/config.local.toml` or machine config, then run `pandora fw reload`:
 
 ```toml
 firewall.denylist = ["registry.npmjs.org"]
@@ -26,7 +26,7 @@ firewall.denylist = ["registry.npmjs.org"]
 
 **Turn the hostname check off**, for a tool that sends TLS without a server name, or
 traffic other than HTTP and TLS, to an allowlisted domain on port 80 or 443. Set it in any
-config file, then run `pandora up`:
+config file, then run `pandora fw reload`:
 
 ```toml
 firewall.check_hostnames = false
@@ -206,10 +206,37 @@ keep connections from reaching the relay, which skips the hostname check. Only t
 `NET_ADMIN`, so only the firewall, or a root shell from `pandora exec --privileged`
 ([dev-env.md](dev-env.md)), can add one.
 
+### Reloading
+
+`pandora fw reload` applies a changed allowlist, denylist or `firewall.check_hostnames`
+without recreating the firewall, so the agent keeps the network namespace and its sessions:
+
+1. Pandora writes the three files to its state dir, as at create, and copies them into the
+   firewall beside the current ones (`*.new`).
+2. The firewall's entrypoint checks all three first (`nft -c`, `dnsmasq --test`,
+   `haproxy -c`). One that fails leaves the running config as it was, and the reload
+   reports the error.
+3. It stops dnsmasq, replaces Pandora's table in one transaction (the resolved sets start
+   empty), starts dnsmasq again, and starts a new relay that takes over the old one's ports.
+   Lookups fail for that moment. It adds a `pandora-firewall: reloaded` line to the blocked
+   log.
+4. Pandora checks the loaded ruleset as at a start, then records what the firewall applied
+   (`/etc/pandora/applied.json` in it). `up`, `start` and a later reload read that record:
+   the container's labels still describe its create.
+
+**Open connections stay open**: the ruleset accepts established connections, and the old
+relay finishes the connections it holds (idle ones close after an hour). Taking out a
+domain or address stops new connections to it; one already open runs until it closes. To
+cut every connection, recreate the firewall: `pandora up --recreate` (the agent container
+is recreated too).
+
+An agent process that kept an address from before the reload may be refused until it looks
+the name up again: the resolved sets start empty.
+
 ### Failing closed
 
 The firewall runs dnsmasq, the relay and the blocked-packet log reader. If any of them
-dies, the container stops, and the agent's namespace keeps only loopback: no network,
+dies, or a reload fails after its checks passed, the container stops, and the agent's namespace keeps only loopback: no network,
 rather than an unfiltered one. A restarted firewall doesn't reconnect a running agent:
 `pandora start`, `up` or the agent command restart the agent too.
 

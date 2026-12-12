@@ -116,6 +116,7 @@ git-remote-pandora ── docker exec ──▶    │
 | `build [--no-cache]` | builds the project image |
 | `config` | prints the effective config |
 | `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
+| `firewall reload` (or `fw reload`) | applies the allowlist, denylist and `check_hostnames` to the running firewall; the agent keeps running |
 | `blocked [-f] [-n N]` | the firewall's blocked-packet log |
 | `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
 
@@ -134,8 +135,9 @@ Details: [config.md](docs/config.md), [images.md](docs/images.md), [agents.md](d
 
 ## Common tasks
 
-**Allow a domain.** Add it to an allowlist, then `pandora up`; Pandora shows the change and
-asks to recreate the containers.
+**Allow a domain.** Add it to an allowlist, then `pandora fw reload`: the firewall applies
+it, and the agent keeps running. (`pandora up` shows the change and asks to recreate the
+containers instead.)
 
 **Apply config changes.** `pandora up`. The agent command and `start` never rebuild or
 recreate: they use the containers as they are.

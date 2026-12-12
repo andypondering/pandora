@@ -167,6 +167,27 @@ def test_up_detects_a_config_change_and_recreates_on_yes(project):
     assert "PANDORA_TEST=1" in sh("docker", "exec", p.container, "env").split()
 
 
+def test_fw_reload_keeps_the_agent_and_up_then_sees_no_change(project):
+    p = project
+    up(p)
+    agent_id = container_id(p.container)
+    changed = dataclasses.replace(CONFIG, allowlist=("github.com", "example.com"))
+    said, say = saying()
+    containers.reload_firewall(p, changed, **say)
+    assert "  + allowlist example.com" in said and said[-1] == "reloaded the firewall"
+    assert container_id(p.container) == agent_id and "eth0" in interfaces(p.container)
+    asked, _ = up(p, cfg=changed)
+    assert asked == [] and container_id(p.container) == agent_id
+    # a stop and start keeps the reloaded config, and up still sees no change
+    sh("docker", "stop", "-t", "1", p.container, p.firewall)
+    containers.start(p, say=lambda s: None)
+    asked, _ = up(p, cfg=changed)
+    assert asked == []
+    said, say = saying()
+    containers.reload_firewall(p, changed, **say)
+    assert said == ["the firewall's config is unchanged"]
+
+
 def test_up_starts_stopped_containers_and_keeps_the_clone(project):
     p = project
     up(p)

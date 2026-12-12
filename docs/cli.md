@@ -21,6 +21,7 @@ can.
 | `build [--no-cache]` | builds the project image |
 | `config` | prints the effective config |
 | `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
+| `firewall reload` (or `fw reload`) | applies the allowlist, denylist and `check_hostnames` to the running firewall; the agent keeps running |
 | `blocked [-f] [-n N]` | the firewall's blocked-packet log |
 | `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
 
@@ -102,6 +103,14 @@ lists them and asks first: they hold the clone's unfetched commits and the agent
 - `stop` stops the agent, then the firewall. Missing or stopped containers are fine.
 - `restart` is `stop`, then `start`. Like compose's `restart`, it ignores config changes and
   keeps the addresses the firewall's resolver allowed: use `up` or `up --recreate`.
+
+### `firewall reload`
+
+`pandora firewall reload` (or `fw reload`) applies the allowlist, denylist and
+`firewall.check_hostnames` to the running firewall, which keeps its network namespace: the
+agent container and its sessions keep running. It says what changed, or that nothing did.
+A stopped or missing firewall, or one made from an older firewall image, is refused: run
+`pandora up`. Details: [firewall.md](firewall.md#reloading).
 
 After a reboot the containers are stopped (no restart policy): `start`, `up` or the agent
 command brings them back.

@@ -251,14 +251,10 @@ def up(
     run_image = images.build_project(project)
     fw_image = images.ensure_firewall()
     installed = images.installed_agents(run_image)
-    allowlist = list(firewall.compose(cfg.allowlist, installed, cfg.denylist))
-    check = cfg.check_hostnames is not False  # unset: on
     fw_id, run_id = docker.image_id(fw_image), docker.image_id(run_image)
+    fw_spec, allowlist, check = _fw_spec(project, cfg, installed, fw_image, fw_id)
     specs = {
-        "firewall": _Spec("firewall", project.firewall,
-                          firewall.create_argv(project, fw_image, fw_id, allowlist,
-                                               check_hostnames=check),
-                          [fw_id, *allowlist]),
+        "firewall": fw_spec,
         "agent": _Spec("agent", project.container,
                        agent_create_argv(project, run_image, run_id, installed, cfg,
                                          private_inputs(cfg, os.environ)),
@@ -274,6 +270,55 @@ def up(
     _act(project, specs, actions, volumes, allowlist, check, fw_image, fw_id, say)
     links = cfg.links_for(a.name for a in installed)
     _make_links(project, links, say)  # after _act: a failed link keeps the containers
+
+
+def reload_firewall(project: Project, cfg: Config, *, say: Callable[[str], None]) -> None:
+    """Apply cfg's firewall config to the running firewall in place (the agent keeps its
+    netns) when it differs from what the firewall has; says what changed."""
+    data = _inspect_owned(project, project.firewall)
+    if data is None:
+        raise Error("no firewall: `pandora up` creates it")
+    image = images.run_image(project)
+    if docker.inspect_image(image) is None:  # its agents' sign-in domains are allowed
+        raise Error("the project image is not built: `pandora up` builds it")
+    installed = images.installed_agents(image)
+    fw_image = images.FIREWALL_TAG
+    fw_id = docker.image_id(fw_image)
+    spec, allowlist, check = _fw_spec(project, cfg, installed, fw_image, fw_id)
+    argv, config_hash = split_hash(spec.argv)
+    if _current_hash(project, project.firewall, data) == config_hash:
+        say("the firewall's config is unchanged")
+        return
+    _say_change(project, spec, say)
+    firewall.reload(
+        project, allowlist, fw_id, check_hostnames=check, config_hash=config_hash
+    )
+    save_record(_record(project, spec), argv, spec.inputs)
+    say("reloaded the firewall")
+
+
+def _fw_spec(
+    project: Project,
+    cfg: Config,
+    installed: Iterable[Agent],
+    fw_image: str,
+    fw_id: str,
+) -> tuple[_Spec, list[str], bool]:
+    """(the firewall's spec, its allowlist (composed), whether it checks hostnames)."""
+    allowlist = list(firewall.compose(cfg.allowlist, installed, cfg.denylist))
+    check = cfg.check_hostnames is not False  # unset: on
+    argv = firewall.create_argv(
+        project, fw_image, fw_id, allowlist, check_hostnames=check
+    )
+    return _Spec("firewall", project.firewall, argv, [fw_id, *allowlist]), allowlist, check
+
+
+def _current_hash(project: Project, container: str, data: dict) -> str | None:
+    """The config hash the container (data: its inspect data) runs with: the firewall's
+    last reload's, else its label's (fixed at create)."""
+    if container == project.firewall and (last := firewall.applied(container)):
+        return last["config_hash"]
+    return (data["Config"].get("Labels") or {}).get(docker.CONFIG_HASH_LABEL)
 
 
 def _find_both(
@@ -295,10 +340,9 @@ def _find(
     data = _inspect_owned(project, container)
     if data is None:
         return Found("missing"), ""
-    labels = data["Config"].get("Labels") or {}
     state = "running" if data["State"]["Running"] else "stopped"
     changed = (
-        argv is not None and labels.get(docker.CONFIG_HASH_LABEL) != split_hash(argv)[1]
+        argv is not None and _current_hash(project, container, data) != split_hash(argv)[1]
     )
     return Found(state, changed), data["State"].get("StartedAt", "")
 
@@ -350,14 +394,24 @@ def _decide(
     if not changed:
         return False, False
     for spec, _ in changed:
-        saved = load_record(_record(project, spec))
-        say(f"The {spec.name}'s config changed:")
-        for line in describe_change(saved, split_hash(spec.argv)[0], spec.inputs):
-            say(f"  {line}")
+        _say_change(project, spec, say)
+    fw_saved = load_record(_record(project, specs["firewall"]))
+    if (
+        fw.changed and not agent.changed and fw_saved
+        and fw_saved["inputs"][:1] == specs["firewall"].inputs[:1]  # same image
+    ):  # fmt: skip
+        say("To keep the agent running instead, answer no and run `pandora fw reload`.")
     if ask("Recreate the changed containers?"):
         return fw.changed, agent.changed
     say("Keeping the existing containers: they run with the old config.")
     return False, False
+
+
+def _say_change(project: Project, spec: _Spec, say: Callable[[str], None]) -> None:
+    saved = load_record(_record(project, spec))
+    say(f"The {spec.name}'s config changed:")
+    for line in describe_change(saved, split_hash(spec.argv)[0], spec.inputs):
+        say(f"  {line}")
 
 
 def _act(

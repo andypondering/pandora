@@ -68,6 +68,10 @@ class Fake:
         monkeypatch.setattr(
             firewall, "start_checked", lambda p: self.log("firewall start")
         )
+        self.applied: dict | None = None  # the firewall's record of its last reload
+        monkeypatch.setattr(firewall, "applied", lambda c: self.applied)
+        monkeypatch.setattr(firewall, "reload", self.firewall_reload)
+        monkeypatch.setattr(docker, "inspect_image", lambda i: {})
         monkeypatch.setattr(clone, "add_remote", lambda p: self.log("add_remote"))
         monkeypatch.setattr(clone, "seed", lambda p: self.log("seed"))
 
@@ -92,6 +96,12 @@ class Fake:
         assert list(allowlist) == self.allowlist
         self.check_hostnames = check_hostnames
         self.has(p.firewall)
+
+    def firewall_reload(self, p, allowlist, image_id, *, check_hostnames, config_hash):
+        self.log("firewall reload")
+        assert list(allowlist) == self.allowlist and image_id == FW_ID
+        self.check_hostnames = check_hostnames
+        self.applied = {"config_hash": config_hash, "check_hostnames": check_hostnames}
 
     def run(self, argv):
         self.log(" ".join(argv[:3]) if argv[1] == "create" else " ".join(argv))
@@ -588,3 +598,74 @@ def test_check_installed(fake, p):
     fake.installed = "other\n"
     with pytest.raises(Error, match="agy is not installed.*Dockerfile.*pandora up"):
         containers.check_installed(p, "agy")
+
+
+# reload_firewall: the firewall's config applied in place; the agent stays
+
+
+def reload_firewall(p, cfg=CONFIG):
+    said: list[str] = []
+    containers.reload_firewall(p, cfg, say=said.append)
+    return said
+
+
+def save_fw_record(p, cfg=CONFIG, image=FW_ID):
+    allowlist = list(firewall.compose(cfg.allowlist, [AGENT]))
+    argv = containers.split_hash(fw_argv(p, cfg))[0]
+    containers.save_record(p.state_dir / "firewall.json", argv, [image, *allowlist])
+
+
+def test_reload_firewall_reloads_a_changed_config_records_it_and_says_what(fake, p):
+    fake.has(p.firewall, changed=True)
+    fake.has(p.container)
+    save_fw_record(p, Config(allowlist=("pypi.org",)))
+    said = reload_firewall(p)
+    assert fake.events == ["firewall reload"]
+    assert fake.check_hostnames is True
+    want = containers.split_hash(fw_argv(p))[1]
+    assert fake.applied == {"config_hash": want, "check_hostnames": True}
+    assert "  + allowlist github.com" in said and "  - allowlist pypi.org" in said
+    assert said[-1] == "reloaded the firewall"
+    fw_record = containers.load_record(p.state_dir / "firewall.json")
+    assert fw_record and fw_record["inputs"] == [FW_ID, *fake.allowlist]
+
+
+def test_reload_firewall_leaves_an_unchanged_firewall(fake, p):
+    fake.has(p.firewall)
+    assert reload_firewall(p) == ["the firewall's config is unchanged"]
+    assert fake.events == []
+
+
+def test_reload_firewall_compares_with_the_last_reload_over_the_label(fake, p):
+    fake.has(p.firewall, changed=True)  # label: the config at create
+    fake.applied = {"config_hash": containers.split_hash(fw_argv(p))[1]}
+    assert reload_firewall(p) == ["the firewall's config is unchanged"]
+
+
+def test_reload_firewall_refuses_a_missing_firewall(fake, p):
+    with pytest.raises(Error, match="no firewall: `pandora up` creates it"):
+        reload_firewall(p)
+
+
+def test_up_after_a_reload_sees_no_change(fake, p):
+    fake.has(p.firewall, changed=True)
+    fake.has(p.container)
+    fake.applied = {"config_hash": containers.split_hash(fw_argv(p))[1]}
+    asked, _ = up(p)
+    assert asked == [] and "firewall create" not in fake.events
+
+
+def test_up_names_the_reload_when_only_the_firewalls_config_changed(fake, p):
+    fake.has(p.firewall, changed=True)
+    fake.has(p.container)
+    save_fw_record(p, Config(allowlist=("pypi.org",)))
+    _, said = up(p, answer=False)
+    assert any("pandora fw reload" in line for line in said)
+
+
+def test_up_names_no_reload_for_a_new_firewall_image(fake, p):
+    fake.has(p.firewall, changed=True)
+    fake.has(p.container)
+    save_fw_record(p, image="sha256:old")
+    _, said = up(p, answer=False)
+    assert not any("reload" in line for line in said)

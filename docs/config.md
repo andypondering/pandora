@@ -256,7 +256,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 
 | Change | Applied by |
 |---|---|
-| allowlist, denylist, `firewall.check_hostnames` | `up`: asks to recreate the firewall and agent |
+| allowlist, denylist, `firewall.check_hostnames` | `fw reload`: the running firewall applies them, the agent keeps running; or `up`: asks to recreate the firewall and agent |
 | `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
 | `links` (an agent's too) | `up` makes them, in the running container; no recreate |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
@@ -265,5 +265,6 @@ Config is read at `up`. The agent command and `start` use the containers as they
 
 Recreating is cheap: the clone and the agents' sign-ins live in volumes. To see what `up`
 would compare against, Pandora keeps each container's create arguments in its state dir
-(`~/.local/state/pandora/<key>/agent.json`, `firewall.json`). Env file contents and host env
+(`~/.local/state/pandora/<key>/agent.json`, `firewall.json`); `fw reload` updates
+`firewall.json`. Env file contents and host env
 values are never written there; only their hash is kept, in a container label.

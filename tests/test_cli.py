@@ -80,8 +80,12 @@ def calls(monkeypatch) -> list[tuple]:
 
         monkeypatch.setattr(containers, name, run)
 
+    def reload_firewall(p, cfg, *, say):
+        recorded.append(("reload_firewall", p, cfg))
+
     monkeypatch.setattr(containers, "up", up)
     monkeypatch.setattr(containers, "down", down)
+    monkeypatch.setattr(containers, "reload_firewall", reload_firewall)
     lifecycle("start")
     lifecycle("stop")
     return recorded
@@ -156,6 +160,17 @@ def test_start_stop_restart_take_no_force(command, capsys):
     with pytest.raises(SystemExit) as exc:
         main([command, "--force"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("group", ["firewall", "fw"])
+def test_firewall_reload(calls, no_tty, group):
+    assert main([group, "reload"]) == 0
+    assert calls == [("reload_firewall", PROJECT, "CONFIG")]
+
+
+def test_firewall_without_a_subcommand_prints_its_help(capsys):
+    assert main(["fw"]) == 0
+    assert "reload" in capsys.readouterr().out
 
 
 def test_restart_is_stop_then_start(calls, no_tty):

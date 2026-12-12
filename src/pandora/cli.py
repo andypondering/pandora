@@ -107,6 +107,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ls.set_defaults(run=_ls)
 
+    fw = sub.add_parser("firewall", aliases=["fw"], help="the firewall's commands")
+    fw.set_defaults(run=lambda args: fw.print_help())
+    fw_sub = fw.add_subparsers(dest="fw_command", metavar="COMMAND")
+    fw_sub.add_parser(
+        "reload",
+        help="apply the allowlist, denylist and check_hostnames; the agent keeps running",
+    ).set_defaults(run=_fw_reload)
+
     blocked = sub.add_parser("blocked", help="the firewall's blocked-packet log")
     blocked.add_argument("-f", "--follow", action="store_true", help="wait for more")
     blocked.add_argument(
@@ -310,6 +318,12 @@ def _table(lines: list[tuple[str, ...]]) -> str:
         "".join(c.ljust(w) for c, w in zip(line[:-1], widths)) + line[-1] + "\n"
         for line in lines
     )
+
+
+def _fw_reload(args: argparse.Namespace) -> None:
+    p = project.locate(Path.cwd())
+    cfg = config.load(p.main_worktree, os.environ)
+    containers.reload_firewall(p, cfg, say=_say)
 
 
 def _blocked(args: argparse.Namespace) -> None:
