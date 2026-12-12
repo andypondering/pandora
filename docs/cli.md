@@ -176,8 +176,8 @@ old                  volumes(3)          /home/me/code/old
 compose logs` shows services: each line starts `firewall |` or `pandora  |`. With `-f`, lines
 come as they are written. With the firewall stopped, it shows the activity log alone.
 
-Pandora records what the agent and Pandora did in `activity.log` in the project's state
-dir (`~/.local/state/pandora/<project-key>/`), one line each, times in UTC:
+Pandora records what the agent and Pandora did in `activity.log`, by default in the
+project's state dir (`~/.local/state/pandora/<project-key>/`), one line each, times in UTC:
 
 ```
 2026-12-12 14:02:11 up: create firewall
@@ -196,7 +196,8 @@ dir (`~/.local/state/pandora/<project-key>/`), one line each, times in UTC:
   each line the command printed. `<agent>: session ...`: a `pandora AGENT` run.
 - Control characters (in ref names, git's errors) are escaped as `\n`, `\x1b`, ...
 - No container mounts the state dir: the agent can't write the log. It rotates as
-  Docker's `local` log driver; [config.md](config.md#logmax_size-logmax_file) sizes it.
+  Docker's `local` log driver; [config.md](config.md#logdir-logmax_size-logmax_file) moves
+  and sizes it.
 
 ## Docker pass-through
 

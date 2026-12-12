@@ -331,6 +331,9 @@ def test_env_file_relative_to_main_worktree(tmp_path):
         ('[init]\nagents = "fake"', "init.agents"),
         ('[init]\nagents = ["nope"]', "nope"),
         ("[log]\nnope = 1", "log.nope"),
+        ("[log]\ndir = 1", "log.dir"),
+        ('[log]\ndir = ""', "log.dir"),
+        ('[log]\ndir = "$UNSET/x"', "UNSET"),
         ("[log]\nmax_size = 20", "log.max_size"),
         ('[log]\nmax_size = "20x"', "20x"),
         ('[log]\nmax_size = "0"', "log.max_size"),
@@ -407,10 +410,27 @@ def test_project_files_set_log(tmp_path, kind):
 
 
 def test_log_keys_last_file_wins():
-    machine = Config(log_max_size="1g", log_max_file=2)
-    team = Config(log_max_size="1k")
+    machine = Config(log_max_size="1g", log_max_file=2, log_dir=Path("/m"))
+    team = Config(log_max_size="1k", log_dir=Path("/t"))
     merged = merge(machine, team, Config())
     assert (merged.log_max_size, merged.log_max_file) == ("1k", 2)
+    assert merged.log_dir == Path("/t")
+
+
+@pytest.mark.parametrize(
+    "value, resolved",
+    [("logs", "/repo/logs"), ("~/logs", "/home/u/logs"), ("$DATA/logs", "/data/logs"),
+     ("/var/log/pandora", "/var/log/pandora")],
+)  # fmt: skip
+def test_log_dir_resolves_as_paths_do(tmp_path, value, resolved):
+    c = load_text(tmp_path, f'log.dir = "{value}"', "team")
+    assert c.log_dir == Path(resolved)
+    assert c.log_dir_for("proj-1") == Path(resolved) / "proj-1"
+
+
+def test_log_dir_defaults_to_pandoras_state_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert Config().log_dir_for("proj-1") == tmp_path / "pandora" / "proj-1"
 
 
 @pytest.mark.parametrize("kind", ["team", "local"])

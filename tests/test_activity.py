@@ -40,7 +40,7 @@ def test_write_appends_in_utc(project, monkeypatch):
     finally:
         monkeypatch.delenv("TZ")
         time.tzset()
-    lines = (project.state_dir / activity.LOG).read_text().splitlines()
+    lines = (activity.log_dir(project) / activity.LOG).read_text().splitlines()
     assert [ln[20:] for ln in lines] == ["up: create firewall", "up: create agent"]
     stamp = time.strptime(lines[0][:19], "%Y-%m-%d %H:%M:%S")
     assert abs(time.mktime(stamp) - time.mktime(time.gmtime())) < 60
@@ -57,11 +57,20 @@ def test_write_rotates_by_the_machine_config(project, tmp_path, monkeypatch):
     machine_config('[log]\nmax_size = "100"\nmax_file = 3', tmp_path, monkeypatch)
     for i in range(10):
         activity.write(project, "s", f"message {i}")  # 32 bytes a line: 3 a file
-    d = project.state_dir
+    d = activity.log_dir(project)
     assert sorted(p.name for p in d.iterdir()) == [
         ".activity.lock", "activity.log", "activity.log.1", "activity.log.2"
     ]  # fmt: skip
     assert [ln[23:] for ln in activity.read(d)] == [f"message {i}" for i in range(3, 10)]
+
+
+def test_write_goes_to_the_projects_log_dir(project, tmp_path):
+    team = project.main_worktree / ".pandora" / "config.toml"
+    team.parent.mkdir()
+    team.write_text('log.dir = "logs"')
+    activity.write(project, "up", "create agent")
+    log = tmp_path / "logs" / project.key / activity.LOG
+    assert log.read_text().endswith(" up: create agent\n")
 
 
 def test_append_rotates_before_passing_max_size(tmp_path):

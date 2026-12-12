@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path
 
 from pandora import Error, activity, docker, firewall
 from pandora.containers import USER
@@ -54,16 +55,18 @@ def logs_argv(project: Project, *, follow: bool, lines: int | None) -> list[str]
     return ["docker", "exec", project.firewall, "tail", *tail, firewall.BLOCKED_LOG]
 
 
-def show(project: Project, *, firewall: bool, follow: bool, lines: int | None) -> None:
-    """`pandora logs`: the activity log, merged with the running firewall's when firewall;
+def show(
+    project: Project, log_dir: Path, *, firewall: bool, follow: bool, lines: int | None
+) -> None:
+    """`pandora logs`: the activity log in log_dir, merged with the running firewall's when firewall;
     the last lines only for lines; follow then prints new lines as they come."""
-    ours = activity.read(project.state_dir)
+    ours = activity.read(log_dir)
     if firewall:
         theirs = docker.run(logs_argv(project, follow=False, lines=None))
         shown = activity.merged(theirs.splitlines(), ours)
     else:
         shown = ours
-    tail = activity.Tail(project.state_dir / activity.LOG)  # XXX: lines written since read() are skipped
+    tail = activity.Tail(log_dir / activity.LOG)  # XXX: lines written since read() are skipped
     out = sys.stdout
     for ln in activity.last(shown, lines):
         out.write(ln + "\n")

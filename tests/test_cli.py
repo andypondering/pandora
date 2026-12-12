@@ -376,6 +376,7 @@ def test_config_text():
     assert "fake: args = --settings '/a b.json'" in lines
     assert "git: Me <from host git>" in lines
     assert "log: max_size = 20m, max_file = 5" in lines  # the defaults
+    assert f"log dir: {cfg.log_dir_for(PROJECT.key)}" in lines
     i = lines.index("allowlist (base, agents', config's):")
     assert lines[i + 1 : i + 4] == [
         "  base.example",
@@ -533,13 +534,19 @@ def test_ls_command(monkeypatch, capsys):
 
 @pytest.fixture
 def shown(monkeypatch, no_tty) -> list[tuple]:
-    """Each passthrough.show call: (firewall, follow, lines); the firewall running unless set."""
+    """Each passthrough.show call: (log dir, firewall, follow, lines); the firewall running
+    unless set; the config's log.dir /logs."""
     calls: list[tuple] = []
     monkeypatch.setattr(project, "locate", lambda cwd: PROJECT)
     monkeypatch.setattr(
         passthrough, "show",
-        lambda p, *, firewall, follow, lines: calls.append((firewall, follow, lines)),
+        lambda p, log_dir, *, firewall, follow, lines: calls.append(
+            (log_dir, firewall, follow, lines)
+        ),
     )  # fmt: skip
+    monkeypatch.setattr(
+        config, "load", lambda main_worktree, env: config.Config(log_dir=Path("/logs"))
+    )
     monkeypatch.setattr(
         docker, "inspect_container", lambda name: {"State": {"Running": True}}
     )
@@ -548,12 +555,12 @@ def shown(monkeypatch, no_tty) -> list[tuple]:
 
 def test_logs_shows_both_by_default(shown):
     assert main(["logs", "-f", "-n", "5"]) == 0
-    assert shown == [(True, True, 5)]
+    assert shown == [(Path("/logs") / PROJECT.key, True, True, 5)]
 
 
 def test_logs_pandora_shows_only_the_activity_log(shown):
     assert main(["logs", "pandora"]) == 0
-    assert shown == [(False, False, None)]
+    assert shown == [(Path("/logs") / PROJECT.key, False, False, None)]
 
 
 @pytest.mark.parametrize("state", [None, {"State": {"Running": False}}])
@@ -562,5 +569,5 @@ def test_logs_without_a_running_firewall_shows_the_activity_log(
 ):
     monkeypatch.setattr(docker, "inspect_container", lambda name: state)
     assert main(["logs"]) == 0
-    assert shown == [(False, False, None)]
+    assert shown == [(Path("/logs") / PROJECT.key, False, False, None)]
     assert "the firewall is not running" in capsys.readouterr().err

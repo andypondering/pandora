@@ -327,7 +327,7 @@ def test_push_refreshes_origin_only(env):
 
 
 def last_logged(host: Path) -> str | None:
-    lines = activity.read(locate(host).state_dir)
+    lines = activity.read(activity.log_dir(locate(host)))
     return lines[-1][20:] if lines else None
 
 
@@ -362,6 +362,6 @@ def test_helper_refuses_another_projects_key(env, tmp_path):
     seeded(host)
     other = "pandora::other-" + "0" * 64
     git(host, "config", "remote.pandora.url", other)
-    before = activity.read(locate(host).state_dir)
+    before = activity.read(activity.log_dir(locate(host)))
     assert "not this project's remote" in helper_fails(host)
-    assert activity.read(locate(host).state_dir) == before
+    assert activity.read(activity.log_dir(locate(host))) == before

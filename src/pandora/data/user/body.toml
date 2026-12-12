@@ -29,7 +29,10 @@
 # git.name = "Your Name (agent)"
 # git.email = "you@example.com"
 
-# The activity log (`pandora logs pandora`) rotates as Docker's `local` log driver.
+# The activity log (`pandora logs pandora`) is <dir>/<project key>/activity.log. Default dir:
+# Pandora's state dir. Relative paths resolve from the project's main worktree.
+# log.dir = "~/logs/pandora"
+# It rotates as Docker's `local` log driver.
 # Per file: a size with k, m or g ("-1": unlimited, no rotation):
 # log.max_size = "20m"
 # Files kept, the current one included:

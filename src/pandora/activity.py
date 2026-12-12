@@ -1,4 +1,4 @@
-"""Pandora's activity log: what the agent and Pandora did, in <state dir>/activity.log.
+"""Pandora's activity log: what the agent and Pandora did, in <log.dir>/<key>/activity.log.
 
 Lines are `YYYY-MM-DD HH:MM:SS source: message`, in UTC like the firewall's log. Rotated as
 Docker's `local` log driver, sized by the config's [log]. `pandora logs` shows it
@@ -29,7 +29,13 @@ def write(project: Project, source: str, message: str) -> None:
     """Append source's message to project's log."""
     cfg = config.load_unchecked(project.main_worktree, os.environ)
     entry = line(source, message, time.gmtime())
-    append(project.state_dir, entry, max_size=cfg.log_size(), max_file=cfg.log_files())
+    d = cfg.log_dir_for(project.key)
+    append(d, entry, max_size=cfg.log_size(), max_file=cfg.log_files())
+
+
+def log_dir(project: Project) -> Path:
+    """The dir of project's log, by its config's log.dir."""
+    return config.load_unchecked(project.main_worktree, os.environ).log_dir_for(project.key)
 
 
 def line(source: str, message: str, when: time.struct_time) -> str:
@@ -43,11 +49,11 @@ def _escape(m: re.Match[str]) -> str:
     return _NAMED.get(m[0], f"\\x{ord(m[0]):02x}")
 
 
-def append(state_dir: Path, entry: str, *, max_size: int | None, max_file: int) -> None:
-    """Append entry to the log in state_dir, rotating first when it would pass max_size."""
-    state_dir.mkdir(parents=True, exist_ok=True)
-    path = state_dir / LOG
-    with (state_dir / LOCK).open("a") as lock:
+def append(log_dir: Path, entry: str, *, max_size: int | None, max_file: int) -> None:
+    """Append entry to the log in log_dir, rotating first when it would pass max_size."""
+    log_dir.mkdir(parents=True, exist_ok=True)
+    path = log_dir / LOG
+    with (log_dir / LOCK).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         size = path.stat().st_size if path.exists() else 0
         if max_size is not None and size and size + len(entry.encode()) > max_size:
@@ -72,11 +78,11 @@ def _rotated(path: Path, n: int) -> Path:
     return path.with_name(f"{path.name}.{n}")
 
 
-def read(state_dir: Path) -> list[str]:
-    """Every line of the log in state_dir, oldest first, the rotated files' included."""
-    files = [state_dir / LOG]
+def read(log_dir: Path) -> list[str]:
+    """Every line of the log in log_dir, oldest first, the rotated files' included."""
+    files = [log_dir / LOG]
     files += sorted(
-        (p for p in state_dir.glob(f"{LOG}.*") if p.suffix[1:].isdigit()),
+        (p for p in log_dir.glob(f"{LOG}.*") if p.suffix[1:].isdigit()),
         key=lambda p: int(p.suffix[1:]),
     )
     return [ln for p in reversed(files) if p.exists() for ln in p.read_text().splitlines()]

@@ -364,10 +364,11 @@ def _logs(args: argparse.Namespace) -> None:
     if args.source == "firewall":
         argv = passthrough.logs_argv(p, follow=args.follow, lines=args.lines)
         return docker.replace(argv)
+    log_dir = config.load(p.main_worktree, os.environ).log_dir_for(p.key)
     firewall = args.source is None and _running(p.firewall)
     if args.source is None and not firewall:
         _say("the firewall is not running: only Pandora's activity log is shown")
-    passthrough.show(p, firewall=firewall, follow=args.follow, lines=args.lines)
+    passthrough.show(p, log_dir, firewall=firewall, follow=args.follow, lines=args.lines)
 
 
 def _running(container: str) -> bool:
@@ -413,6 +414,7 @@ def config_text(
         *(line for n in names for line in _agent_lines(n, cfg)),
         f"git: {cfg.git_name or 'from host git'} <{cfg.git_email or 'from host git'}>",
         _log_line(cfg),
+        f"log dir: {cfg.log_dir_for(p.key)}",
         *_listed("allowlist (base, agents', config's)",
                  (e for e in allowlist if not e.startswith(firewall.CARVE_OUT))),
         *_listed("denylist (taken out of the allowlist)", cfg.denylist),

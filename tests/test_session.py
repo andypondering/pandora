@@ -180,7 +180,7 @@ def test_published_fetches_into_pandora_refs(project, tmp_path):
 
 def logged(project: Project) -> list[str]:
     """The activity log's messages, timestamps cut."""
-    return [ln[20:] for ln in activity.read(project.state_dir)]
+    return [ln[20:] for ln in activity.read(activity.log_dir(project))]
 
 
 def test_published_failure_goes_to_the_activity_log(project):

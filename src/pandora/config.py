@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeVar
 
 from pandora import HOST_GIT, Error, agents, firewall
+from pandora.project import state_home
 
 KNOWN_AGENTS = agents.names()
 
@@ -65,6 +66,7 @@ class Config:
     git_email: str | None = None
     log_max_size: str | None = None  # None: not set in this file; "-1": unlimited
     log_max_file: int | None = None
+    log_dir: Path | None = None  # None: not set in this file, which means Pandora's state dir
 
     def log_size(self) -> int | None:
         """The activity log's file size in bytes, the default if unset; None: unlimited."""
@@ -72,6 +74,10 @@ class Config:
 
     def log_files(self) -> int:
         return self.log_max_file or LOG_MAX_FILE
+
+    def log_dir_for(self, key: str) -> Path:
+        """The activity log's dir for the project with key: <log.dir>/<key>."""
+        return (self.log_dir or state_home()) / key
 
     def agent_settings(self, agent: str) -> AgentSettings:
         """agent's settings, an unset skip_permissions made true."""
@@ -146,6 +152,7 @@ def merge(machine: Config, team: Config, local: Config) -> Config:
         git_email=_last(c.git_email for c in files),
         log_max_size=_last(c.log_max_size for c in files),
         log_max_file=_last(c.log_max_file for c in files),
+        log_dir=_last(c.log_dir for c in files),
     )
 
 
@@ -243,7 +250,7 @@ def _parse(
     init = _table(data, "init")
     _check_keys(init, {"base_image", "agents"}, "init.")
     log = _table(data, "log")
-    _check_keys(log, {"max_size", "max_file"}, "log.")
+    _check_keys(log, {"max_size", "max_file", "dir"}, "log.")
 
     def path(value: str, what: str) -> Path:
         return main_worktree / _expand(value, env, what)  # an absolute path wins
@@ -269,6 +276,7 @@ def _parse(
         git_email=git.get("email"),
         log_max_size=_max_size(log.get("max_size")),
         log_max_file=_max_file(log.get("max_file")),
+        log_dir=None if "dir" not in log else path(_log_dir(log["dir"]), "log.dir"),
         agents_settings={
             a: _agent_settings(data, a, path) for a in KNOWN_AGENTS if data.get(a)
         },  # an empty table (the templates' bare headers) sets nothing
@@ -356,6 +364,12 @@ def _max_size(value: Any) -> str | None:
         raise Error('log.max_size must be a string such as "20m"')
     if size_bytes(value) == 0:
         raise Error("log.max_size must be more than 0 (\"-1\": unlimited)")
+    return value
+
+
+def _log_dir(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise Error("log.dir must be a non-empty string")
     return value
 
 

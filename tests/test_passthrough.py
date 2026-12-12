@@ -98,11 +98,11 @@ def test_show_merges_the_firewalls_log_and_keeps_the_last_lines(
         return "2026-12-12 10:00:02.000001 IP 10.0.0.2.5 > 1.2.3.4.443\n"
 
     monkeypatch.setattr(passthrough.docker, "run", run)
-    passthrough.show(p, firewall=True, follow=False, lines=2)
+    passthrough.show(p, p.state_dir, firewall=True, follow=False, lines=2)
     assert capsys.readouterr().out == (
         "firewall | 2026-12-12 10:00:02.000001 IP 10.0.0.2.5 > 1.2.3.4.443\n"
         "pandora  | 2026-12-12 10:00:03 fake: started\n"
     )
     assert argvs == [passthrough.logs_argv(p, follow=False, lines=None)]
-    passthrough.show(p, firewall=False, follow=False, lines=None)
+    passthrough.show(p, p.state_dir, firewall=False, follow=False, lines=None)
     assert capsys.readouterr().out == (p.state_dir / "activity.log").read_text()
