@@ -8,7 +8,7 @@ from pandora import Error, agents, config
 
 
 def test_names_lists_shipped_agents():
-    assert agents.names() == ("agy", "claude", "codex")
+    assert agents.names() == ("agy", "claude", "codex", "opencode")
 
 
 def test_config_knows_the_shipped_agents():
@@ -54,6 +54,21 @@ def test_codex():
     assert a.env == {}  # no env switches: the docs recommend config.toml keys
     assert a.volumes == {"config": "/home/agent/.codex"}
     assert a.allowlist == ("chatgpt.com", "auth.openai.com", "api.openai.com")
+
+
+def test_opencode():
+    a = agents.load("opencode")
+    assert a.command == "opencode"
+    # --auto belongs to the bare command and to `run`; opencode refuses it before others
+    assert a.skip_permissions == ("--auto",)
+    assert a.skip_permissions_after == {"run": ("--auto",)}
+    assert a.env == {"OPENCODE_DISABLE_AUTOUPDATE": "1"}
+    assert a.volumes == {
+        "data": "/home/agent/.local/share/opencode",
+        "state": "/home/agent/.local/state/opencode",
+        "config": "/home/agent/.config/opencode",
+    }
+    assert a.allowlist == ("models.opencode.ai",)  # providers are the user's to allow
 
 
 @pytest.mark.parametrize("name", agents.names())

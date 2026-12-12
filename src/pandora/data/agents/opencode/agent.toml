@@ -1,0 +1,18 @@
+# opencode, the open source coding agent: how Pandora installs and runs it.
+command = "opencode"
+# NOTE: --auto is a flag of the bare command (the TUI) and of `run` only; opencode refuses it
+# before any subcommand, so its other subcommands (auth, models, mini...) get none
+skip_permissions = ["--auto"]
+
+[skip_permissions_after]
+run = ["--auto"]
+
+[env]
+# Updates come by rebuilding (docs/self-update.md)
+OPENCODE_DISABLE_AUTOUPDATE = "1"
+
+# Per-project volumes `pandora-<key>-opencode-<name>`; install.sh creates the mount points.
+[volumes]
+data = "/home/agent/.local/share/opencode" # opencode.db: sign-ins, sessions; logs
+state = "/home/agent/.local/state/opencode" # locks, the background service's registration
+config = "/home/agent/.config/opencode" # global config: the user's links go here

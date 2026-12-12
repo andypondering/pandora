@@ -106,6 +106,30 @@ def with_codex(base, tmp_path_factory):
 CODEX_PINNED = "0.176.1"  # an older release with a package (from 0.175)
 
 
+@pytest.fixture(scope="session")
+def with_opencode(base, tmp_path_factory):
+    """The base image plus opencode: `latest` (bare), then pinned to OPENCODE_PINNED (the
+    last install wins; its release metadata from FAKE_CURL); removed after."""
+    tag = f"pandora-test-{base.replace(':', '-')}-opencode"
+    ctx = tmp_path_factory.mktemp("opencode")
+    (ctx / "fake.sh").write_text(FAKE_CURL)
+    (ctx / "Dockerfile").write_text(
+        f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
+        "RUN pandora-install-agent opencode && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install-agent opencode:{OPENCODE_PINNED}' "
+        "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
+    )
+    subprocess.run(
+        ["docker", "build", "-q", "-t", tag, str(ctx)],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    yield tag
+    subprocess.run(["docker", "rmi", tag], check=False, capture_output=True)
+
+
+OPENCODE_PINNED = "2.4.6"  # an older release, in tests/data/opencode-releases
+
+
 def stable() -> str:
     return subprocess.run(
         ["curl", "-fsSL", f"{CLAUDE_RELEASES}/stable"],
@@ -114,25 +138,30 @@ def stable() -> str:
 
 
 CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
-# codex's release metadata from GitHub's API, trimmed to what install.sh reads: tests other
-# than the `latest` install spare the API's rate limit (60 calls an hour per IP)
-CODEX_RELEASES = Path(__file__).parent / "data" / "codex-releases"
+# codex's and opencode's release metadata from GitHub's API, trimmed to what install.sh
+# reads: tests other than the `latest` installs spare the API's rate limit (60 calls an hour
+# per IP)
+RELEASES = Path(__file__).parent / "data"
 
 
 def releases_script() -> str:
-    """Shell writing the CODEX_RELEASES files to /tmp/releases, for the fake curl."""
+    """Shell writing tests/data/<agent>-releases/*.json to /tmp/releases/<agent>/, for the
+    fake curl."""
     files = [
-        f"cat > /tmp/releases/{p.name} <<'JSON'\n{p.read_text()}JSON\n"
-        for p in sorted(CODEX_RELEASES.glob("*.json"))
+        f"mkdir -p /tmp/releases/{d.name.removesuffix('-releases')}\n"
+        f"cat > /tmp/releases/{d.name.removesuffix('-releases')}/{p.name} <<'JSON'\n"
+        f"{p.read_text()}JSON\n"
+        for d in sorted(RELEASES.glob("*-releases"))
+        for p in sorted(d.glob("*.json"))
     ]
-    return "mkdir -p /tmp/releases\n" + "".join(files)
+    return "".join(files)
 
 
 FAKE_RELEASE = "9.9.9"  # a codex release made up by the test: installs with no download
 
 
 def fake_release_script() -> str:
-    """Shell writing a self-consistent codex release FAKE_RELEASE to /tmp/releases: its API
+    """Shell writing a self-consistent codex release FAKE_RELEASE to /tmp/releases/codex: its API
     metadata, checksum list, package and (unchecked) signature per Linux target."""
     pkg = io.BytesIO()
     with tarfile.open(fileobj=pkg, mode="w:gz") as tar:
@@ -150,8 +179,8 @@ def fake_release_script() -> str:
     assets = [{"name": "codex-package_SHA256SUMS", "digest": digest}]
     assets += [{"name": f"{n}.sigstore"} for n in names]
     meta = {"tag_name": f"rust-v{FAKE_RELEASE}", "assets": assets}
-    d = f"/tmp/releases/rust-v{FAKE_RELEASE}"
-    files = {f"/tmp/releases/{FAKE_RELEASE}.json": json.dumps(meta).encode(),
+    d = f"/tmp/releases/codex/rust-v{FAKE_RELEASE}"
+    files = {f"/tmp/releases/codex/{FAKE_RELEASE}.json": json.dumps(meta).encode(),
              f"{d}/codex-package_SHA256SUMS": sums}  # fmt: skip
     for n in names:
         files |= {f"{d}/{n}": pkg.getvalue(), f"{d}/{n}.sigstore": b"{}"}
@@ -161,19 +190,24 @@ def fake_release_script() -> str:
     )
 
 
-# A curl ahead of the real one: codex's API calls for a tagged release get /tmp/releases'
-# copy (404 when none), and TAMPER=ratelimit a refusal; its downloads come from there when
-# it has them (FAKE_RELEASE). TAMPER=manifest edits claude's
-# downloaded manifest (its signature no longer matches), TAMPER=binary serves a fake claude
-# binary (not its checksum); for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake package,
-# TAMPER=signature serves the signature of another release's package (another signer tag too).
+# A curl ahead of the real one: codex's and opencode's API calls for a tagged release get
+# /tmp/releases' copy (404 when none), and TAMPER=ratelimit a refusal; codex's downloads come
+# from there when it has them (FAKE_RELEASE). TAMPER=manifest edits claude's downloaded
+# manifest (its signature no longer matches), TAMPER=binary serves a fake claude binary (not
+# its checksum); for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake
+# package, TAMPER=signature serves the signature of another release's package (another signer
+# tag too); for opencode, TAMPER=ocsums edits the checksum list, TAMPER=ocpackage serves a
+# fake tarball.
 FAKE_CURL = releases_script() + fake_release_script() + r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
 #!/bin/bash
 out=$3 url=$4
 case "$TAMPER:$url" in
 ratelimit:https://api.github.com/*) echo '{"message":"API rate limit exceeded"}' > "$out"; printf 403 ;;
 *:https://api.github.com/repos/openai/codex/releases/tags/rust-v*)
-  f=/tmp/releases/${url##*/rust-v}.json
+  f=/tmp/releases/codex/${url##*/rust-v}.json
+  if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
+*:https://api.github.com/repos/anomalyco/opencode/releases/tags/v*)
+  f=/tmp/releases/opencode/${url##*/v}.json
   if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
 manifest:*/manifest.json) /usr/bin/curl "$@" && sed -i 's/"buildDate"/"buildDatE"/' "$out" ;;
 binary:*/claude) echo fake > "$out" ;;
@@ -181,8 +215,10 @@ sums:*/codex-package_SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
 package:*/codex-package-*.tar.gz) echo fake > "$out" ;;
 signature:*.sigstore) exec /usr/bin/curl -fsSL -o "$out" "$(sed 's#/rust-v[^/]*/#/rust-v0.175.0/#' <<< "$url")" ;;
 *:https://github.com/openai/codex/releases/download/*)
-  f=/tmp/releases/${url#*/download/}
+  f=/tmp/releases/codex/${url#*/download/}
   if [ -e "$f" ]; then exec cp "$f" "$out"; fi; exec /usr/bin/curl "$@" ;;
+ocsums:*/opencode/*/SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
+ocpackage:*/opencode-linux-*.tar.gz) echo fake > "$out" ;;
 *) exec /usr/bin/curl "$@" ;;
 esac
 EOF
@@ -329,6 +365,7 @@ def test_agents_runtime_data_stays_out(base):
         "/opt/pandora/agents/agy/install.sh",
         "/opt/pandora/agents/claude/install.sh",
         "/opt/pandora/agents/codex/install.sh",
+        "/opt/pandora/agents/opencode/install.sh",
     ]
     assert out(base, "cat", "/etc/pandora/agents") == ""
 
@@ -496,4 +533,54 @@ def test_codex_refuses_a_tampered_download(default_base, tamper, message):
     r = run(default_base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
     assert r.returncode != 0
     assert f"codex: {message}" in r.stderr
+    assert "INSTALLED" not in r.stderr
+
+
+@pytest.mark.agents
+def test_opencode_installed(with_opencode):
+    version = out(with_opencode, "opencode", "--version", opts=("-u", "agent", *SAFE))
+    assert version == f"opencode v{OPENCODE_PINNED}"  # the pinned install replaced latest
+    assert out(with_opencode, "stat", "-c", "%U %a", "/usr/local/bin/opencode") == "root 755"
+    assert out(with_opencode, "cat", "/etc/pandora/agents") == "opencode"
+    dirs = [f"/home/agent/{d}" for d in (
+        ".config", ".config/opencode", ".local", ".local/share", ".local/share/opencode",
+        ".local/state", ".local/state/opencode",
+    )]  # fmt: skip
+    assert out(with_opencode, "stat", "-c", "%U", *dirs).split() == ["agent"] * len(dirs)
+
+
+def opencode_with_fake_curl(
+    base: str, spec: str, tamper: str = ""
+) -> subprocess.CompletedProcess:
+    script = FAKE_CURL + (
+        f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}; s=$?\n"
+        "[ ! -e /usr/local/bin/opencode ] || echo INSTALLED >&2\n"
+        "exit $s\n"
+    )
+    return run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
+
+
+def test_opencode_refuses_a_missing_release(default_base):
+    r = opencode_with_fake_curl(default_base, "opencode:0.0.1")
+    assert r.returncode != 0
+    assert "opencode: no release 0.0.1" in r.stderr
+
+
+def test_opencode_tells_a_refusal_from_a_missing_release(default_base):
+    r = opencode_with_fake_curl(default_base, f"opencode:{OPENCODE_PINNED}", "ratelimit")
+    assert r.returncode != 0
+    assert "opencode: GitHub's API refused (HTTP 403), likely its rate limit" in r.stderr
+
+
+@pytest.mark.parametrize(
+    ("tamper", "message"),
+    [
+        ("ocsums", f"checksum mismatch for the {OPENCODE_PINNED} checksum list"),
+        ("ocpackage", f"checksum mismatch for {OPENCODE_PINNED}"),
+    ],
+)
+def test_opencode_refuses_a_tampered_download(default_base, tamper, message):
+    r = opencode_with_fake_curl(default_base, f"opencode:{OPENCODE_PINNED}", tamper)
+    assert r.returncode != 0
+    assert f"opencode: {message}" in r.stderr
     assert "INSTALLED" not in r.stderr

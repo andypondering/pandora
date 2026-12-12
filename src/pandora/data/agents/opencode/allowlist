@@ -1,0 +1,5 @@
+# opencode's runtime domains, whatever the provider. GitHub (download) is needed only at
+# build; the update check is off (agent.toml). No telemetry unless the user configures one.
+# Model providers are the user's to allow: config-firewall.toml has examples.
+# the model catalog's refresh (offline, opencode uses the one it ships)
+models.opencode.ai

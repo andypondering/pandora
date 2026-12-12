@@ -1,0 +1,33 @@
+{
+  "tag_name": "v2.4.6",
+  "assets": [
+    {
+      "name": "opencode-linux-arm64-musl.tar.gz",
+      "digest": "sha256:24f69fdbc9ec6f407cc13ca62cdf4bc7b2bb44cfca1e48909495a677be7fbc6c"
+    },
+    {
+      "name": "opencode-linux-arm64.tar.gz",
+      "digest": "sha256:80cc40d5e38bdd55b70582cb640b94a2f66d336868d3683d1265304119df65b1"
+    },
+    {
+      "name": "opencode-linux-x64-baseline-musl.tar.gz",
+      "digest": "sha256:3261f89b9e0a034b5718de4e507d4d7c9169dcfad811a1bb0dac491c37e14f93"
+    },
+    {
+      "name": "opencode-linux-x64-baseline.tar.gz",
+      "digest": "sha256:fea03236fe825c9fcdebe879dc227d88031580656769fb38742ccdd7cce90fa9"
+    },
+    {
+      "name": "opencode-linux-x64-musl.tar.gz",
+      "digest": "sha256:3261f89b9e0a034b5718de4e507d4d7c9169dcfad811a1bb0dac491c37e14f93"
+    },
+    {
+      "name": "opencode-linux-x64.tar.gz",
+      "digest": "sha256:fea03236fe825c9fcdebe879dc227d88031580656769fb38742ccdd7cce90fa9"
+    },
+    {
+      "name": "SHA256SUMS",
+      "digest": "sha256:c62eda95fd7ffb3f01e1e52e799cca906ca68ec93d93514ada8552e2e4376c08"
+    }
+  ]
+}
