@@ -210,8 +210,10 @@ domain: give it dev-only, scoped credentials. And know what these choices give a
 
 - **Allowed domains accept anything** the agent sends, DNS queries for names under them
   included.
-- **Filtering is by IP address**, filled from the firewall's resolver: a CDN's other sites on
-  an address the agent looked up are reachable too.
+- **Names, not content**: the firewall checks the name in web traffic (ports 80, 443), so
+  allowing a shared-content name (`raw.githubusercontent.com`) opens everyone's content
+  there. Other ports filter by address: a CDN's other sites on an address the agent looked
+  up are reachable there.
 - **Every branch's whole history** reaches the agent, including secrets committed once and
   deleted since.
 - **Only commits travel** between your repo and the clone; other files are copied by hand.

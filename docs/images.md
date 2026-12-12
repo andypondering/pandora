@@ -22,6 +22,9 @@ Pandora builds a missing base or firewall image without `--pull`. To get the dis
 latest packages, pull the upstream image first (`docker pull debian:13-slim`, `docker pull
 archlinux:base`).
 
+An existing image is never rebuilt, even when a newer Pandora ships a changed Dockerfile
+under the same tag: after updating Pandora, get a fresh firewall image (above).
+
 ## Base images
 
 One Dockerfile per variant, chosen by tag:

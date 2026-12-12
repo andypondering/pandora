@@ -123,9 +123,12 @@ credentials in its env and mounts. Your choices that weaken the sandbox, and are
 - **DNS tunnelling to allowed domains.** The firewall's resolver forwards queries for names
   under an allowlisted domain, so data can leave in them to that domain's nameservers.
   Queries for any other name never leave the firewall.
-- **Shared IP addresses.** The firewall filters by IP address: the addresses its resolver
-  answered for allowlisted domains. A domain on a CDN shares its addresses with other sites,
-  which the agent can then reach too.
+- **Shared addresses and content.** On ports 80 and 443 the firewall's relay checks the
+  name the agent connects to, but not what the site serves: an allowed shared-content name
+  (`raw.githubusercontent.com`, `github.io`) opens everyone's content there, and a CDN that
+  routes by the `Host` inside TLS allows domain fronting. On other ports, or with the
+  hostname check off, the firewall filters by address only: a domain on a CDN opens the
+  other sites on its addresses ([firewall.md](firewall.md#limits)).
 - **Build steps.** `RUN` steps in `.pandora/Dockerfile` run without the firewall.
 - **History.** Every branch reaches the agent with its whole history, including a secret
   committed once and deleted since.

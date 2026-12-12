@@ -3,7 +3,9 @@
 The agent container has no network of its own. It joins the network namespace of a
 separate firewall container. Its dnsmasq is the agent's resolver and answers allowlisted
 domains only; its nftables rules allow loopback and the addresses dnsmasq answered (plus
-allowlisted IP addresses and ranges), and reject the rest.
+allowlisted IP addresses and ranges), and reject the rest. On ports 80 and 443 a relay
+(HAProxy) also checks the name the agent asks for: the TLS server name or HTTP Host must be
+allowlisted, so an address a CDN shares with other sites opens only the allowlisted ones.
 
 ## Quick ref: Common tasks
 
@@ -21,6 +23,17 @@ firewall.allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
 ```toml
 firewall.denylist = ["registry.npmjs.org"]
 ```
+
+**Turn the hostname check off**, for a tool that sends TLS without a server name, or
+traffic other than HTTP and TLS, to an allowlisted domain on port 80 or 443. Set it in any
+config file, then run `pandora up`:
+
+```toml
+firewall.check_hostnames = false
+```
+
+Without the check, an allowlisted domain's addresses are open to every site on them
+([Limits](#limits)).
 
 **Allow a model server on your host or LAN.** List its address and port. Your
 Docker host is the default bridge's gateway, `172.17.0.1` unless your Docker config changes
@@ -42,7 +55,10 @@ pandora blocked -f       # follow it
 Each line is a rejected packet's destination address and port. Map an address back to a
 domain with `dig -x` or your tools' error output, then allowlist the domain. A domain that
 isn't allowlisted fails earlier, at its lookup: the agent's tools report that the name
-couldn't be resolved, and nothing reaches the log.
+couldn't be resolved, and nothing reaches the log. A line starting `pandora relay:` is a
+connection the hostname relay refused (HAProxy's log line). It ends with the name the agent
+asked for, in braces: allowlist that domain if the agent needs it. Empty braces or `{-}`
+mean it sent none.
 
 **Check the effective allowlist.** `pandora config` lists it: base, agents', and your
 config's entries, less the denylist, which it lists too.
@@ -64,8 +80,8 @@ agent container     pandora-<key>      --network container:<firewall>, --cap-dro
 ```
 
 - The firewall runs on Docker's default bridge, from Pandora's own image (`pandora-fw:1`,
-  Debian with `nftables`, `tcpdump` and `dnsmasq`), with `NET_ADMIN` and `NET_BIND_SERVICE`
-  (dnsmasq listens on port 53). Nothing in it comes from your project.
+  Debian with `nftables`, `tcpdump`, `dnsmasq` and `haproxy`), with `NET_ADMIN` and
+  `NET_BIND_SERVICE` (dnsmasq listens on port 53). Nothing in it comes from your project.
 - The agent container joins with `--network container:<firewall>`, `--cap-drop ALL` and
   `--security-opt no-new-privileges`. With no `NET_ADMIN` it cannot change a rule; with no
   `NET_RAW` it cannot send raw packets; with `no-new-privileges` and no `sudo` in the base
@@ -76,21 +92,30 @@ agent container     pandora-<key>      --network container:<firewall>, --cap-dro
 Pandora builds one `table inet pandora` (IPv4 and IPv6 together):
 
 - **output**, policy drop:
-  - accept loopback and replies (`established,related`);
+  - accept loopback and replies (`established,related`), and connections redirected to the
+    relay (`ct status dnat` to its loopback ports: a redirect keeps the original outgoing
+    interface, so `oif "lo"` doesn't match them);
   - accept DNS (port 53, UDP and TCP) to the upstream nameservers only, and only from root
     (uid 0): that is dnsmasq; the agent never runs as root, so it can only ask dnsmasq;
   - reject the denylist's addresses and ranges (the `denied_v4` and `denied_v6` sets). It
     comes before the allowlist, so a denied address stays rejected even inside an allowed
     range or in an allowed domain's DNS answer;
-  - accept the allowed addresses (the `allowed_v4` and `allowed_v6` sets: the allowlist's
-    addresses and dnsmasq's answers) and ranges (`allowed_nets_v4`, `allowed_nets_v6`), on
+  - accept the allowlist's addresses and ranges (`allowed_nets_v4`, `allowed_nets_v6`), on
     any port;
   - accept TCP and UDP to the allowlist's entries with a port, on that port only
     (`allowed_ports_v4`, `allowed_ports_v6`: address or range, then port);
+  - with the hostname check, reject UDP port 443 (QUIC) to dnsmasq's answers: the relay
+    can't read its server name, and clients fall back to TCP;
+  - accept dnsmasq's answers (`resolved_v4`, `resolved_v6`), on any port;
   - log, then reject everything else (`admin-prohibited`, so the agent's tools fail fast
     instead of timing out).
 - **input**, policy drop: loopback and replies only.
 - **forward**, policy drop, no rules: nothing in the namespace routes.
+- **nat_output**, with the hostname check only: the agent's TCP to dnsmasq's answers on
+  port 443 goes to the relay at `127.0.0.1:15443`, on port 80 to `127.0.0.1:15080`
+  (`[::1]` for IPv6). Root's traffic (dnsmasq, the relay), denied addresses, and the
+  allowlist's own addresses, ranges and ports return first: a listed address keeps its
+  address rules.
 
 ### The allowlist
 
@@ -136,36 +161,72 @@ only resolver (the agent's container reads the firewall's `/etc/resolv.conf`, wh
 Added addresses stay for the firewall's lifetime. This is how Cilium's DNS-based policies,
 OpenWrt's dnsmasq `nftset` allowlists and Docker Sandboxes' resolver work.
 
+### Hostnames: the relay
+
+An address dnsmasq answered may serve many sites: a CDN's, GitHub Pages'. With
+`firewall.check_hostnames` on (the default), the agent's TCP to such an address on port 80
+or 443 goes to HAProxy in the firewall instead:
+
+- on 443 it reads the TLS server name (SNI) from the client's first message, on 80 the
+  HTTP `Host` header. TLS passes through undecrypted: no certificate for the agent to trust;
+- the name must be an allowlisted domain or a subdomain of one. Any other name, or none, is
+  refused: TLS connections are reset, HTTP requests get a 403;
+- the relay resolves the name through dnsmasq and connects to that address, never to the
+  one the agent chose. A denied subdomain gets no answer from dnsmasq, so the relay refuses
+  it too (HTTP: 502).
+
+dnsmasq drops HTTPS and SVCB records from every answer: they carry the keys for Encrypted
+Client Hello, which hides the server name. Without them, clients send it in clear.
+
+The check covers ports 80 and 443 to dnsmasq's answers. Other ports, and the addresses and
+ranges you list, stay filtered by address. With the check off, the ruleset leaves out the
+redirects and the QUIC reject; the relay still runs, unused.
+
 ### Loading and checking
 
-1. Pandora writes the ruleset (`firewall.nft`) and dnsmasq's config (`dnsmasq.conf`) to its
-   state dir, creates the firewall container, and copies them in.
+1. Pandora writes the ruleset (`firewall.nft`), dnsmasq's config (`dnsmasq.conf`) and the
+   relay's (`haproxy.cfg`) to its state dir, creates the firewall container, and copies
+   them in. A label on the container, `pandora.check_hostnames`, records whether the
+   ruleset has the hostname check.
 2. At **every** start, the firewall's entrypoint refuses a namespace that already has
    rules. It saves the nameservers Docker wrote to `/etc/resolv.conf` (the upstream, in
    `/etc/pandora/upstream.conf`), points `/etc/resolv.conf` at dnsmasq, and gives dnsmasq
-   one upstream entry per allowlisted domain. It starts dnsmasq, then loads the ruleset with
-   the upstream nameservers in one atomic `nft -f`. A stopped container's namespace loses
-   its rules, so a plain `docker start` reloads them too.
+   one upstream entry per allowlisted domain. It starts dnsmasq and the relay, waits until
+   both listen, then loads the ruleset with the upstream nameservers in one atomic
+   `nft -f`. A stopped container's namespace loses its rules, so a plain `docker start`
+   reloads them too.
 3. Pandora waits for the table, then checks the loaded ruleset: only Pandora's table, each
-   chain hooked and dropping by default, DNS sets equal to the upstream nameservers, and
-   `resolv.conf` naming only dnsmasq. Any mismatch stops the firewall, and no agent starts.
+   chain hooked and dropping by default, DNS sets equal to the upstream nameservers, the
+   relay's nat chain when the label says so, and `resolv.conf` naming only dnsmasq. Any
+   mismatch stops the firewall, and no agent starts.
 
 Rules added later in other tables can only restrict traffic (a drop is final across base
 chains). Only the firewall holds `NET_ADMIN`.
 
 ### Failing closed
 
-The firewall runs dnsmasq and the blocked-packet log reader. If either dies, the container
-stops, and the agent's namespace keeps only loopback: no network, rather than an unfiltered
-one. A restarted firewall doesn't reconnect a running agent: `pandora start`, `up` or the
-agent command restart the agent too.
+The firewall runs dnsmasq, the relay and the blocked-packet log reader. If any of them
+dies, the container stops, and the agent's namespace keeps only loopback: no network,
+rather than an unfiltered one. A restarted firewall doesn't reconnect a running agent:
+`pandora start`, `up` or the agent command restart the agent too.
 
 ## Limits
 
-- **IP filtering**: a domain on a shared CDN opens every other site on the same addresses,
-  once the agent has looked the domain up.
-- **All ports for domains**: an allowed domain's addresses are open on every port. An address
-  or range is too, unless its entry names a port.
+- **Shared-content names**: the relay checks names, not content. Allowing
+  `raw.githubusercontent.com`, `github.io` or a cloud storage domain opens everyone's
+  content there.
+- **Domain fronting**: a CDN that routes by the `Host` inside TLS lets the agent name an
+  allowlisted domain in the server name and reach another site on that CDN. Large CDNs
+  mostly refuse a mismatch; some don't.
+- **Other ports by address**: an allowed domain's addresses are open on every port, and
+  only 80 and 443 are checked by name: on any other port, a domain on a shared address opens
+  the other sites there. An address or range you list is open on every port too, unless
+  its entry names a port.
+- **What the hostname check breaks**: TLS without a server name, traffic other than HTTP
+  and TLS on ports 80 and 443, and QUIC-only clients, to allowlisted domains. Turn the check
+  off for them ([Quick ref](#quick-ref-common-tasks)).
+- **With the hostname check off**: a domain on a shared CDN opens every other site on the
+  same addresses, once the agent has looked the domain up.
 - **DNS carries data out to allowlisted domains**: queries for names under an allowlisted
   domain reach its nameservers (`<data>.example.com`). Other names never leave.
 - **Upstream nameservers change only at a start**: if the host's DNS changes (a VPN, another
@@ -176,10 +237,11 @@ agent command restart the agent too.
   private address (your LAN, your host) opens that address. Allowlist only domains whose DNS
   you trust: not names anyone can point anywhere (`nip.io`-style, dynamic DNS).
 - **Build steps** in `.pandora/Dockerfile` run with the build's network, not the firewall.
-- **The denylist removes entries, not addresses**: a denied domain stays reachable through
-  any address it shares with an allowed domain (a shared CDN), such as a denied subdomain
-  served from its allowed parent's addresses. A denied address or range, by contrast, is
-  rejected whatever resolves to it.
+- **The denylist removes entries, not addresses**: on ports other than 80 and 443, or with
+  the hostname check off, a denied domain stays reachable through any address it shares
+  with an allowed domain (a shared CDN), such as a denied subdomain served from its allowed
+  parent's addresses. A denied address or range, by contrast, is rejected whatever resolves
+  to it.
 
 ## Alternatives' solutions
 
@@ -199,5 +261,7 @@ Full comparison of the projects surveyed: [alternatives.md](alternatives.md).
 - **Cilium** (`toFQDNs` policies) and **OpenWrt** (dnsmasq `nftset`) allow the addresses
   their resolver answered for a domain, as Pandora does.
 
-A hostname-filtering proxy also avoids the shared-CDN limit, by matching each connection's
-TLS server name or HTTP host; Pandora filters by IP address, filled from its resolver.
+- **Name checks**: Docker Sandboxes match each connection's TLS server name or HTTP Host,
+  as Pandora's relay does, and document the same domain-fronting gap. sandbox-runtime's
+  proxies are explicit (HTTP, SOCKS5): each tool must be set to use them, where Pandora's
+  relay needs no tool settings.

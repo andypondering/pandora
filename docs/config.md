@@ -44,7 +44,8 @@ be committed by accident.
   Docker's error.
 - **`links`** are made in file order (machine, team, local): for a link path given twice,
   the last one wins.
-- **`git.*` and `skip_permissions`**: the last file that sets one wins. Agents' `args`,
+- **`git.*`, `firewall.check_hostnames` and `skip_permissions`**: the last file that sets
+  one wins. Agents' `args`,
   `mounts` and `links` from every file apply, in file order.
 
 ## Keys
@@ -94,8 +95,22 @@ firewall.denylist = ["registry.npmjs.org"]
 
 Taking out an agent's own domain breaks that agent. `pandora blocked` logs its rejected
 connections by address and port, not domain ([firewall.md](firewall.md#quick-ref-common-tasks)).
-The firewall allows addresses, not names: a denied domain stays reachable through any
-address it shares with an allowed one ([firewall.md](firewall.md#limits)).
+On ports other than 80 and 443, or with `firewall.check_hostnames = false`, the firewall
+allows addresses, not names: a denied domain stays reachable there through any address it
+shares with an allowed one ([firewall.md](firewall.md#limits)).
+
+### `firewall.check_hostnames`
+
+Whether the firewall checks the name in the agent's web traffic to allowlisted domains: the
+TLS server name on port 443, the HTTP `Host` on port 80 must be an allowlisted domain.
+Default: `true`. With `false`, an allowlisted domain's addresses are open to every site
+they serve ([firewall.md](firewall.md#hostnames-the-relay)). Turn it off for tools that
+send TLS without a server name, or other traffic on those ports. The team file may set it
+too: the last file that sets it wins.
+
+```toml
+firewall.check_hostnames = false
+```
 
 ### `env`
 
@@ -228,7 +243,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 
 | Change | Applied by |
 |---|---|
-| allowlist, denylist | `up`: asks to recreate the firewall and agent |
+| allowlist, denylist, `firewall.check_hostnames` | `up`: asks to recreate the firewall and agent |
 | `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
 | `links` (an agent's too) | `up` makes them, in the running container; no recreate |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |

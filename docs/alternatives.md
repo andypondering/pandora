@@ -9,7 +9,7 @@ getting secrets into the sandbox). It is not yet a full comparison.
 
 | Project | Isolation | Network | Repo access | Notes |
 |---|---|---|---|---|
-| **Pandora** | Docker containers (rootful Docker Engine, Linux) | separate firewall container; nftables allowlist by IP | own clone in a volume; git remote helper | Claude Code and agy, so far |
+| **Pandora** | Docker containers (rootful Docker Engine, Linux) | separate firewall container; nftables allowlist by IP, hostname check on 80/443 | own clone in a volume; git remote helper | Claude Code and agy, so far |
 | [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`) | microVM | egress proxy, hostname allowlist, credential injection | direct (read-write mount) or clone mode (read-only mount + own clone) | several agents; `sbx policy log` shows blocked requests |
 | [Claude Code devcontainer](https://code.claude.com/docs/en/devcontainer) | dev container | iptables in the agent's container, loaded with `sudo` at start | read-write mount | reference setup for Claude Code |
 | [Dev containers](https://containers.dev/) (VS Code, devcontainers CLI, Codespaces) | container | none by default | read-write mount at `/workspaces/<name>` | a dev environment spec, not an agent sandbox |
@@ -29,6 +29,13 @@ getting secrets into the sandbox). It is not yet a full comparison.
   may run the script through `sudo`. Pandora keeps its approach (IP sets, verified ruleset),
   moves the rules out of the agent's container, and fills the sets from its own resolver
   instead of resolving once ([firewall.md](firewall.md)).
+- **Transparent hostname relays** (sandwall, agent-sandbox, E2B, Vercel Sandbox, Cilium
+  `serverNames`): the firewall redirects TCP 80/443 to a relay that reads the TLS server
+  name or HTTP Host without decrypting. Pandora's relay (HAProxy) works the same way, and,
+  as agent-sandbox's, dials the name itself rather than the address the agent chose. As
+  sandwall does, it rejects QUIC to resolved addresses and drops HTTPS/SVCB records, so
+  clients send no Encrypted Client Hello. Their common gaps, Pandora's too: domain
+  fronting, shared-content names.
 - **sbx**: a hostname-filtering egress proxy in front of a microVM. API keys stay on the host
   and the proxy adds them to outgoing requests, so the agent holds only a placeholder. Its
   resolver answers only names an allow rule matches.
