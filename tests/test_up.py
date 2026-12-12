@@ -31,7 +31,10 @@ def project(tmp_path) -> Project:
 
 def fw_argv(p: Project, cfg: Config = CONFIG) -> list[str]:
     allowlist = firewall.compose(cfg.allowlist, [AGENT])
-    return firewall.create_argv(p, images.FIREWALL_TAG, FW_ID, allowlist)
+    check = cfg.check_hostnames is not False
+    return firewall.create_argv(
+        p, images.FIREWALL_TAG, FW_ID, allowlist, check_hostnames=check
+    )
 
 
 def agent_argv(p: Project, cfg: Config = CONFIG) -> list[str]:
@@ -50,6 +53,7 @@ class Fake:
         self.fail_on = ""  # an event that raises Error
         self.installed = "agy\n"  # the agent container's /etc/pandora/agents
         self.allowlist = ["agy.example.com", "github.com"]  # the firewall should get
+        self.check_hostnames: bool | None = None  # what the firewall got
         for name in ("run", "remove", "inspect_container", "inspect_volume", "exec_in"):
             monkeypatch.setattr(docker, name, getattr(self, name))
         monkeypatch.setattr(
@@ -83,9 +87,10 @@ class Fake:
             }},
         }  # fmt: skip
 
-    def firewall_start(self, p, allowlist, image, image_id):
+    def firewall_start(self, p, allowlist, image, image_id, *, check_hostnames):
         self.log("firewall create")
         assert list(allowlist) == self.allowlist
+        self.check_hostnames = check_hostnames
         self.has(p.firewall)
 
     def run(self, argv):
@@ -175,6 +180,22 @@ def test_up_takes_the_denylist_out_of_the_firewall_allowlist(fake, p):
     fake.allowlist = ["github.com"]
     up(p, cfg=Config(allowlist=("github.com",), denylist=("agy.example.com",)))
     assert "firewall create" in fake.events
+
+
+@pytest.mark.parametrize("setting, want", [(None, True), (True, True), (False, False)])
+def test_up_gives_the_firewall_the_hostname_check_on_unless_off(fake, p, setting, want):
+    up(p, cfg=dataclasses.replace(CONFIG, check_hostnames=setting))
+    assert fake.check_hostnames is want
+
+
+def test_up_asks_before_recreating_a_firewall_whose_check_changed(fake, p):
+    fake.has(p.firewall)  # created with the check on
+    fake.has(p.container)
+    old = containers.split_hash(fw_argv(p))[0]
+    containers.save_record(p.state_dir / "firewall.json", old, [FW_ID, *fake.allowlist])
+    asked, said = up(p, cfg=dataclasses.replace(CONFIG, check_hostnames=False))
+    assert f"  + {firewall.CHECK_LABEL}=false" in said
+    assert len(asked) == 1 and "firewall create" in fake.events
 
 
 def test_up_leaves_running_unchanged_containers_and_an_existing_clone(fake, p):

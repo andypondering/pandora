@@ -76,7 +76,7 @@ def started(
     p = make_project(tmp_path)
     entries = firewall.compose(allowlist, [], denylist=denylist)
     image_id = docker.image_id(fw_image)
-    firewall.start(p, entries, fw_image, image_id, check_hostnames)
+    firewall.start(p, entries, fw_image, image_id, check_hostnames=check_hostnames)
     sh("docker", "run", "-d", "--name", p.container, f"--network=container:{p.firewall}",
        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000",
        PROBE_IMAGE, "sleep", "infinity")  # fmt: skip
@@ -244,7 +244,8 @@ def test_plain_docker_start_reloads_the_rules(fw):
 
 def test_firewall_without_its_ruleset_exits(tmp_path, fw_image):
     p = make_project(tmp_path)
-    sh(*firewall.create_argv(p, fw_image, docker.image_id(fw_image), []))
+    image_id = docker.image_id(fw_image)
+    sh(*firewall.create_argv(p, fw_image, image_id, [], check_hostnames=False))
     try:
         sh("docker", "start", p.firewall)
         sh("docker", "wait", p.firewall)
@@ -374,3 +375,12 @@ def test_without_the_check_quic_and_other_server_names_pass(fw):
     ip = address(fw.container, "pages.github.com")
     assert https_as(fw.container, PAGES_SITE, ip).stdout in ("200", "301")
     assert "unreachable" not in udp_443(fw.container, ip)
+
+
+def test_a_restarted_firewall_keeps_and_checks_the_hostname_check(fw_relay):
+    # start_checked reads the check from the firewall's label: the nat chain must load
+    sh("docker", "stop", "-t", "1", fw_relay.container, fw_relay.firewall)
+    firewall.start_checked(fw_relay)
+    sh("docker", "start", fw_relay.container)
+    ip = address(fw_relay.container, "pages.github.com")
+    assert https_as(fw_relay.container, PAGES_SITE, ip).returncode != 0

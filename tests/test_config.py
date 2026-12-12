@@ -330,6 +330,7 @@ def test_env_file_relative_to_main_worktree(tmp_path):
         ("fake = 1", "fake"),
         ("[nope]\nskip_permissions = true", "nope"),
         ("[git]\nnope = 1", "git.nope"),
+        ("[firewall]\ncheck_hostnames = 1", "firewall.check_hostnames"),
         ("[git]\nname = 1", "git.name"),
         ('[git]\nemail = ""', "git.email"),
     ],
@@ -397,6 +398,7 @@ env_file = ["a.env"]
 links = ["/x/f:~/f"]
 [firewall]
 allowlist = ["a.com"]
+check_hostnames = false
 [git]
 name = "Me"
 [fake]
@@ -409,6 +411,7 @@ skip_permissions = false
     assert c.env_file == (Path("/repo/a.env"),)
     assert c.links == (("/x/f", "/home/agent/f"),)
     assert c.allowlist == ("a.com",)
+    assert c.check_hostnames is False
     assert c.git_name == "Me"
     assert c.agent_settings("fake").skip_permissions is False
 
@@ -476,6 +479,22 @@ def test_merge_settings_last_file_wins():
     assert merged.agent_settings("fake") == AgentSettings(
         skip_permissions=True, args=("-m", "-t", "-l")
     )
+
+
+def test_check_hostnames_unset_by_default(tmp_path):
+    # None: no file sets it, which means true (containers.up)
+    assert load_text(tmp_path, "").check_hostnames is None
+    assert load_text(tmp_path, "firewall.check_hostnames = true").check_hostnames
+
+
+@pytest.mark.parametrize(
+    "files, want",
+    [((False, None, None), False), ((None, False, True), True),
+     ((True, False, None), False), ((None, None, None), None)],
+)  # fmt: skip
+def test_merge_check_hostnames_last_file_wins(files, want):
+    configs = (Config(check_hostnames=v) for v in files)
+    assert merge(*configs).check_hostnames is want
 
 
 def test_merge_agent_settings_per_key():
@@ -695,6 +714,11 @@ def test_project_template_env_example(tmp_path):
 # The machine and local templates `init` writes
 
 
+def test_project_template_check_hostnames_example(tmp_path):
+    text = uncomment(config.project_template(), "firewall.check_hostnames = false")
+    assert load_team(tmp_path, text).check_hostnames is False
+
+
 def uncomment(text: str, line: str) -> str:
     assert f"# {line}\n" in text
     return text.replace(f"# {line}\n", f"{line}\n")
@@ -771,8 +795,10 @@ def test_user_template_firewall_and_git_examples_load(tmp_path, kind):
     for line in ("firewall.allowlist = [", '    "example.com",', "]",
                  'git.name = "Your Name (agent)"', 'git.email = "you@example.com"'):  # fmt: skip
         text = uncomment(text, line)
+    text = uncomment(text, "firewall.check_hostnames = false")
     cfg = load_text(tmp_path, text, kind)
     assert cfg.allowlist == ("example.com",)
+    assert cfg.check_hostnames is False
     assert (cfg.git_name, cfg.git_email) == ("Your Name (agent)", "you@example.com")
 
 

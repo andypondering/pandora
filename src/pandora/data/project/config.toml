@@ -18,3 +18,7 @@ firewall.allowlist = []
 # Entries taken out of every allowlist (machine's, local's, agents' own), final. A domain
 # covers its subdomains.
 # firewall.denylist = ["example.org"]
+# Web traffic (ports 80 and 443) to an allowlisted domain's addresses must name an
+# allowlisted domain: an address a CDN shares with other sites opens only those.
+# Default: true; false opens the address to every site on it.
+# firewall.check_hostnames = false

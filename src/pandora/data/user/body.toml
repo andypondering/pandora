@@ -20,6 +20,10 @@
 # Entries taken out of every allowlist; a domain covers its subdomains. Denies are final
 # and cannot be re-allowed.
 # firewall.denylist = ["example.org"]
+# Web traffic (ports 80 and 443) to an allowlisted domain's addresses must name an
+# allowlisted domain: an address a CDN shares with other sites opens only those.
+# Default: true; false opens the address to every site on it.
+# firewall.check_hostnames = false
 
 # The agent's git identity. Default: host git's user.name and user.email in the project.
 # git.name = "Your Name (agent)"

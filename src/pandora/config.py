@@ -52,6 +52,7 @@ class Config:
     init_agents: tuple[str, ...] = ()
     allowlist: tuple[str, ...] = ()
     denylist: tuple[str, ...] = ()  # taken out of every allowlist, agents' included
+    check_hostnames: bool | None = None  # None: not set in this file, which means true
     mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
     links: tuple[tuple[str, str], ...] = ()  # (target, link), absolute in the container
     env: tuple[str, ...] = ()  # `docker -e` values: KEY=VAL, or KEY for the host's
@@ -113,6 +114,7 @@ def merge(machine: Config, team: Config, local: Config) -> Config:
         machine,
         allowlist=tuple(dict.fromkeys(e for c in files for e in c.allowlist)),
         denylist=tuple(dict.fromkeys(e for c in files for e in c.denylist)),
+        check_hostnames=_last(c.check_hostnames for c in files),
         mounts=tuple(m for c in files for m in c.mounts),
         links=tuple(lk for c in files for lk in c.links),  # in order: the last one wins
         env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
@@ -232,6 +234,7 @@ def _parse(
         ),
         allowlist=_firewall_list(data, "allowlist"),
         denylist=_firewall_list(data, "denylist"),
+        check_hostnames=_check_hostnames(_table(data, "firewall")),
         mounts=tuple(
             _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
         ),
@@ -267,9 +270,16 @@ def _check_top_keys(data: dict[str, Any], kind: Kind, machine: Path) -> None:
 
 def _firewall_list(data: dict[str, Any], key: str) -> tuple[str, ...]:
     firewall = _table(data, "firewall")
-    _check_keys(firewall, {"allowlist", "denylist"}, "firewall.")
+    _check_keys(firewall, {"allowlist", "denylist", "check_hostnames"}, "firewall.")
     entries = _str_list(firewall.get(key, []), key)
     return tuple(_firewall_entry(e, key) for e in entries)
+
+
+def _check_hostnames(firewall: dict[str, Any]) -> bool | None:
+    value = firewall.get("check_hostnames")
+    if value is not None and not isinstance(value, bool):
+        raise Error("firewall.check_hostnames must be true or false")
+    return value
 
 
 def _git(table: dict[str, Any]) -> dict[str, str]:

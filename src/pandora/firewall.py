@@ -36,6 +36,8 @@ SERVERS = "/etc/pandora/servers.conf"
 RESOLVER = "127.0.0.1"  # dnsmasq, on the netns' loopback
 RELAY_CONF = "/etc/pandora/haproxy.cfg"  # copied in at create, as RULES
 RELAY_TLS_PORT, RELAY_HTTP_PORT = 15443, 15080  # on the netns' loopback
+# the firewall's label: whether its ruleset has the hostname check, for start_checked
+CHECK_LABEL = "pandora.check_hostnames"
 # set by the entrypoint when the netns has ::1 (Docker turns IPv6 off unless the network
 # has it, and HAProxy fails to bind a missing address)
 RELAY_V6_VAR = "PANDORA_V6"
@@ -369,7 +371,12 @@ def _nat_output() -> list[str]:
 
 
 def create_argv(
-    project: Project, image: str, image_id: str, allowlist: Iterable[str]
+    project: Project,
+    image: str,
+    image_id: str,
+    allowlist: Iterable[str],
+    *,
+    check_hostnames: bool,
 ) -> list[str]:
     """`docker create` of the firewall container on Docker's default bridge; only it has
     NET_ADMIN. Its config hash covers allowlist (composed) as well as image_id."""
@@ -379,6 +386,7 @@ def create_argv(
         "--label", "pandora.role=firewall",
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_BIND_SERVICE",
         "--security-opt", "no-new-privileges", "--init",
+        "--label", f"{CHECK_LABEL}={str(check_hostnames).lower()}",
     ]  # fmt: skip
     # the entries: they give the ruleset and dnsmasq's config
     return [*argv, *docker.hash_label([*argv, image], image_id, *allowlist), image]
@@ -389,7 +397,8 @@ def start(
     allowlist: Iterable[str],
     image: str,
     image_id: str,
-    check_hostnames: bool = False,
+    *,
+    check_hostnames: bool,
 ) -> None:
     """Create the firewall with the ruleset for allowlist (composed), start it and check
     what it loaded; on any failure, remove it."""
@@ -405,7 +414,10 @@ def start(
     project.state_dir.mkdir(parents=True, exist_ok=True)
     for dest, text in files.items():
         (project.state_dir / dest.rsplit("/", 1)[1]).write_text(text)
-    docker.run(create_argv(project, image, image_id, allowlist))
+    argv = create_argv(
+        project, image, image_id, allowlist, check_hostnames=check_hostnames
+    )
+    docker.run(argv)
     try:
         for dest in files:
             src = project.state_dir / dest.rsplit("/", 1)[1]
@@ -416,11 +428,14 @@ def start(
         raise
 
 
-def start_checked(project: Project, check_hostnames: bool = False) -> None:
+def start_checked(project: Project) -> None:
     """Start the existing firewall (its entrypoint reloads the ruleset copied in at create)
-    and check what it loaded; on failure, stop it: no agent may join an unchecked netns."""
+    and check what it loaded, as its label says it was made; on failure, stop it: no
+    agent may join an unchecked netns."""
+    data = docker.inspect_container(project.firewall) or {}
+    labels = data.get("Config", {}).get("Labels") or {}
     try:
-        _start_and_check(project, check_hostnames)
+        _start_and_check(project, labels.get(CHECK_LABEL) == "true")
     except Error:
         docker.run(["docker", "stop", project.firewall])
         raise

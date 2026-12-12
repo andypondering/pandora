@@ -546,19 +546,26 @@ def test_create_argv():
         "--label", "pandora.role=firewall",
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_BIND_SERVICE",
         "--security-opt", "no-new-privileges", "--init",
+        "--label", "pandora.check_hostnames=true",
     ]  # fmt: skip
     # the allowlist as composed, not its addresses: a CDN's rotation forces no recreate
     hashed = docker.config_hash([*argv, "pandora-fw:1"], "sha256:1", "github.com")
-    assert firewall.create_argv(p, "pandora-fw:1", "sha256:1", ["github.com"]) == [
+    got = firewall.create_argv(
+        p, "pandora-fw:1", "sha256:1", ["github.com"], check_hostnames=True
+    )
+    assert got == [
         *argv, "--label", f"pandora.config-hash={hashed}", "pandora-fw:1",
     ]  # fmt: skip
 
 
-def test_create_argv_hash_changes_with_the_allowlist():
-    def argv(allowlist):
-        return firewall.create_argv(project(), "pandora-fw:1", "sha256:1", allowlist)
+def test_create_argv_hash_changes_with_the_allowlist_and_the_check():
+    def argv(allowlist, check=True):
+        return firewall.create_argv(
+            project(), "pandora-fw:1", "sha256:1", allowlist, check_hostnames=check
+        )
 
     assert argv(["github.com"]) != argv(["github.com", "pypi.org"])
+    assert argv(["github.com"]) != argv(["github.com"], check=False)
 
 
 def test_entrypoint_loads_the_copied_ruleset_then_logs_its_log_group():
@@ -579,9 +586,12 @@ def test_entrypoint_loads_the_copied_ruleset_then_logs_its_log_group():
 class FakeDocker:
     """Stands in for pandora.docker: records calls; once started, nft lists our table."""
 
-    def __init__(self, monkeypatch, exits: bool = False, nat: bool = False):
+    def __init__(
+        self, monkeypatch, exits: bool = False, nat: bool = False, label: str = "false"
+    ):
         self.calls: list[str] = []
         self.nat = nat  # the loaded table has the hostname check's nat chain
+        self.label = label  # the container's check_hostnames label (None: none)
         self.started = False
         self.exits = exits  # the entrypoint fails: the container is not running
         for name in ("run", "exec_in", "remove", "inspect_container", "logs"):
@@ -596,7 +606,11 @@ class FakeDocker:
         self.calls.append(f"remove {container}")
 
     def inspect_container(self, name):
-        return {"State": {"Running": self.started and not self.exits}}
+        labels = {} if self.label is None else {firewall.CHECK_LABEL: self.label}
+        return {
+            "State": {"Running": self.started and not self.exits},
+            "Config": {"Labels": labels},
+        }
 
     def logs(self, container):
         return "pandora-firewall: no nameserver in /etc/resolv.conf"
@@ -628,7 +642,7 @@ def test_start_creates_copies_the_rules_and_resolver_config_in_starts_and_checks
     fake = FakeDocker(monkeypatch)
     p = project_in(tmp_path)
     allowlist = ["api.github.com", "1.2.3.4", "10.0.0.0/8", "!x.api.github.com", "!5.6.7.8"]
-    firewall.start(p, allowlist, "pandora-fw:1", "sha256:1")
+    firewall.start(p, allowlist, "pandora-fw:1", "sha256:1", check_hostnames=False)
     rules = p.state_dir / "firewall.nft"
     conf = p.state_dir / "dnsmasq.conf"
     relay = p.state_dir / "haproxy.cfg"
@@ -640,7 +654,11 @@ def test_start_creates_copies_the_rules_and_resolver_config_in_starts_and_checks
     # the relay runs with the check off too: only the ruleset's redirects differ
     assert relay.read_text() == firewall.relay_conf(["api.github.com"])
     assert fake.calls == [
-        " ".join(firewall.create_argv(p, "pandora-fw:1", "sha256:1", allowlist)),
+        " ".join(
+            firewall.create_argv(
+                p, "pandora-fw:1", "sha256:1", allowlist, check_hostnames=False
+            )
+        ),
         f"docker cp {rules} {p.firewall}:{firewall.RULES}",
         f"docker cp {conf} {p.firewall}:{firewall.DNSMASQ_CONF}",
         f"docker cp {relay} {p.firewall}:{firewall.RELAY_CONF}",
@@ -665,7 +683,8 @@ def test_start_with_the_hostname_check_loads_and_checks_the_redirects(
 def test_start_checks_the_domains_before_creating_the_container(monkeypatch, tmp_path):
     fake = FakeDocker(monkeypatch)
     with pytest.raises(Error, match="not a domain name"):
-        firewall.start(project_in(tmp_path), ["a/b"], "pandora-fw:1", "sha256:1")
+        p = project_in(tmp_path)
+        firewall.start(p, ["a/b"], "pandora-fw:1", "sha256:1", check_hostnames=True)
     assert fake.calls == []
 
 
@@ -675,7 +694,7 @@ def test_start_removes_a_firewall_that_exits(monkeypatch, tmp_path):
     with pytest.raises(
         Error, match="the firewall exited: pandora-firewall: no nameserver"
     ):
-        firewall.start(p, [], "pandora-fw:1", "sha256:1")
+        firewall.start(p, [], "pandora-fw:1", "sha256:1", check_hostnames=True)
     assert fake.calls[-1] == f"remove {p.firewall}"
 
 
@@ -684,6 +703,18 @@ def test_start_checked_starts_an_existing_firewall_and_checks_it(monkeypatch):
     p = project()
     firewall.start_checked(p)
     assert fake.calls == [f"docker start {p.firewall}", *CHECKS]
+
+
+@pytest.mark.parametrize("label", ["false", None])  # None: made before the check
+def test_start_checked_takes_the_check_from_the_firewalls_label(monkeypatch, label):
+    p = project()
+    FakeDocker(monkeypatch, label=label)
+    firewall.start_checked(p)  # no nat chain needed
+    FakeDocker(monkeypatch, label="true")
+    with pytest.raises(Error, match="missing chain nat_output"):
+        firewall.start_checked(p)
+    FakeDocker(monkeypatch, label="true", nat=True)
+    firewall.start_checked(p)
 
 
 def test_start_checked_stops_a_failing_firewall_and_keeps_it(monkeypatch):

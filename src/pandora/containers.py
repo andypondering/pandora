@@ -251,10 +251,12 @@ def up(
     fw_image = images.ensure_firewall()
     installed = images.installed_agents(run_image)
     allowlist = list(firewall.compose(cfg.allowlist, installed, cfg.denylist))
+    check = cfg.check_hostnames is not False  # unset: on
     fw_id, run_id = docker.image_id(fw_image), docker.image_id(run_image)
     specs = {
         "firewall": _Spec("firewall", project.firewall,
-                          firewall.create_argv(project, fw_image, fw_id, allowlist),
+                          firewall.create_argv(project, fw_image, fw_id, allowlist,
+                                               check_hostnames=check),
                           [fw_id, *allowlist]),
         "agent": _Spec("agent", project.container,
                        agent_create_argv(project, run_image, run_id, installed, cfg,
@@ -268,7 +270,7 @@ def up(
     volumes = _volumes(project, installed)
     recreate_fw, recreate_agent = _decide(project, specs, fw, agent, recreate, ask, say)
     actions = plan(fw, agent, recreate_fw, recreate_agent)
-    _act(project, specs, actions, volumes, allowlist, fw_image, fw_id, say)
+    _act(project, specs, actions, volumes, allowlist, check, fw_image, fw_id, say)
     links = cfg.links_for(a.name for a in installed)
     _make_links(project, links, say)  # after _act: a failed link keeps the containers
 
@@ -363,6 +365,7 @@ def _act(
     actions: list[Action],
     volumes: list[str],
     allowlist: list[str],
+    check_hostnames: bool,
     fw_image: str,
     fw_id: str,
     say: Callable[[str], None],
@@ -378,7 +381,9 @@ def _act(
             if verb == "remove":
                 docker.remove(spec.container)
             elif verb == "create" and which == "firewall":
-                firewall.start(project, allowlist, fw_image, fw_id)
+                firewall.start(
+                    project, allowlist, fw_image, fw_id, check_hostnames=check_hostnames
+                )
                 created.append(spec.container)
             elif verb == "create":
                 docker.run(spec.argv)
