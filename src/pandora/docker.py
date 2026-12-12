@@ -4,11 +4,13 @@ Every docker call goes through here, so tests can stand a fake `docker` on PATH.
 """
 
 import hashlib
+import io
 import json
 import os
 import signal
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from typing import NoReturn
 
@@ -83,6 +85,19 @@ def exec_in(
             f"in {container}: {what or ' '.join(argv)} failed: {r.stderr.strip()}"
         )
     return r.stdout
+
+
+def read_file(container: str, path: str) -> str | None:
+    """A file's text from the container, running or not; None when it has no such file."""
+    r = subprocess.run(["docker", "cp", f"{container}:{path}", "-"], check=False,
+                       capture_output=True)  # fmt: skip
+    if r.returncode:
+        return None
+    # `docker cp ... -` writes a tar of the one file
+    with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tar:
+        member = tar.next()
+        f = tar.extractfile(member) if member else None
+        return f.read().decode() if f else None
 
 
 def run(argv: list[str]) -> str:

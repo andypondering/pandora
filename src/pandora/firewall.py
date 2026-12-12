@@ -15,6 +15,7 @@ import re
 import time
 from collections.abc import Iterable
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
 from pandora import Error, docker
@@ -38,6 +39,9 @@ RELAY_CONF = "/etc/pandora/haproxy.cfg"  # copied in at create, as RULES
 RELAY_TLS_PORT, RELAY_HTTP_PORT = 15443, 15080  # on the netns' loopback
 # the firewall's label: whether its ruleset has the hostname check, for start_checked
 CHECK_LABEL = "pandora.check_hostnames"
+# in the firewall, from its last reload: the config hash and check_hostnames it applied,
+# which its labels (fixed at create) no longer say
+APPLIED = "/etc/pandora/applied.json"
 # set by the entrypoint when the netns has ::1 (Docker turns IPv6 off unless the network
 # has it, and HAProxy fails to bind a missing address)
 RELAY_V6_VAR = "PANDORA_V6"
@@ -403,24 +407,13 @@ def start(
     """Create the firewall with the ruleset for allowlist (composed), start it and check
     what it loaded; on any failure, remove it."""
     allowlist = list(allowlist)
-    domains, addresses = split(allowlist)
-    carved, denied = carve_outs(allowlist)
-    # before the container: nothing to clean up
-    files = {
-        RULES: ruleset(addresses, denied, check_hostnames),
-        DNSMASQ_CONF: dnsmasq_conf(domains, carved),
-        RELAY_CONF: relay_conf(domains),  # runs with the check off too: one entrypoint path
-    }
-    project.state_dir.mkdir(parents=True, exist_ok=True)
-    for dest, text in files.items():
-        (project.state_dir / dest.rsplit("/", 1)[1]).write_text(text)
+    files = _write_files(project, allowlist, check_hostnames)  # before the container
     argv = create_argv(
         project, image, image_id, allowlist, check_hostnames=check_hostnames
     )
     docker.run(argv)
     try:
-        for dest in files:
-            src = project.state_dir / dest.rsplit("/", 1)[1]
+        for dest, src in files.items():
             docker.run(["docker", "cp", str(src), f"{project.firewall}:{dest}"])
         _start_and_check(project, check_hostnames)
     except Error:
@@ -428,14 +421,77 @@ def start(
         raise
 
 
+def reload(
+    project: Project,
+    allowlist: Iterable[str],
+    image_id: str,
+    *,
+    check_hostnames: bool,
+    config_hash: str,
+) -> None:
+    """Apply allowlist (composed) to the running firewall, which keeps its netns and so the
+    agent: its entrypoint checks all new files before it applies any. Records config_hash."""
+    data = docker.inspect_container(project.firewall)
+    if data is None:
+        raise Error("no firewall: `pandora up` creates it")
+    if not data["State"]["Running"]:
+        raise Error("the firewall is not running: `pandora up` applies the config")
+    if data.get("Image") != image_id:  # an older entrypoint may have no reload
+        raise Error("the firewall image changed: `pandora up` recreates the firewall")
+    files = _write_files(project, list(allowlist), check_hostnames)
+    for dest, src in files.items():
+        docker.run(["docker", "cp", str(src), f"{project.firewall}:{dest}.new"])
+    try:
+        docker.exec_in(project.firewall, ["pandora-firewall", "reload"], user="root",
+                       what="the firewall's reload")  # fmt: skip
+    except Error:
+        state = docker.inspect_container(project.firewall)
+        if state and state["State"]["Running"]:
+            raise  # refused: the entrypoint's message says why
+        logs = docker.logs(project.firewall)
+        raise Error(f"the firewall stopped during the reload: {logs}") from None
+    _check(project, _list_ruleset(project.firewall), check_hostnames)
+    record = project.state_dir / APPLIED.rsplit("/", 1)[1]
+    applied = {"config_hash": config_hash, "check_hostnames": check_hostnames}
+    record.write_text(json.dumps(applied) + "\n")
+    docker.run(["docker", "cp", str(record), f"{project.firewall}:{APPLIED}"])
+
+
+def applied(container: str) -> dict[str, Any] | None:
+    """What the firewall's last reload applied (see APPLIED); None before any reload."""
+    text = docker.read_file(container, APPLIED)
+    return None if text is None else json.loads(text)
+
+
+def _write_files(
+    project: Project, allowlist: list[str], check_hostnames: bool
+) -> dict[str, Path]:
+    """Write the firewall's files for allowlist to the state dir: {path in it: file}."""
+    domains, addresses = split(allowlist)
+    carved, denied = carve_outs(allowlist)
+    texts = {
+        RULES: ruleset(addresses, denied, check_hostnames),
+        DNSMASQ_CONF: dnsmasq_conf(domains, carved),
+        RELAY_CONF: relay_conf(domains),  # runs with the check off too: one entrypoint path
+    }
+    project.state_dir.mkdir(parents=True, exist_ok=True)
+    files = {}
+    for dest, text in texts.items():
+        files[dest] = project.state_dir / dest.rsplit("/", 1)[1]
+        files[dest].write_text(text)
+    return files
+
+
 def start_checked(project: Project) -> None:
-    """Start the existing firewall (its entrypoint reloads the ruleset copied in at create)
-    and check what it loaded, as its label says it was made; on failure, stop it: no
-    agent may join an unchecked netns."""
+    """Start the existing firewall (its entrypoint loads the ruleset copied in at create or
+    by the last reload) and check what it loaded, as its last reload or else its label says
+    it was made; on failure, stop it: no agent may join an unchecked netns."""
     data = docker.inspect_container(project.firewall) or {}
     labels = data.get("Config", {}).get("Labels") or {}
+    last = applied(project.firewall)
+    check = last["check_hostnames"] if last else labels.get(CHECK_LABEL) == "true"
     try:
-        _start_and_check(project, labels.get(CHECK_LABEL) == "true")
+        _start_and_check(project, check)
     except Error:
         docker.run(["docker", "stop", project.firewall])
         raise
@@ -443,8 +499,10 @@ def start_checked(project: Project) -> None:
 
 def _start_and_check(project: Project, check_hostnames: bool) -> None:
     docker.run(["docker", "start", project.firewall])
-    listing = _wait_loaded(project.firewall)
+    _check(project, _wait_loaded(project.firewall), check_hostnames)
 
+
+def _check(project: Project, listing: dict[str, Any], check_hostnames: bool) -> None:
     def cat(path: str) -> str:
         return docker.exec_in(project.firewall, ["cat", path], user="root")
 

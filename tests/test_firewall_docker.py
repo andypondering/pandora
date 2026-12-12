@@ -384,3 +384,113 @@ def test_a_restarted_firewall_keeps_and_checks_the_hostname_check(fw_relay):
     sh("docker", "start", fw_relay.container)
     ip = address(fw_relay.container, "pages.github.com")
     assert https_as(fw_relay.container, PAGES_SITE, ip).returncode != 0
+
+
+# The reload: the agent keeps the firewall's netns while the firewall's config changes
+
+
+def reload(p: Project, fw_image: str, allowlist, denylist=(), check_hostnames=False):
+    entries = firewall.compose(allowlist, [], denylist=denylist)
+    firewall.reload(p, entries, docker.image_id(fw_image),
+                    check_hostnames=check_hostnames, config_hash="test")  # fmt: skip
+
+
+def started_at(container: str) -> str:
+    return sh("docker", "inspect", "-f", "{{.State.StartedAt}}", container).stdout
+
+
+def test_reload_applies_a_new_allowlist_and_keeps_both_containers(fw, fw_image):
+    before = started_at(fw.container), started_at(fw.firewall)
+    assert not lookup(fw.container, "example.com").stdout.strip()
+    reload(fw, fw_image, ["github.com", "example.com"], ["docs.github.com"])
+    assert reaches(fw.container, "example.com", 443)
+    assert reaches(fw.container, "github.com", 443)
+    assert not lookup(fw.container, "docs.github.com").stdout.strip()
+    assert not reaches(fw.container, OTHER_IP, 443)
+    assert (started_at(fw.container), started_at(fw.firewall)) == before
+    log = sh("docker", "exec", fw.firewall, "cat", firewall.BLOCKED_LOG).stdout
+    assert "pandora-firewall: reloaded" in log
+    assert firewall.applied(fw.firewall) == {"config_hash": "test", "check_hostnames": False}
+
+
+def test_reload_takes_out_what_the_allowlist_no_longer_has(fw, fw_image):
+    ip = address(fw.container, "github.com")
+    reload(fw, fw_image, ["example.com"])
+    assert not lookup(fw.container, "github.com").stdout.strip()
+    assert not reaches(fw.container, ip, 443)  # the resolved sets start empty
+    assert reaches(fw.container, "example.com", 443)
+
+
+def test_reload_turns_the_hostname_check_on_and_a_restart_keeps_it(fw, fw_image):
+    ip = address(fw.container, "pages.github.com")
+    assert https_as(fw.container, PAGES_SITE, ip).stdout in ("200", "301")
+    reload(fw, fw_image, ["github.com"], check_hostnames=True)
+    ip = address(fw.container, "pages.github.com")
+    assert https_as(fw.container, PAGES_SITE, ip).returncode != 0
+    assert curl(fw.container, "https://github.com").stdout == "200"
+    # start_checked takes the check from the reload, not the label (false): the nat chain
+    sh("docker", "stop", "-t", "1", fw.container, fw.firewall)
+    firewall.start_checked(fw)
+    sh("docker", "start", fw.container)
+    ip = address(fw.container, "pages.github.com")
+    assert https_as(fw.container, PAGES_SITE, ip).returncode != 0
+
+
+def test_reload_keeps_open_connections(tmp_path, fw_image):
+    sink = f"pandora-test-sink-{tmp_path.name}"
+    # it keeps running after the connection closes, for the check below
+    sh("docker", "run", "-d", "--name", sink, PROBE_IMAGE,
+       "sh", "-c", "nc -l 9000 >/tmp/got; sleep infinity")  # fmt: skip
+    gen = None
+    try:
+        data = json.loads(sh("docker", "inspect", sink).stdout)[0]
+        ip = data["NetworkSettings"]["Networks"]["bridge"]["IPAddress"]
+        gen = started(tmp_path, fw_image, [ip], [])
+        p = next(gen)
+        # the agent's connection: opened before the reload, written to after it
+        script = (f"exec 3<>/dev/tcp/{ip}/9000; touch /tmp/open; "
+                  "while [ ! -e /tmp/go ]; do sleep 0.1; done; "
+                  "echo after >&3 && touch /tmp/sent")  # fmt: skip
+        sh("docker", "exec", "-d", p.container, "bash", "-c", script)
+        wait_for(lambda: sh("docker", "exec", p.container, "test", "-e", "/tmp/open",
+                            check=False).returncode == 0)  # fmt: skip
+        reload(p, fw_image, [])  # the sink's address: no longer allowed
+        sh("docker", "exec", p.container, "touch", "/tmp/go")
+        wait_for(lambda: sh("docker", "exec", p.container, "test", "-e", "/tmp/sent",
+                            check=False).returncode == 0)  # fmt: skip
+        for _ in range(50):
+            got = sh("docker", "exec", sink, "cat", "/tmp/got", check=False)
+            if "after" in got.stdout:
+                break
+            time.sleep(0.1)
+        assert "after" in got.stdout, (got.stdout, got.stderr)
+    finally:
+        if gen:
+            next(gen, None)  # removes the firewall and the probe
+        docker.remove(sink)
+
+
+def wait_for(condition, tries: int = 50) -> None:
+    for _ in range(tries):
+        if condition():
+            return
+        time.sleep(0.1)
+    raise AssertionError("timed out")
+
+
+def test_reload_refuses_a_bad_config_and_keeps_the_running_one(fw):
+    for path in (firewall.RULES, firewall.DNSMASQ_CONF, firewall.RELAY_CONF):
+        sh("docker", "exec", fw.firewall, "cp", path, f"{path}.new")
+    sh("docker", "exec", fw.firewall, "sh", "-c", f"echo nonsense >>{firewall.RULES}.new")
+    r = sh("docker", "exec", fw.firewall, "pandora-firewall", "reload", check=False)
+    assert r.returncode != 0 and "does not load" in r.stderr
+    assert reaches(fw.container, "github.com", 443)
+    assert not reaches(fw.container, OTHER_IP, 443)
+    # the next reload starts from no new files
+    r = sh("docker", "exec", fw.firewall, "ls", f"{firewall.RULES}.new", check=False)
+    assert r.returncode != 0
+
+
+def test_a_relay_death_after_a_reload_still_stops_the_firewall(fw, fw_image):
+    reload(fw, fw_image, ["github.com"])
+    test_log_reader_or_resolver_death_stops_the_firewall(fw, "haproxy")

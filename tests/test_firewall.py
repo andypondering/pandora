@@ -594,7 +594,7 @@ class FakeDocker:
         self.label = label  # the container's check_hostnames label (None: none)
         self.started = False
         self.exits = exits  # the entrypoint fails: the container is not running
-        for name in ("run", "exec_in", "remove", "inspect_container", "logs"):
+        for name in ("run", "exec_in", "remove", "inspect_container", "logs", "read_file"):
             monkeypatch.setattr(firewall.docker, name, getattr(self, name))
 
     def run(self, argv):
@@ -614,6 +614,9 @@ class FakeDocker:
 
     def logs(self, container):
         return "pandora-firewall: no nameserver in /etc/resolv.conf"
+
+    def read_file(self, container, path):
+        return None  # no reload yet: no applied.json
 
     def exec_in(self, container, argv, *, user="agent", stdin=None):
         assert user == "root" and self.started
@@ -726,3 +729,121 @@ def test_start_checked_stops_a_failing_firewall_and_keeps_it(monkeypatch):
     with pytest.raises(Error, match="bad rules"):
         firewall.start_checked(p)
     assert fake.calls[-1] == f"docker stop {p.firewall}"
+
+
+class FakeReload(FakeDocker):
+    """FakeDocker with a running firewall made from image, and the files read back from it."""
+
+    def __init__(self, monkeypatch, *, running=True, image="sha256:1", applied=None):
+        super().__init__(monkeypatch)
+        self.started = running
+        self.image = image
+        self.applied = applied  # applied.json's text in the firewall (None: missing)
+
+    def inspect_container(self, name):
+        return super().inspect_container(name) | {"Image": self.image}
+
+    def read_file(self, container, path):
+        assert path == firewall.APPLIED
+        return self.applied
+
+    def exec_in(self, container, argv, *, user="agent", stdin=None, what=None):
+        if argv == ["pandora-firewall", "reload"]:
+            assert user == "root"
+            self.calls.append("exec pandora-firewall reload")
+            return ""
+        return super().exec_in(container, argv, user=user, stdin=stdin)
+
+
+def reload(p, allowlist=("github.com",), check=False):
+    firewall.reload(p, list(allowlist), "sha256:1", check_hostnames=check, config_hash="h1")
+
+
+def test_reload_copies_new_files_in_has_the_entrypoint_apply_them_and_checks(
+    monkeypatch, tmp_path
+):
+    fake = FakeReload(monkeypatch)
+    p = project_in(tmp_path)
+    reload(p, ["api.github.com", "1.2.3.4", "!x.api.github.com"])
+    s = p.state_dir
+    assert (s / "firewall.nft").read_text() == firewall.ruleset(["1.2.3.4"])
+    assert (s / "dnsmasq.conf").read_text() == firewall.dnsmasq_conf(
+        ["api.github.com"], ["x.api.github.com"]
+    )
+    assert (s / "haproxy.cfg").read_text() == firewall.relay_conf(["api.github.com"])
+    applied = json.loads((s / "applied.json").read_text())
+    assert applied == {"config_hash": "h1", "check_hostnames": False}
+    assert fake.calls == [
+        f"docker cp {s / 'firewall.nft'} {p.firewall}:{firewall.RULES}.new",
+        f"docker cp {s / 'dnsmasq.conf'} {p.firewall}:{firewall.DNSMASQ_CONF}.new",
+        f"docker cp {s / 'haproxy.cfg'} {p.firewall}:{firewall.RELAY_CONF}.new",
+        "exec pandora-firewall reload",
+        *CHECKS,
+        f"docker cp {s / 'applied.json'} {p.firewall}:{firewall.APPLIED}",
+    ]
+
+
+def test_reload_names_the_firewalls_log_when_it_stopped(monkeypatch, tmp_path):
+    fake = FakeReload(monkeypatch)
+
+    def exec_in(container, argv, *, user="agent", stdin=None, what=None):
+        fake.started = False  # the entrypoint failed: the container stopped
+        raise Error("in fw: the firewall's reload failed: ")
+
+    monkeypatch.setattr(firewall.docker, "exec_in", exec_in)
+    with pytest.raises(Error, match="the firewall stopped during the reload: pandora-fire"):
+        reload(project_in(tmp_path))
+
+
+def test_reload_with_the_hostname_check_checks_its_nat_chain(monkeypatch, tmp_path):
+    p = project_in(tmp_path)
+    fake = FakeReload(monkeypatch)
+    with pytest.raises(Error, match="missing chain nat_output"):
+        reload(p, check=True)
+    assert not any(firewall.APPLIED in c for c in fake.calls)  # not recorded
+    fake.nat = True
+    reload(p, check=True)
+
+
+@pytest.mark.parametrize(
+    ("running", "image", "message"),
+    [
+        (False, "sha256:1", "the firewall is not running: `pandora up` applies"),
+        (True, "sha256:0", "the firewall image changed: `pandora up` recreates"),
+    ],
+)
+def test_reload_refuses_a_stopped_firewall_or_one_of_another_image(
+    monkeypatch, tmp_path, running, image, message
+):
+    fake = FakeReload(monkeypatch, running=running, image=image)
+    with pytest.raises(Error, match=message):
+        reload(project_in(tmp_path))
+    assert fake.calls == []
+
+
+def test_reload_refuses_a_missing_firewall(monkeypatch, tmp_path):
+    FakeReload(monkeypatch)
+    monkeypatch.setattr(firewall.docker, "inspect_container", lambda name: None)
+    with pytest.raises(Error, match="no firewall: `pandora up` creates"):
+        reload(project_in(tmp_path))
+
+
+def test_applied_reads_the_firewalls_record_or_none(monkeypatch):
+    FakeReload(monkeypatch, applied='{"config_hash": "h1", "check_hostnames": true}\n')
+    assert firewall.applied("fw") == {"config_hash": "h1", "check_hostnames": True}
+    FakeReload(monkeypatch)
+    assert firewall.applied("fw") is None
+
+
+def test_start_checked_takes_the_check_from_the_last_reload_over_the_label(monkeypatch):
+    p = project()
+    fake = FakeReload(monkeypatch, running=False, applied='{"check_hostnames": true}')
+    with pytest.raises(Error, match="missing chain nat_output"):
+        firewall.start_checked(p)  # label false; the reload turned the check on
+    fake.nat = True
+    firewall.start_checked(p)
+
+
+def test_entrypoint_has_a_reload_the_running_entrypoint_applies():
+    script = (images.data_dir() / "images" / "firewall" / "pandora-firewall").read_text()
+    assert '"${1:-}" = reload' in script and "trap " in script and " HUP" in script

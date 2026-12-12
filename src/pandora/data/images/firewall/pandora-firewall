@@ -3,22 +3,42 @@
 # A stopped container's netns loses its rules, so a plain `docker start` must reload them:
 # refuse a netns that already has rules. Save the nameservers Docker wrote to resolv.conf
 # (firewall.py's UPSTREAM) and point it at dnsmasq: the agent's container reads this file too.
-# Write dnsmasq's upstream per allowlisted domain (SERVERS). Start dnsmasq, then the hostname
-# relay (HAProxy, RELAY_CONF; its refusals go to the blocked log), then load the ruleset
-# Pandora copied in (firewall.py's RULES) with
-# the upstream nameservers added to its DNS sets, in one transaction: the loaded table tells
+# Start dnsmasq (its upstream per allowlisted domain in SERVERS), then the hostname relay
+# (HAProxy, RELAY_CONF; its refusals go to the blocked log), then load the ruleset (RULES)
+# with the upstream nameservers in its DNS sets, in one transaction: the loaded table tells
 # Pandora the firewall is ready. Then log rejected packets (nflog group 1, LOG_GROUP).
+# `pandora-firewall reload` (docker exec): the running entrypoint checks the *.new files
+# Pandora copied in, then applies them (see reload); the agent keeps the netns.
 # If dnsmasq, the relay or the log reader dies, the container stops: the agent loses its
 # network.
 set -euo pipefail
 rules=/etc/pandora/firewall.nft conf=/etc/pandora/dnsmasq.conf
 upstream=/etc/pandora/upstream.conf servers=/etc/pandora/servers.conf
 relay=/etc/pandora/haproxy.cfg blocked=/var/log/pandora/blocked.log
+pidfile=/run/pandora-firewall.pid status=/run/pandora-firewall.reload
 mark='# pandora-firewall: dnsmasq'
 fail() {
   echo "pandora-firewall: $*" >&2
   exit 1
 }
+
+# the reload command: signal the entrypoint and wait for the result it writes to $status
+if [ "${1:-}" = reload ]; then
+  rm -f "$status"
+  pid=$(cat "$pidfile")
+  for i in {0..299}; do
+    # again each second: a HUP just before the entrypoint's wait waits for a child to end
+    [ $((i % 10)) -ne 0 ] || kill -HUP "$pid"
+    if [ -f "$status" ]; then
+      read -r result <"$status"
+      [ "$result" = ok ] && exit 0
+      fail "reload: ${result}"
+    fi
+    kill -0 "$pid" 2>/dev/null || fail "reload: the firewall stopped"
+    sleep 0.1
+  done
+  fail "reload: no result in time"
+fi
 
 [ -f "$rules" ] || fail "no $rules"
 [ -f "$conf" ] || fail "no $conf"
@@ -38,43 +58,127 @@ while read -r key value _; do
   esac
 done <"$upstream"
 [ -n "$v4$v6" ] || fail "no nameserver in $upstream"
-# each allowlisted domain (its nftset line in dnsmasq's config) to every upstream nameserver
-sed -n 's|^nftset=/\([^/]*\)/.*|\1|p' "$conf" | while read -r domain; do
-  for ns in ${v4//,/} ${v6//,/}; do echo "server=/$domain/$ns"; done
-done >"$servers"
 
-# whether 127.0.0.1:PORT listens: /proc/net/udp state 07, tcp 0A (LISTEN); ports in hex there
-listens() { grep -q " 0100007F:$(printf %04X "$2") 00000000:0000 $3 " "/proc/net/$1"; }
-# wait until pid listens; the loaded table below tells Pandora the firewall is ready, so it
+# each allowlisted domain (its nftset line in dnsmasq's config) to every upstream nameserver
+write_servers() {
+  sed -n 's|^nftset=/\([^/]*\)/.*|\1|p' "$conf" | while read -r domain; do
+    for ns in ${v4//,/} ${v6//,/}; do echo "server=/$domain/$ns"; done
+  done >"$servers"
+}
+
+# the ruleset in FILE with the upstream nameservers; with replace, it replaces the loaded
+# table in the same transaction
+ruleset() { # FILE [replace]
+  [ -z "${2:-}" ] || echo "delete table inet pandora"
+  cat "$1"
+  [ -z "$v4" ] || echo "add element inet pandora dns_v4 { $v4 }"
+  [ -z "$v6" ] || echo "add element inet pandora dns_v6 { $v6 }"
+}
+
+# whether PID holds the socket listening on 127.0.0.1:PORT: /proc/net/udp state 07, tcp 0A
+# (LISTEN); ports in hex there. By owner: a reloaded relay's predecessor listens a moment longer
+listens() { # PID PROTO PORT STATE
+  local inode
+  for inode in $(awk -v a="0100007F:$(printf %04X "$3")" -v s="$4" \
+    '$2 == a && $4 == s { print $10 }' "/proc/net/$2"); do
+    find "/proc/$1/fd" -lname "socket:\[$inode\]" 2>/dev/null | grep -q . && return
+  done
+  return 1
+}
+# wait until pid listens; the loaded table tells Pandora the firewall is ready, so it
 # must not come before dnsmasq and the relay are
 await() { # NAME PID PROTO PORT STATE
   for _ in {1..50}; do
-    listens "$3" "$4" "$5" && return
+    listens "$2" "$3" "$4" "$5" && return
     kill -0 "$2" 2>/dev/null || fail "$1 exited"
     sleep 0.1
   done
   fail "$1 is not listening on 127.0.0.1:$4"
 }
 
-dnsmasq --keep-in-foreground --conf-file="$conf" &
-await dnsmasq $! udp 53 07
+start_dnsmasq() {
+  write_servers
+  dnsmasq --keep-in-foreground --conf-file="$conf" &
+  dnsmasq_pid=$!
+  await dnsmasq "$dnsmasq_pid" udp 53 07
+}
 
+# HAProxy; given the running one's PID, the new one takes over its ports and lets it finish
+# its open connections (-sf)
+start_relay() { # [OLD_PID]
+  haproxy -f "$relay" ${1:+-sf "$1"} > >(sed -u 's/^/pandora relay: /' >>"$blocked") &
+  relay_pid=$!
+  await haproxy "$relay_pid" tcp 15443 0A # TLS
+  await haproxy "$relay_pid" tcp 15080 0A # HTTP
+}
+
+# check every *.new file, then apply them all: on a bad one nothing changes. The DNS gap:
+# dnsmasq stops before the new table, so no old answer lands in its sets. Open connections
+# stay (established ones are accepted; the old relay finishes its own). A failure after the
+# check stops the firewall, as at start.
+reload() {
+  local err
+  [ -f "$rules.new" ] || return 0 # a repeated request: done already
+  if ! err=$(check_new 2>&1); then
+    rm -f "$rules.new" "$conf.new" "$relay.new"
+    report "${err//$'\n'/ }"
+    return
+  fi
+  mv "$rules.new" "$rules"
+  mv "$conf.new" "$conf"
+  mv "$relay.new" "$relay"
+  kill "$dnsmasq_pid"
+  wait "$dnsmasq_pid" || true
+  ruleset "$rules" replace | nft -f - || fail "loading $rules failed"
+  start_dnsmasq
+  start_relay "$relay_pid"
+  echo "pandora-firewall: reloaded $(date '+%F %T')" >>"$blocked"
+  report ok
+}
+
+check_new() {
+  local f
+  for f in "$rules" "$conf" "$relay"; do
+    [ -f "$f.new" ] || fail "no $f.new"
+  done
+  ruleset "$rules.new" replace | nft -c -f - || fail "$rules.new does not load"
+  dnsmasq --test --conf-file="$conf.new" || fail "$conf.new is not valid"
+  haproxy -c -q -f "$relay.new" || fail "$relay.new is not valid"
+}
+
+report() {
+  echo "$1" >"$status.tmp"
+  mv "$status.tmp" "$status"
+}
+
+want_reload=''
+trap 'want_reload=1' HUP # before the PID file: an untrapped HUP would end the entrypoint
+echo $$ >"$pidfile"
+
+start_dnsmasq
 : >"$blocked" # one log per start; the relay and the log reader append
 # HAProxy binds ::1 only where the netns has it (Docker turns IPv6 off unless the network has it)
 if grep -q '^00000000000000000000000000000001 ' /proc/net/if_inet6 2>/dev/null; then
   export PANDORA_V6=1
 fi
-haproxy -f "$relay" > >(sed -u 's/^/pandora relay: /' >>"$blocked") &
-relay_pid=$!
-await haproxy "$relay_pid" tcp 15443 0A # TLS
-await haproxy "$relay_pid" tcp 15080 0A # HTTP
-{
-  cat "$rules"
-  [ -z "$v4" ] || echo "add element inet pandora dns_v4 { $v4 }"
-  [ -z "$v6" ] || echo "add element inet pandora dns_v6 { $v6 }"
-} | nft -f - || fail "loading $rules failed"
+start_relay
+ruleset "$rules" | nft -f - || fail "loading $rules failed"
 
 # -Z root: Debian's tcpdump drops to its own user by default, which needs SETUID/SETGID
 tcpdump -Z root -i nflog:1 -n -l -tttt >>"$blocked" &
-wait -n
-fail "dnsmasq, the relay or the blocked-packet log reader exited"
+log_pid=$!
+while :; do
+  if [ -n "$want_reload" ]; then # also a HUP that came during a reload
+    want_reload=''
+    reload
+    continue
+  fi
+  # a HUP ends the wait too; bash then unsets done_pid (hence :-, under set -u)
+  wait -n -p done_pid || true
+  # a relay a reload replaced may end later: only the current processes count
+  case ${done_pid:-} in
+  "$dnsmasq_pid" | "$relay_pid" | "$log_pid")
+    fail "dnsmasq, the relay or the blocked-packet log reader exited"
+    ;;
+  esac
+done

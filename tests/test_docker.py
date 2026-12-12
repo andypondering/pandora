@@ -89,3 +89,18 @@ def test_run_child_forwards_signals_sent_to_pandora(tmp_path, sig):
 def test_run_child_names_a_missing_command():
     with pytest.raises(Error, match="no-such-docker"):
         docker.run_child(["no-such-docker", "exec"])
+
+
+def test_read_file_untars_what_docker_cp_writes(tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "applied.json").write_text('{"a": 1}\n')
+    # docker cp CONTAINER:PATH - writes a tar of the one file
+    fake_docker(tmp_path, monkeypatch, f'echo "$*" > "$0.args"; tar -C {src} -cf - applied.json')
+    assert docker.read_file("fw", "/etc/pandora/applied.json") == '{"a": 1}\n'
+    assert (tmp_path / "docker.args").read_text() == "cp fw:/etc/pandora/applied.json -\n"
+
+
+def test_read_file_without_the_file_is_none(tmp_path, monkeypatch):
+    fake_docker(tmp_path, monkeypatch, "echo 'Could not find the file' >&2; exit 1")
+    assert docker.read_file("fw", "/etc/pandora/applied.json") is None
