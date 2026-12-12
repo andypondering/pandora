@@ -267,7 +267,10 @@ def up(
     volumes = _volumes(project, installed)
     recreate_fw, recreate_agent = _decide(project, specs, fw, agent, recreate, ask, say)
     actions = plan(fw, agent, recreate_fw, recreate_agent)
-    _act(project, specs, actions, volumes, allowlist, check, fw_image, fw_id, say)
+    fw_log = firewall.log_opts(cfg.log_size(), cfg.log_files())
+    _act(
+        project, specs, actions, volumes, allowlist, check, fw_image, fw_id, fw_log, say
+    )
     links = cfg.links_for(a.name for a in installed)
     _make_links(project, links, say)  # after _act: a failed link keeps the containers
 
@@ -309,8 +312,9 @@ def _fw_spec(
     """(the firewall's spec, its allowlist (composed), whether it checks hostnames)."""
     allowlist = list(firewall.compose(cfg.allowlist, installed, cfg.denylist))
     check = cfg.check_hostnames is not False  # unset: on
+    log = firewall.log_opts(cfg.log_size(), cfg.log_files())
     argv = firewall.create_argv(
-        project, fw_image, fw_id, allowlist, check_hostnames=check
+        project, fw_image, fw_id, allowlist, check_hostnames=check, log_opts=log
     )
     return (
         _Spec("firewall", project.firewall, argv, [fw_id, *allowlist]),
@@ -430,6 +434,7 @@ def _act(
     check_hostnames: bool,
     fw_image: str,
     fw_id: str,
+    fw_log: list[str],
     say: Callable[[str], None],
 ) -> None:
     created: list[str] = []
@@ -441,11 +446,12 @@ def _act(
             spec = specs[which]
             say(f"{verb} {which}")
             if verb == "remove":
-                docker.remove(spec.container)
+                _remove(project, spec.container)
             elif verb == "create" and which == "firewall":
                 firewall.start(
-                    project, allowlist, fw_image, fw_id, check_hostnames=check_hostnames
-                )
+                    project, allowlist, fw_image, fw_id,
+                    check_hostnames=check_hostnames, log_opts=fw_log,
+                )  # fmt: skip
                 created.append(spec.container)
             elif verb == "create":
                 docker.run(spec.argv)
@@ -461,8 +467,16 @@ def _act(
         _seed_if_new(project)
     except Error:  # volumes stay: they may hold the agent's work
         for container in reversed(created):
-            docker.remove(container)
+            _remove(project, container)
         raise
+
+
+def _remove(project: Project, container: str) -> None:
+    """Remove the container; the firewall's log is saved to the host first."""
+    if container == project.firewall:
+        firewall.remove(project)
+    else:
+        docker.remove(container)
 
 
 def _start(project: Project, verb: str, which: str) -> None:
@@ -602,7 +616,7 @@ def down(
         raise Error("volumes kept; nothing changed")
     for container, _ in found:
         say(f"remove {container}")
-        docker.remove(container)
+        _remove(project, container)
     if names:
         say("remove volumes")
         docker.run(["docker", "volume", "rm", *names])

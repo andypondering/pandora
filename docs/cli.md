@@ -174,7 +174,8 @@ old                  volumes(3)          /home/me/code/old
 
 `pandora logs` shows the firewall's log and the activity log merged by time, as `docker
 compose logs` shows services: each line starts `firewall |` or `pandora  |`. With `-f`, lines
-come as they are written. With the firewall stopped, it shows the activity log alone.
+come as they are written. With the firewall stopped or gone, it shows the firewall's log so
+far (saved to the host when Pandora removed it: [firewall.md](firewall.md)).
 
 Pandora records what the agent and Pandora did in `activity.log`, by default in the
 project's state dir (`~/.local/state/pandora/<project-key>/`), one line each, times in UTC:

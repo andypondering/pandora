@@ -100,6 +100,21 @@ def test_append_keeps_a_line_longer_than_max_size(tmp_path):
     assert len((tmp_path / "activity.log").read_text()) == 21
 
 
+def test_append_many_lines_rotates_between_them(tmp_path):
+    activity.append(tmp_path, "0234\n1234\n2234\n3234", max_size=10, max_file=5,
+                    name="firewall.log")  # fmt: skip
+    assert (tmp_path / "firewall.log").read_text() == "2234\n3234\n"
+    assert (tmp_path / "firewall.log.1").read_text() == "0234\n1234\n"
+    assert activity.read(tmp_path, "firewall.log") == ["0234", "1234", "2234", "3234"]
+    assert activity.read(tmp_path) == []
+
+
+def test_save_firewall_goes_beside_the_activity_log(project, tmp_path):
+    activity.save_firewall(project, "a\nb\n")
+    d = activity.log_dir(project)
+    assert (d / "firewall.log").read_text() == "a\nb\n"
+
+
 def test_read_oldest_first_and_missing(tmp_path):
     assert activity.read(tmp_path) == []
     (tmp_path / "activity.log").write_text("c\n")

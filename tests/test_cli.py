@@ -332,12 +332,6 @@ def replaced(monkeypatch, no_tty) -> list[list[str]]:
         (["top"], ["docker", "top", PROJECT.container]),
         (["ps", "-a", "--format", "{{.Names}}"], ["docker", "ps", "--filter",
          f"label=pandora.project={PROJECT.main_worktree}", "-a", "--format", "{{.Names}}"]),
-        (["logs", "firewall", "-f", "-n", "5"], ["docker", "exec", PROJECT.firewall, "tail", "-n",
-         "5", "-f", "/var/log/pandora/blocked.log"]),
-        (["fw", "logs", "-n", "5"], ["docker", "exec", PROJECT.firewall, "tail", "-n",
-         "5", "/var/log/pandora/blocked.log"]),
-        (["firewall", "logs"], ["docker", "exec", PROJECT.firewall, "tail", "-n", "+1",
-         "/var/log/pandora/blocked.log"]),
     ],
 )  # fmt: skip
 def test_passthrough_commands(replaced, logged, argv, expected):
@@ -572,14 +566,14 @@ def test_ls_command(monkeypatch, capsys):
 
 @pytest.fixture
 def shown(monkeypatch, no_tty) -> list[tuple]:
-    """Each passthrough.show call: (log dir, firewall, follow, lines); the firewall running
+    """Each passthrough.show call: (log dir, source, follow, lines); the firewall running
     unless set; the config's log.dir /logs."""
     calls: list[tuple] = []
     monkeypatch.setattr(project, "locate", lambda cwd: PROJECT)
     monkeypatch.setattr(
         passthrough, "show",
-        lambda p, log_dir, *, firewall, follow, lines: calls.append(
-            (log_dir, firewall, follow, lines)
+        lambda p, log_dir, *, source, follow, lines: calls.append(
+            (log_dir, source, follow, lines)
         ),
     )  # fmt: skip
     monkeypatch.setattr(
@@ -591,21 +585,34 @@ def shown(monkeypatch, no_tty) -> list[tuple]:
     return calls
 
 
-def test_logs_shows_both_by_default(shown):
-    assert main(["logs", "-f", "-n", "5"]) == 0
-    assert shown == [(Path("/logs") / PROJECT.key, True, True, 5)]
-
-
-def test_logs_pandora_shows_only_the_activity_log(shown):
-    assert main(["logs", "pandora"]) == 0
-    assert shown == [(Path("/logs") / PROJECT.key, False, False, None)]
+@pytest.mark.parametrize(
+    "argv, shows",
+    [
+        (["logs", "-f", "-n", "5"], (None, True, 5)),
+        (["logs", "pandora"], ("pandora", False, None)),
+        (["logs", "firewall", "-f"], ("firewall", True, None)),
+        (["fw", "logs", "-n", "5"], ("firewall", False, 5)),
+        (["firewall", "logs"], ("firewall", False, None)),
+    ],
+)
+def test_logs(shown, capsys, argv, shows):
+    assert main(argv) == 0
+    assert shown == [(Path("/logs") / PROJECT.key, *shows)]
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize("state", [None, {"State": {"Running": False}}])
-def test_logs_without_a_running_firewall_shows_the_activity_log(
-    shown, monkeypatch, capsys, state
+@pytest.mark.parametrize("source", [[], ["firewall"]])
+def test_logs_without_a_running_firewall_says_so(
+    shown, monkeypatch, capsys, state, source
 ):
     monkeypatch.setattr(docker, "inspect_container", lambda name: state)
-    assert main(["logs"]) == 0
-    assert shown == [(Path("/logs") / PROJECT.key, False, False, None)]
+    assert main(["logs", *source]) == 0
+    assert shown == [(Path("/logs") / PROJECT.key, (source or [None])[0], False, None)]
     assert "the firewall is not running" in capsys.readouterr().err
+
+
+def test_logs_pandora_needs_no_firewall(shown, monkeypatch, capsys):
+    monkeypatch.setattr(docker, "inspect_container", lambda name: None)
+    assert main(["logs", "pandora"]) == 0
+    assert capsys.readouterr().err == ""

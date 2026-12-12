@@ -1,4 +1,4 @@
-"""The Docker pass-through commands' argvs: exec, cp, top, ps and the blocked log."""
+"""The Docker pass-through commands' argvs (exec, cp, top, ps) and `pandora logs`."""
 
 from pathlib import Path
 
@@ -70,22 +70,13 @@ def test_top_and_ps():
     ]  # fmt: skip
 
 
-@pytest.mark.parametrize(
-    "follow, lines, tail",
-    [(False, None, ["-n", "+1"]), (True, 20, ["-n", "20", "-f"])],
-)
-def test_logs(follow, lines, tail):
-    assert passthrough.logs_argv(P, follow=follow, lines=lines) == [
-        "docker", "exec", P.firewall, "tail", *tail, "/var/log/pandora/blocked.log",
-    ]  # fmt: skip
-
-
 # pandora logs
 
 
-def test_show_merges_the_firewalls_log_and_keeps_the_last_lines(
-    tmp_path, monkeypatch, capsys
-):
+@pytest.fixture
+def logs(tmp_path, monkeypatch):
+    """A project whose activity log, saved firewall log and live firewall have a line or
+    two each; set "firewall" to None for no firewall container."""
     p = Project(
         main_worktree=tmp_path, here=tmp_path, key="k", state_dir=tmp_path / "s"
     )
@@ -93,18 +84,41 @@ def test_show_merges_the_firewalls_log_and_keeps_the_last_lines(
     (p.state_dir / "activity.log").write_text(
         "2026-12-12 10:00:00 up: create firewall\n2026-12-12 10:00:03 fake: started\n"
     )
-    argvs = []
+    (p.state_dir / "firewall.log").write_text("2026-12-12 09:00:00.000001 IP old\n")
+    world = {"firewall": {"State": {"Running": True}}}
+    monkeypatch.setattr(
+        passthrough.docker, "inspect_container", lambda c: world["firewall"]
+    )
+    monkeypatch.setattr(
+        passthrough.docker, "output",
+        lambda c: "pandora-firewall: started\n2026-12-12 10:00:02.000001 IP new\n",
+    )  # fmt: skip
+    return p, world
 
-    def run(argv):
-        argvs.append(argv)
-        return "2026-12-12 10:00:02.000001 IP 10.0.0.2.5 > 1.2.3.4.443\n"
 
-    monkeypatch.setattr(passthrough.docker, "run", run)
-    passthrough.show(p, p.state_dir, firewall=True, follow=False, lines=2)
+def test_show_merges_both_logs_and_keeps_the_last_lines(logs, capsys):
+    p, _ = logs
+    passthrough.show(p, p.state_dir, source=None, follow=False, lines=2)
     assert capsys.readouterr().out == (
-        "firewall | 2026-12-12 10:00:02.000001 IP 10.0.0.2.5 > 1.2.3.4.443\n"
+        "firewall | 2026-12-12 10:00:02.000001 IP new\n"
         "pandora  | 2026-12-12 10:00:03 fake: started\n"
     )
-    assert argvs == [passthrough.logs_argv(p, follow=False, lines=None)]
-    passthrough.show(p, p.state_dir, firewall=False, follow=False, lines=None)
+
+
+def test_show_pandora_is_the_activity_log(logs, capsys):
+    p, _ = logs
+    passthrough.show(p, p.state_dir, source="pandora", follow=False, lines=None)
     assert capsys.readouterr().out == (p.state_dir / "activity.log").read_text()
+
+
+def test_show_firewall_is_the_saved_log_then_the_live_one(logs, capsys):
+    p, world = logs
+    passthrough.show(p, p.state_dir, source="firewall", follow=False, lines=None)
+    assert capsys.readouterr().out == (
+        "2026-12-12 09:00:00.000001 IP old\n"
+        "pandora-firewall: started\n"
+        "2026-12-12 10:00:02.000001 IP new\n"
+    )
+    world["firewall"] = None  # removed: the saved log only, and following ends there
+    passthrough.show(p, p.state_dir, source="firewall", follow=True, lines=None)
+    assert capsys.readouterr().out == "2026-12-12 09:00:00.000001 IP old\n"

@@ -7,6 +7,6 @@
 # `-j` output firewall.py checks) stays at one version for the Debian release.
 FROM debian:13-slim
 RUN apt-get update && apt-get install -y --no-install-recommends nftables tcpdump dnsmasq-base haproxy \
-  && rm -rf /var/lib/apt/lists/* && mkdir -p /etc/pandora /var/log/pandora
+  && rm -rf /var/lib/apt/lists/* && mkdir -p /etc/pandora
 COPY --chmod=755 pandora-firewall /usr/local/bin/
 ENTRYPOINT ["pandora-firewall"]

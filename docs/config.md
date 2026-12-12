@@ -220,8 +220,9 @@ editors that save by replacing the file never reach the running container. Signi
 ### `log.dir`, `log.max_size`, `log.max_file`
 
 The project's activity log, shown by `pandora logs` ([cli.md](cli.md#the-activity-log)), is
-`<log.dir>/<project-key>/activity.log`. It rotates as Docker's `local` log driver, with its
-defaults:
+`<log.dir>/<project-key>/activity.log`; the firewall's saved log is `firewall.log` beside it.
+Both rotate as Docker's `local` log driver, with its defaults, and the firewall's live log is
+that driver with the same values:
 
 ```toml
 log.dir = "~/logs/pandora"   # default: Pandora's state dir, ~/.local/state/pandora
@@ -235,6 +236,9 @@ log.max_file = 5             # files kept, the current one included
 - `log.dir` takes `~` and `$VAR`; a relative path resolves from the main worktree, so a
   team file can keep each clone's logs inside it (gitignore that dir).
 - Each project gets its own `<project-key>` dir, so projects can share one `log.dir`.
+- The firewall gets `max_size`/`max_file` when it is created; a change waits for the next
+  create (`up --recreate`, or another change that recreates it). `"-1"` gives it Docker's
+  `json-file` driver without a size limit: the `local` driver can't be unlimited.
 - The agent can't write the log unless `log.dir` is inside one of your `mounts`: keep it out.
 - A team file can set them too: a change there, like any to the team file, is yours to
   review before you merge it.
@@ -284,7 +288,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions`, `args` | the next agent run |
-| `log.*` | the next line written to the activity log; a new `log.dir` starts a new log, the old one stays where it was |
+| `log.*` | the next line written to the activity log; a new `log.dir` starts a new log, the old one stays where it was; the firewall's live log at its next create |
 
 Recreating is cheap: the clone and the agents' sign-ins live in volumes. To see what `up`
 would compare against, Pandora keeps each container's create arguments in its state dir

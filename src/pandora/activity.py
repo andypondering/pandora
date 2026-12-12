@@ -3,6 +3,7 @@
 Lines are `YYYY-MM-DD HH:MM:SS source: message`, in UTC like the firewall's log. Rotated as
 Docker's `local` log driver, sized by the config's [log]. `pandora logs` shows it
 merged with the firewall's, as `docker compose logs` shows services.
+firewall.log beside it, rotated the same way: the output of each firewall Pandora removed.
 """
 
 import fcntl
@@ -18,7 +19,8 @@ from pandora import config
 from pandora.project import Project
 
 LOG = "activity.log"
-LOCK = ".activity.lock"  # held while appending or rotating: sessions, helpers, commands
+FIREWALL_LOG = "firewall.log"  # the output of each firewall Pandora removed, saved first
+LOCK = ".activity.lock"  # held while appending or rotating either log
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _NAMED = {"\n": r"\n", "\r": r"\r", "\t": r"\t"}
 _STAMP = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")  # both logs' lines start so
@@ -35,6 +37,14 @@ def write(project: Project, source: str, message: str) -> None:
     entry = line(source, message, time.gmtime())
     d = cfg.log_dir_for(project.key)
     append(d, entry, max_size=cfg.log_size(), max_file=cfg.log_files())
+
+
+def save_firewall(project: Project, output: str) -> None:
+    """Append a firewall's output (its `docker logs`) to project's firewall.log."""
+    cfg = config.load_unchecked(project.main_worktree, os.environ)
+    d = cfg.log_dir_for(project.key)
+    size, files = cfg.log_size(), cfg.log_files()
+    append(d, output, max_size=size, max_file=files, name=FIREWALL_LOG)
 
 
 def log_dir(project: Project) -> Path:
@@ -55,17 +65,29 @@ def _escape(m: re.Match[str]) -> str:
     return _NAMED.get(m[0], f"\\x{ord(m[0]):02x}")
 
 
-def append(log_dir: Path, entry: str, *, max_size: int | None, max_file: int) -> None:
-    """Append entry to the log in log_dir, rotating first when it would pass max_size."""
+def append(
+    log_dir: Path, entry: str, *, max_size: int | None, max_file: int, name: str = LOG
+) -> None:
+    """Append entry's lines to the log name in log_dir, rotating first whenever the next
+    line would pass max_size."""
     log_dir.mkdir(parents=True, exist_ok=True)
-    path = log_dir / LOG
+    path = log_dir / name
     with (log_dir / LOCK).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         size = path.stat().st_size if path.exists() else 0
-        if max_size is not None and size and size + len(entry.encode()) > max_size:
-            _rotate(path, max_file)
-        with path.open("a") as f:
-            f.write(entry)
+        f = path.open("a")
+        try:
+            for ln in entry.splitlines():
+                ln += "\n"
+                n = len(ln.encode())
+                if max_size is not None and size and size + n > max_size:
+                    f.close()
+                    _rotate(path, max_file)
+                    f, size = path.open("a"), 0
+                f.write(ln)
+                size += n
+        finally:
+            f.close()
 
 
 def _rotate(path: Path, max_file: int) -> None:
@@ -84,11 +106,11 @@ def _rotated(path: Path, n: int) -> Path:
     return path.with_name(f"{path.name}.{n}")
 
 
-def read(log_dir: Path) -> list[str]:
-    """Every line of the log in log_dir, oldest first, the rotated files' included."""
-    files = [log_dir / LOG]
+def read(log_dir: Path, name: str = LOG) -> list[str]:
+    """Every line of the log name in log_dir, oldest first, the rotated files' included."""
+    files = [log_dir / name]
     files += sorted(
-        (p for p in log_dir.glob(f"{LOG}.*") if p.suffix[1:].isdigit()),
+        (p for p in log_dir.glob(f"{name}.*") if p.suffix[1:].isdigit()),
         key=lambda p: int(p.suffix[1:]),
     )
     return [

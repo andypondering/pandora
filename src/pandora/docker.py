@@ -152,6 +152,17 @@ def logs(container: str) -> str:
     return (r.stdout + r.stderr).strip()
 
 
+def output(container: str) -> str:
+    """All of the container's output, stdout and stderr in the order docker gives them."""
+    r = subprocess.run(
+        ["docker", "logs", container],
+        check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )  # fmt: skip
+    if r.returncode:
+        raise Error(f"docker logs {container} failed: {r.stdout.strip()}")
+    return r.stdout
+
+
 def remove(container: str) -> None:
     """Remove the container, running or not; a missing one is not an error."""
     subprocess.run(["docker", "rm", "-f", container], check=False, capture_output=True)

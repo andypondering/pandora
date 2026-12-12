@@ -370,15 +370,11 @@ def _fw_reload(args: argparse.Namespace) -> None:
 
 def _logs(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    if args.source == "firewall":
-        argv = passthrough.logs_argv(p, follow=args.follow, lines=args.lines)
-        return docker.replace(argv)
     log_dir = config.load(p.main_worktree, os.environ).log_dir_for(p.key)
-    firewall = args.source is None and _running(p.firewall)
-    if args.source is None and not firewall:
-        _say("the firewall is not running: only Pandora's activity log is shown")
+    if args.source != "pandora" and not _running(p.firewall):
+        _say("the firewall is not running: its log so far is shown")
     passthrough.show(
-        p, log_dir, firewall=firewall, follow=args.follow, lines=args.lines
+        p, log_dir, source=args.source, follow=args.follow, lines=args.lines
     )
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pandora import Error, agents, docker, firewall, images
+from pandora import Error, activity, agents, containers, docker, firewall, images
 from pandora.project import Project, project_key
 
 
@@ -581,6 +581,49 @@ def test_create_argv():
     ]  # fmt: skip
 
 
+def test_create_argv_log_opts_come_before_the_image_outside_the_hash():
+    def argv(log_opts):
+        return firewall.create_argv(
+            project(), "pandora-fw:1", "sha256:1", [], check_hostnames=True,
+            log_opts=log_opts,
+        )  # fmt: skip
+
+    opts = firewall.log_opts(100, 2)
+    assert argv(opts)[-len(opts) - 1 : -1] == opts
+    assert containers.split_hash(argv(opts))[1] == containers.split_hash(argv([]))[1]
+
+
+@pytest.mark.parametrize(
+    "size, files, opts",
+    [
+        (20, 5, ["--log-driver", "local", "--log-opt", "max-size=20",
+                 "--log-opt", "max-file=5"]),
+        (20, 1, ["--log-driver", "local", "--log-opt", "max-size=20",
+                 "--log-opt", "max-file=1", "--log-opt", "compress=false"]),
+        (None, 5, ["--log-driver", "json-file"]),
+    ],
+)  # fmt: skip
+def test_log_opts(size, files, opts):
+    assert firewall.log_opts(size, files) == opts
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_remove_saves_the_log_first(monkeypatch, exists):
+    p = project()
+    events = []
+    monkeypatch.setattr(docker, "inspect_container", lambda c: {} if exists else None)
+    monkeypatch.setattr(
+        docker, "output", lambda c: events.append(("output", c)) or "a\n"
+    )
+    monkeypatch.setattr(
+        activity, "save_firewall", lambda p, out: events.append(("save", out))
+    )
+    monkeypatch.setattr(docker, "remove", lambda c: events.append(("remove", c)))
+    firewall.remove(p)
+    saved = [("output", p.firewall), ("save", "a\n")] if exists else []
+    assert events == [*saved, ("remove", p.firewall)]
+
+
 def test_create_argv_hash_changes_with_the_allowlist_and_the_check():
     def argv(allowlist, check=True):
         return firewall.create_argv(
@@ -599,7 +642,7 @@ def test_entrypoint_loads_the_copied_ruleset_then_logs_its_log_group():
     assert firewall.DNSMASQ_CONF in script and firewall.UPSTREAM in script
     assert firewall.SERVERS in script
     assert f"nflog:{firewall.LOG_GROUP}" in script
-    assert firewall.BLOCKED_LOG in script
+    assert "blocked.log" not in script  # the log is the container's output
     assert "haproxy" in (d / "Dockerfile").read_text()
     assert firewall.RELAY_CONF in script and firewall.RELAY_V6_VAR in script
     for port in (firewall.RELAY_TLS_PORT, firewall.RELAY_HTTP_PORT):
@@ -623,9 +666,13 @@ class FakeDocker:
             "remove",
             "inspect_container",
             "logs",
+            "output",
             "read_file",
         ):
             monkeypatch.setattr(firewall.docker, name, getattr(self, name))
+        monkeypatch.setattr(
+            activity, "save_firewall", lambda p, out: self.calls.append(f"save {out}")
+        )
 
     def run(self, argv):
         self.calls.append(" ".join(argv))
@@ -644,6 +691,9 @@ class FakeDocker:
 
     def logs(self, container):
         return "pandora-firewall: no nameserver in /etc/resolv.conf"
+
+    def output(self, container):
+        return "the log\n"
 
     def read_file(self, container, path):
         return None  # no reload yet: no applied.json
@@ -736,7 +786,7 @@ def test_start_removes_a_firewall_that_exits(monkeypatch, tmp_path):
         Error, match="the firewall exited: pandora-firewall: no nameserver"
     ):
         firewall.start(p, [], "pandora-fw:1", "sha256:1", check_hostnames=True)
-    assert fake.calls[-1] == f"remove {p.firewall}"
+    assert fake.calls[-2:] == ["save the log\n", f"remove {p.firewall}"]
 
 
 def test_start_checked_starts_an_existing_firewall_and_checks_it(monkeypatch):

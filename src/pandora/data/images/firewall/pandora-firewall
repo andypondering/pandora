@@ -4,9 +4,11 @@
 # refuse a netns that already has rules. Save the nameservers Docker wrote to resolv.conf
 # (firewall.py's UPSTREAM) and point it at dnsmasq: the agent's container reads this file too.
 # Start dnsmasq (its upstream per allowlisted domain in SERVERS), then the hostname relay
-# (HAProxy, RELAY_CONF; its refusals go to the blocked log), then load the ruleset (RULES)
+# (HAProxy, RELAY_CONF; its refusals go to the log), then load the ruleset (RULES)
 # with the upstream nameservers in its DNS sets, in one transaction: the loaded table tells
 # Pandora the firewall is ready. Then log rejected packets (nflog group 1, LOG_GROUP).
+# The log is the container's output: Docker's log driver keeps and rotates it, and Pandora
+# saves it to the host before it removes the firewall.
 # `pandora-firewall reload` (docker exec): the running entrypoint checks the *.new files
 # Pandora copied in, then applies them (see reload); the agent keeps the netns.
 # If dnsmasq, the relay or the log reader dies, the container stops: the agent loses its
@@ -14,7 +16,7 @@
 set -euo pipefail
 rules=/etc/pandora/firewall.nft conf=/etc/pandora/dnsmasq.conf
 upstream=/etc/pandora/upstream.conf servers=/etc/pandora/servers.conf
-relay=/etc/pandora/haproxy.cfg blocked=/var/log/pandora/blocked.log
+relay=/etc/pandora/haproxy.cfg
 pidfile=/run/pandora-firewall.pid status=/run/pandora-firewall.reload
 mark='# pandora-firewall: dnsmasq'
 fail() {
@@ -106,7 +108,7 @@ start_dnsmasq() {
 # HAProxy; given the running one's PID, the new one takes over its ports and lets it finish
 # its open connections (-sf)
 start_relay() { # [OLD_PID]
-  haproxy -f "$relay" ${1:+-sf "$1"} > >(sed -u 's/^/pandora relay: /' >>"$blocked") &
+  haproxy -f "$relay" ${1:+-sf "$1"} > >(sed -u 's/^/pandora relay: /') &
   relay_pid=$!
   await haproxy "$relay_pid" tcp 15443 0A # TLS
   await haproxy "$relay_pid" tcp 15080 0A # HTTP
@@ -132,7 +134,7 @@ reload() {
   ruleset "$rules" replace | nft -f - || fail "loading $rules failed"
   start_dnsmasq
   start_relay "$relay_pid"
-  echo "pandora-firewall: reloaded $(date '+%F %T')" >>"$blocked"
+  echo "pandora-firewall: reloaded $(date '+%F %T')"
   report ok
 }
 
@@ -155,8 +157,8 @@ want_reload=''
 trap 'want_reload=1' HUP # before the PID file: an untrapped HUP would end the entrypoint
 echo $$ >"$pidfile"
 
+echo "pandora-firewall: started $(date '+%F %T')"
 start_dnsmasq
-: >"$blocked" # one log per start; the relay and the log reader append
 # HAProxy binds ::1 only where the netns has it (Docker turns IPv6 off unless the network has it)
 if grep -q '^00000000000000000000000000000001 ' /proc/net/if_inet6 2>/dev/null; then
   export PANDORA_V6=1
@@ -165,7 +167,7 @@ start_relay
 ruleset "$rules" | nft -f - || fail "loading $rules failed"
 
 # -Z root: Debian's tcpdump drops to its own user by default, which needs SETUID/SETGID
-tcpdump -Z root -i nflog:1 -n -l -tttt >>"$blocked" &
+tcpdump -Z root -i nflog:1 -n -l -tttt &
 log_pid=$!
 while :; do
   if [ -n "$want_reload" ]; then # also a HUP that came during a reload

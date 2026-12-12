@@ -1,6 +1,6 @@
-"""Docker's own commands aimed at the project's containers: exec, cp, top, ps, and the
-firewall's log. The user's words go to docker untouched, but for the
-container Pandora fills in. Also `pandora logs`: the firewall's log and the activity log."""
+"""Docker's own commands aimed at the project's containers: exec, cp, top, ps. The user's
+words go to docker untouched, but for the container Pandora fills in. Also `pandora logs`:
+the firewall's log (saved and live) and the activity log."""
 
 import subprocess
 import sys
@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
-from pandora import Error, activity, docker, firewall
+from pandora import Error, activity, docker
 from pandora.containers import USER
 from pandora.project import Project
 
@@ -49,44 +49,43 @@ def ps_argv(project: Project, args: Iterable[str]) -> list[str]:
     return ["docker", "ps", "--filter", label, *args]
 
 
-def logs_argv(project: Project, *, follow: bool, lines: int | None) -> list[str]:
-    """The firewall's log: all of it, or its last lines; follow waits for more."""
-    tail = ["-n", "+1" if lines is None else str(lines), *(["-f"] if follow else [])]
-    return ["docker", "exec", project.firewall, "tail", *tail, firewall.BLOCKED_LOG]
-
-
 def show(
-    project: Project, log_dir: Path, *, firewall: bool, follow: bool, lines: int | None
+    project: Project,
+    log_dir: Path,
+    *,
+    source: str | None,
+    follow: bool,
+    lines: int | None,
 ) -> None:
-    """`pandora logs`: the activity log in log_dir, merged with the running firewall's when firewall;
-    the last lines only for lines; follow then prints new lines as they come."""
-    ours = activity.read(log_dir)
-    if firewall:
-        theirs = docker.run(logs_argv(project, follow=False, lines=None))
-        shown = activity.merged(theirs.splitlines(), ours)
-    else:
-        shown = ours
-    # XXX: lines written since read() are skipped
-    tail = activity.Tail(log_dir / activity.LOG)
+    """`pandora logs`: source's log (firewall, pandora) from log_dir, or both merged by
+    time; the last lines only for lines; follow then prints new lines as they come, the
+    firewall's while it runs."""
+    fw, ours = source in (None, "firewall"), source in (None, "pandora")
+    data = docker.inspect_container(project.firewall) if fw else None
+    theirs = firewall_lines(project, log_dir, data is not None) if fw else []
+    mine = activity.read(log_dir) if ours else []
+    shown = activity.merged(theirs, mine) if fw and ours else theirs + mine
+    # XXX: lines written since the reads above are skipped
+    tail = activity.Tail(log_dir / activity.LOG) if ours else None
     out = sys.stdout
     for ln in activity.last(shown, lines):
         out.write(ln + "\n")
     out.flush()
-    if not follow:
+    running = data is not None and data["State"]["Running"]
+    if not follow or not (running or tail):
         return
     lock = threading.Lock()
-    ours_prefix = activity.PREFIX["pandora"] if firewall else ""
 
-    def emit(prefix: str, ln: str) -> None:
+    def emit(name: str, ln: str) -> None:
         with lock:
-            out.write(prefix + ln + "\n")
+            out.write((activity.PREFIX[name] if fw and ours else "") + ln + "\n")
             out.flush()
 
-    proc = _follow_firewall(project, emit) if firewall else None
+    proc = _follow_firewall(project, emit) if running else None
     try:
         while True:
-            for ln in tail.read_new():
-                emit(ours_prefix, ln)
+            for ln in tail.read_new() if tail else []:
+                emit("pandora", ln)
             if proc is not None and proc.poll() is not None:
                 raise Error("the firewall's log ended: the firewall stopped")
             time.sleep(POLL)
@@ -95,17 +94,25 @@ def show(
             proc.kill()
 
 
+def firewall_lines(project: Project, log_dir: Path, exists: bool) -> list[str]:
+    """The firewall's log: what was saved of removed firewalls, then the current one's."""
+    saved = activity.read(log_dir, activity.FIREWALL_LOG)
+    return saved + (docker.output(project.firewall).splitlines() if exists else [])
+
+
 def _follow_firewall(
     project: Project, emit: Callable[[str, str], None]
 ) -> subprocess.Popen[str]:
-    """`tail -f` of the firewall's log from now, each line to emit in a thread."""
-    argv = logs_argv(project, follow=True, lines=0)
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
+    """`docker logs -f` of the firewall from now, each line to emit in a thread."""
+    argv = ["docker", "logs", "-f", "--tail", "0", project.firewall]
+    proc = subprocess.Popen(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    )
 
     def pump() -> None:
         assert proc.stdout is not None
         for ln in proc.stdout:
-            emit(activity.PREFIX["firewall"], ln.rstrip("\n"))
+            emit("firewall", ln.rstrip("\n"))
 
     threading.Thread(target=pump, daemon=True).start()
     return proc

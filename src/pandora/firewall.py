@@ -13,18 +13,17 @@ import ipaddress
 import json
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from pandora import Error, docker
+from pandora import Error, activity, docker
 from pandora.agents import Agent, parse_allowlist
 from pandora.project import Project
 
 TABLE = "pandora"
 LOG_GROUP = 1  # nflog group the firewall's blocked-packet reader listens on
-BLOCKED_LOG = "/var/log/pandora/blocked.log"  # in the firewall container; its entrypoint writes it
 # in the firewall container; its entrypoint loads it at every start (a stopped netns
 # loses its rules)
 RULES = "/etc/pandora/firewall.nft"
@@ -385,6 +384,7 @@ def create_argv(
     allowlist: Iterable[str],
     *,
     check_hostnames: bool,
+    log_opts: Sequence[str] = (),
 ) -> list[str]:
     """`docker create` of the firewall container on Docker's default bridge; only it has
     NET_ADMIN. Its config hash covers allowlist (composed) as well as image_id."""
@@ -397,7 +397,31 @@ def create_argv(
         "--label", f"{CHECK_LABEL}={str(check_hostnames).lower()}",
     ]  # fmt: skip
     # the entries: they give the ruleset and dnsmasq's config
-    return [*argv, *docker.hash_label([*argv, image], image_id, *allowlist), image]
+    hashed = docker.hash_label([*argv, image], image_id, *allowlist)
+    # log_opts outside the hash: a new log size waits for the next create
+    return [*argv, *hashed, *log_opts, image]
+
+
+def log_opts(max_size: int | None, max_file: int) -> list[str]:
+    """Docker's log driver for the firewall's output (its log), sized as activity.log."""
+    if max_size is None:  # local can't be unlimited; json-file without max-size is
+        return ["--log-driver", "json-file"]
+    opts = ["--log-driver", "local", "--log-opt", f"max-size={max_size}",
+            "--log-opt", f"max-file={max_file}"]  # fmt: skip
+    if max_file == 1:  # the local driver refuses compression without rotated files
+        opts += ["--log-opt", "compress=false"]
+    return opts
+
+
+def remove(project: Project) -> None:
+    """Remove the firewall, its log (output) saved to the host's firewall.log first."""
+    if docker.inspect_container(project.firewall) is not None:
+        save_log(project)
+    docker.remove(project.firewall)
+
+
+def save_log(project: Project) -> None:
+    activity.save_firewall(project, docker.output(project.firewall))
 
 
 def start(
@@ -407,21 +431,23 @@ def start(
     image_id: str,
     *,
     check_hostnames: bool,
+    log_opts: Sequence[str] = (),
 ) -> None:
     """Create the firewall with the ruleset for allowlist (composed), start it and check
     what it loaded; on any failure, remove it."""
     allowlist = list(allowlist)
     files = _write_files(project, allowlist, check_hostnames)  # before the container
     argv = create_argv(
-        project, image, image_id, allowlist, check_hostnames=check_hostnames
-    )
+        project, image, image_id, allowlist,
+        check_hostnames=check_hostnames, log_opts=log_opts,
+    )  # fmt: skip
     docker.run(argv)
     try:
         for dest, src in files.items():
             docker.run(["docker", "cp", str(src), f"{project.firewall}:{dest}"])
         _start_and_check(project, check_hostnames)
     except Error:
-        docker.remove(project.firewall)
+        remove(project)  # its log says why it failed
         raise
 
 

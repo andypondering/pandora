@@ -53,6 +53,13 @@ pandora logs firewall -f     # follow it
 pandora logs -f              # follow it and Pandora's activity log, merged
 ```
 
+The log is the firewall container's output (`docker logs`), kept by Docker's `local` log
+driver and sized by `log.max_size`/`log.max_file` ([config.md](config.md#logdir-logmax_size-logmax_file)).
+It runs across starts and reloads (each start adds a `pandora-firewall: started` line). Before
+Pandora removes the firewall (`up` recreating it, `down`), it saves that output to
+`firewall.log` beside the activity log, so `pandora logs firewall` still shows it with the
+firewall stopped or gone. A firewall removed with `docker rm` instead loses what wasn't saved.
+
 Each line is a rejected packet's destination address and port. Map an address back to a
 domain with `dig -x` or your tools' error output, then allowlist the domain. A domain that
 isn't allowlisted fails earlier, at its lookup: the agent's tools report that the name
@@ -223,7 +230,7 @@ without recreating the firewall, so the agent keeps the network namespace and it
    reports the error.
 3. It stops dnsmasq, replaces Pandora's table in one transaction (the resolved sets start
    empty), starts dnsmasq again, and starts a new relay that takes over the old one's ports.
-   Lookups fail for that moment. It adds a `pandora-firewall: reloaded` line to the blocked
+   Lookups fail for that moment. It adds a `pandora-firewall: reloaded` line to the firewall's
    log.
 4. Pandora checks the loaded ruleset as at a start, then records what the firewall applied
    (`/etc/pandora/applied.json` in it). `up`, `start` and a later reload read that record:

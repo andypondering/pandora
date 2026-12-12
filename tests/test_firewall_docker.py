@@ -207,7 +207,7 @@ def test_allowlisted_port_only(fw_port, listener):
 def test_blocked_packets_are_logged(fw):
     reaches(fw.container, OTHER_IP, 443)
     for _ in range(50):  # the log reader writes a moment after the reject
-        log = sh("docker", "exec", fw.firewall, "cat", firewall.BLOCKED_LOG).stdout
+        log = docker.output(fw.firewall)
         if ".443: Flags [S]" in log:
             break
         time.sleep(0.1)
@@ -346,9 +346,7 @@ def test_relay_refusals_are_logged_with_the_name(fw_relay):
     curl(fw_relay.container, "-H", "Host: example.github.io", f"http://{ip}/")
     want = [f"{{{PAGES_SITE}}}", "{example.github.io}"]
     for _ in range(50):  # HAProxy logs when the connection ends
-        log = sh(
-            "docker", "exec", fw_relay.firewall, "cat", firewall.BLOCKED_LOG
-        ).stdout
+        log = docker.output(fw_relay.firewall)
         lines = [ln for ln in log.splitlines() if ln.startswith("pandora relay: ")]
         if all(any(w in ln for ln in lines) for w in want):
             break
@@ -420,8 +418,7 @@ def test_reload_applies_a_new_allowlist_and_keeps_both_containers(fw, fw_image):
     assert not lookup(fw.container, "docs.github.com").stdout.strip()
     assert not reaches(fw.container, OTHER_IP, 443)
     assert (started_at(fw.container), started_at(fw.firewall)) == before
-    log = sh("docker", "exec", fw.firewall, "cat", firewall.BLOCKED_LOG).stdout
-    assert "pandora-firewall: reloaded" in log
+    assert "pandora-firewall: reloaded" in docker.output(fw.firewall)
     assert firewall.applied(fw.firewall) == {
         "config_hash": "test",
         "check_hostnames": False,

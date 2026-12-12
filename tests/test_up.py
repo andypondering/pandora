@@ -66,6 +66,10 @@ class Fake:
         monkeypatch.setattr(images, "installed_agents", lambda i: (AGENT,))
         monkeypatch.setattr(firewall, "start", self.firewall_start)
         monkeypatch.setattr(
+            firewall, "save_log", lambda p: self.log("save firewall log")
+        )
+        self.log_opts: list[str] = []  # what the firewall got
+        monkeypatch.setattr(
             firewall, "start_checked", lambda p: self.log("firewall start")
         )
         self.applied: dict | None = None  # the firewall's record of its last reload
@@ -91,8 +95,11 @@ class Fake:
             }},
         }  # fmt: skip
 
-    def firewall_start(self, p, allowlist, image, image_id, *, check_hostnames):
+    def firewall_start(
+        self, p, allowlist, image, image_id, *, check_hostnames, log_opts
+    ):
         self.log("firewall create")
+        self.log_opts = log_opts
         assert list(allowlist) == self.allowlist
         self.check_hostnames = check_hostnames
         self.has(p.firewall)
@@ -282,13 +289,29 @@ def test_up_keeps_the_old_config_on_no(fake, p):
     assert not any(e.startswith(("remove", "firewall")) for e in fake.events)
 
 
+def test_up_sizes_the_firewalls_log_by_the_config(fake, p):
+    up(p, cfg=Config(allowlist=("github.com",), log_max_size="1k", log_max_file=2))
+    assert fake.log_opts == [
+        "--log-driver", "local", "--log-opt", "max-size=1024", "--log-opt", "max-file=2",
+    ]  # fmt: skip
+
+
+def test_up_keeps_a_firewall_whose_log_size_changed(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    asked, _ = up(p, cfg=Config(allowlist=("github.com",), log_max_size="1k"))
+    assert asked == []
+    assert "firewall create" not in fake.events
+
+
 def test_up_recreate_recreates_both_without_asking(fake, p):
     fake.has(p.firewall)
     fake.has(p.container, running=False)
     asked, _ = up(p, recreate=True)
     assert asked == []
-    assert [e for e in fake.events if e.startswith(("remove", "firewall"))] == [
-        f"remove {p.container}", f"remove {p.firewall}", "firewall create",
+    assert [e for e in fake.events if "firewall" in e or e.startswith("remove")] == [
+        f"remove {p.container}", "save firewall log", f"remove {p.firewall}",
+        "firewall create",
     ]  # fmt: skip
 
 
@@ -304,7 +327,9 @@ def test_up_removes_what_it_created_on_failure_and_keeps_volumes(fake, p):
     fake.fail_on = f"docker start {p.container}"
     with pytest.raises(Error, match="failed"):
         up(p)
-    assert fake.events[-2:] == [f"remove {p.container}", f"remove {p.firewall}"]
+    assert fake.events[-3:] == [
+        f"remove {p.container}", "save firewall log", f"remove {p.firewall}",
+    ]  # fmt: skip
     assert not any("volume rm" in e for e in fake.events)
 
 
@@ -313,8 +338,9 @@ def test_up_removes_a_failed_seed_so_the_next_up_reseeds(fake, p):
     fake.fail_on = "seed"
     with pytest.raises(Error, match="failed: seed"):
         up(p)
-    assert fake.events[-3:] == [
-        f"exec rm -rf {p.workspace}/.git", f"remove {p.container}", f"remove {p.firewall}",
+    assert fake.events[-4:] == [
+        f"exec rm -rf {p.workspace}/.git", f"remove {p.container}", "save firewall log",
+        f"remove {p.firewall}",
     ]  # fmt: skip
 
 
@@ -432,7 +458,9 @@ def test_down_removes_the_agent_then_the_firewall_and_keeps_volumes(fake, p):
     fake.has(p.container)
     fake.volumes = {p.volume: str(p.main_worktree)}
     assert down(p) == []
-    assert fake.events == [f"remove {p.container}", f"remove {p.firewall}"]
+    assert fake.events == [
+        f"remove {p.container}", "save firewall log", f"remove {p.firewall}",
+    ]  # fmt: skip
 
 
 def test_down_without_containers_does_nothing(fake, p):
@@ -457,7 +485,7 @@ def test_down_volumes_asks_then_removes_the_project_volumes(fake, p):
     assert len(asked) == 1 and p.volume in asked[0] and "unfetched" in asked[0]
     assert fake.events == [
         f"docker volume ls -q --filter label={docker.PROJECT_LABEL}={p.main_worktree}",
-        f"remove {p.container}", f"remove {p.firewall}",
+        f"remove {p.container}", "save firewall log", f"remove {p.firewall}",
         f"docker volume rm {p.volume} {agent_volume}",
     ]  # fmt: skip
 

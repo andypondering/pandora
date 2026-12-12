@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from pandora import Error, containers, docker, images, passthrough
+from pandora import Error, activity, containers, docker, images, passthrough
 from pandora.config import Config
 from pandora.project import Project, locate
 
@@ -326,7 +326,7 @@ def test_an_agent_not_in_the_image_is_refused(project):
         containers.check_installed(p, "agy")
 
 
-# pass-through: cp ownership, the blocked log
+# pass-through: cp ownership; the firewall's log
 
 
 def test_cp_in_keeps_the_host_owner_which_is_agent(project, tmp_path):
@@ -349,15 +349,19 @@ def test_cp_in_keeps_the_host_owner_which_is_agent(project, tmp_path):
     )
 
 
-def test_logs_shows_a_blocked_syn(project):
+def test_the_firewalls_log_has_a_blocked_syn_and_outlives_the_firewall(project):
     p = project
     up(p)
     # an address: a name that isn't allowlisted fails at its lookup and sends no packet
     sh("docker", "exec", p.container, "curl", "-s", "-m", "3", "https://1.1.1.1",
        check=False)  # fmt: skip
     for _ in range(50):  # the log reader writes a moment after the reject
-        log = sh(*passthrough.logs_argv(p, follow=False, lines=None))
+        log = docker.output(p.firewall)
         if ".443: Flags [S]" in log:
             break
         time.sleep(0.1)
     assert ".443: Flags [S]" in log
+    assert log.startswith("pandora-firewall: started")
+    down(p)
+    saved = passthrough.firewall_lines(p, activity.log_dir(p), exists=False)
+    assert any(".443: Flags [S]" in ln for ln in saved)
