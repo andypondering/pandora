@@ -1,0 +1,10 @@
+# codex, OpenAI's Codex CLI: how Pandora installs and runs it.
+command = "codex"
+# NOTE: codex's own sandbox (bwrap) cannot run in the container, which is the sandbox
+skip_permissions = ["--dangerously-bypass-approvals-and-sandbox"]
+
+# Per-project volume `pandora-<key>-codex-config`; install.sh creates the mount point.
+# NOTE: no [env]: codex has no env switch for its update check or analytics; install.sh
+# turns both off in /etc/codex/config.toml, which a user's own config.toml overrides.
+[volumes]
+config = "/home/agent/.codex" # config.toml, auth.json, sessions, AGENTS.md

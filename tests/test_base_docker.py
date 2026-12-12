@@ -73,6 +73,24 @@ def with_claude(base):
     subprocess.run(["docker", "rmi", tag], check=False, capture_output=True)
 
 
+@pytest.fixture(scope="session")
+def with_codex(base):
+    """The base image plus codex: `latest` (bare), then pinned to CODEX_PINNED (the last
+    install wins); removed after."""
+    tag = f"pandora-test-{base.replace(':', '-')}-codex"
+    subprocess.run(
+        ["docker", "build", "-q", "-t", tag, "-"],
+        input=f"FROM {base}\n"
+        f"RUN pandora-install-agent codex && pandora-install-agent codex:{CODEX_PINNED}\n",
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    yield tag
+    subprocess.run(["docker", "rmi", tag], check=False, capture_output=True)
+
+
+CODEX_PINNED = "0.176.1"  # an older release with a package (from 0.175)
+
+
 def stable() -> str:
     return subprocess.run(
         ["curl", "-fsSL", f"{CLAUDE_RELEASES}/stable"],
@@ -81,14 +99,17 @@ def stable() -> str:
 
 
 CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
-# A curl ahead of the real one: TAMPER=manifest edits the downloaded manifest (its
-# signature no longer matches), TAMPER=binary serves a fake binary (not its checksum).
+# A curl ahead of the real one: TAMPER=manifest edits claude's downloaded manifest (its
+# signature no longer matches), TAMPER=binary serves a fake claude binary (not its checksum);
+# for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake package.
 FAKE_CURL = r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
 #!/bin/bash
 out=$3 url=$4
 case "$TAMPER:$url" in
 manifest:*/manifest.json) /usr/bin/curl "$@" && sed -i 's/"buildDate"/"buildDatE"/' "$out" ;;
 binary:*/claude) echo fake > "$out" ;;
+sums:*/codex-package_SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
+package:*/codex-package-*) echo fake > "$out" ;;
 *) exec /usr/bin/curl "$@" ;;
 esac
 EOF
@@ -219,6 +240,7 @@ def test_agents_runtime_data_stays_out(base):
     assert sorted(files) == [
         "/opt/pandora/agents/agy/install.sh",
         "/opt/pandora/agents/claude/install.sh",
+        "/opt/pandora/agents/codex/install.sh",
     ]
     assert out(base, "cat", "/etc/pandora/agents") == ""
 
@@ -290,4 +312,46 @@ def test_claude_refuses_a_tampered_download(base, tamper, message):
     r = run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
     assert r.returncode != 0
     assert f"claude: {message}" in r.stderr
+    assert "INSTALLED" not in r.stderr
+
+
+def test_codex_installed(with_codex):
+    version = out(with_codex, "codex", "--version", opts=("-u", "agent", *SAFE))
+    assert version == f"codex-cli {CODEX_PINNED}"  # the pinned install replaced latest
+    assert out(with_codex, "readlink", "-f", "/usr/local/bin/codex") == (
+        "/usr/local/lib/codex/bin/codex"
+    )
+    owners = out(with_codex, "find", "/usr/local/lib/codex", "/etc/codex",
+                 "-not", "-type", "l", "-printf", "%u %m\\n")  # fmt: skip
+    assert {line.split()[0] for line in owners.splitlines()} == {"root"}
+    assert all(not int(line.split()[1][-1]) & 2 for line in owners.splitlines())
+    conf = out(with_codex, "cat", "/etc/codex/config.toml")
+    assert "check_for_update_on_startup = false" in conf
+    assert "[analytics]\nenabled = false" in conf
+    assert out(with_codex, "cat", "/etc/pandora/agents") == "codex"
+    assert out(with_codex, "stat", "-c", "%U", "/home/agent/.codex") == "agent"
+
+
+def test_codex_refuses_a_missing_release(base):
+    r = run(base, "pandora-install-agent", "codex:0.0.1")
+    assert r.returncode != 0
+    assert "codex: no release 0.0.1" in r.stderr
+
+
+@pytest.mark.parametrize(
+    ("tamper", "message"),
+    [
+        ("sums", "checksum mismatch for the 0.176.1 checksum list"),
+        ("package", "checksum mismatch for 0.176.1"),
+    ],
+)
+def test_codex_refuses_a_tampered_download(base, tamper, message):
+    script = FAKE_CURL + (
+        f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{CODEX_PINNED}; s=$?\n"
+        "[ ! -e /usr/local/bin/codex ] || echo INSTALLED >&2\n"
+        "exit $s\n"
+    )
+    r = run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
+    assert r.returncode != 0
+    assert f"codex: {message}" in r.stderr
     assert "INSTALLED" not in r.stderr

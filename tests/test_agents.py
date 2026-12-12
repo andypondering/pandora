@@ -8,7 +8,7 @@ from pandora import Error, agents, config
 
 
 def test_names_lists_shipped_agents():
-    assert agents.names() == ("agy", "claude")
+    assert agents.names() == ("agy", "claude", "codex")
 
 
 def test_config_knows_the_shipped_agents():
@@ -44,6 +44,16 @@ def test_claude():
     }
     assert a.volumes == {"config": "/home/agent/.claude"}
     assert a.allowlist == ("api.anthropic.com", "platform.claude.com")
+
+
+def test_codex():
+    a = agents.load("codex")
+    assert a.command == "codex"
+    # its own sandbox (bwrap) cannot run in the container, which is the sandbox
+    assert a.skip_permissions == ("--dangerously-bypass-approvals-and-sandbox",)
+    assert a.env == {}  # update check and analytics: /etc/codex/config.toml (install.sh)
+    assert a.volumes == {"config": "/home/agent/.codex"}
+    assert a.allowlist == ("chatgpt.com", "auth.openai.com", "api.openai.com")
 
 
 @pytest.mark.parametrize("name", agents.names())

@@ -1,0 +1,6 @@
+# OpenAI's Codex CLI.
+# skip_permissions = false  # default true: codex runs with --dangerously-bypass-approvals-and-sandbox
+# args = ["-c", "model_reasoning_effort=high"]  # flags put before each run's own
+# Your own /path/to/codex/AGENTS.md, linked where codex looks:
+# mounts = ["type=bind,src=/path/to/codex,dst=/mnt/codex,readonly"]
+# links = ["/mnt/codex/AGENTS.md:~/.codex/AGENTS.md"]
