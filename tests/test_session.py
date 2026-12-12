@@ -19,7 +19,7 @@ RELAY = r"""import os, socket, sys, threading
 s = socket.socket(socket.AF_UNIX)
 os.chdir(os.path.dirname(sys.argv[1]))
 s.connect(os.path.basename(sys.argv[1]))
-s.sendall(b"upload-pack\n")
+s.sendall(b"upload-pack proj\n")
 def up():
     while data := os.read(0, 65536):
         s.sendall(data)
@@ -131,12 +131,25 @@ def test_stale_sockets_removed_live_kept(project):
         assert (d / f"{os.getppid()}.sock").exists()
 
 
-@pytest.mark.parametrize("request_", [b"", b"bogus\n", b"receive-pack\n"])
+@pytest.mark.parametrize(
+    "request_", [b"", b"bogus\n", b"receive-pack proj\n", b"upload-pack\n"]
+)
 def test_other_requests_close(project, request_):
     with session.serving(project) as sock, connect(sock) as c:
         c.sendall(request_)
         c.shutdown(socket.SHUT_WR)
         assert c.recv(1) == b""
+
+
+@pytest.mark.parametrize(
+    ("request_", "event"), [("upload-pack", "agent fetch"), ("published", "agent push")]
+)
+def test_unknown_repo_closes_and_is_logged(project, request_, event):
+    with session.serving(project) as sock, connect(sock) as c:
+        c.sendall(f"{request_} other\n".encode())
+        c.shutdown(socket.SHUT_WR)
+        assert c.recv(1) == b""
+        assert wait_for(lambda: logged(project) == [f"{event}: unknown repo 'other'"])
 
 
 def test_upload_pack_serves_branches_and_tags(project, tmp_path):
@@ -176,7 +189,7 @@ def test_published_fetches_into_pandora_refs(project, tmp_path):
 
     with session.serving(project) as sock:
         with connect(sock) as c:
-            c.sendall(b"published\n")
+            c.sendall(b"published proj\n")
         assert wait_for(fetched)
         update = (
             f"agent push: fetched pandora: refs/remotes/pandora/main {'0' * 40}..{head}"
@@ -193,7 +206,7 @@ def logged(project: Project) -> list[str]:
 def test_published_failure_goes_to_the_activity_log(project):
     with session.serving(project) as sock:  # no pandora remote: the fetch fails
         with connect(sock) as c:
-            c.sendall(b"published\n")
+            c.sendall(b"published proj\n")
         failed = "agent push: fetch failed: fatal: 'pandora' does not appear"
         assert wait_for(lambda: any(m.startswith(failed) for m in logged(project)))
 

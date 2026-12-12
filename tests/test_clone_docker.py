@@ -7,11 +7,13 @@ They run a real project image: the default base image with no agents.
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from pandora.clone import add_remote, seed
+from pandora import activity, session
+from pandora.clone import add_remote, ensure_outbox, seed
 from pandora.docker import PROJECT_LABEL
 from pandora.images import DEFAULT_TAG, build_uid_image, project_dockerfile, run_image
 from pandora.project import Project, locate
@@ -47,6 +49,7 @@ def project(tmp_path, monkeypatch, project_image):
     """A host repo with its volume, image tag and running agent container; removed after."""
     monkeypatch.setenv("PATH", f"{ROOT}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     # Host git in these tests must not depend on the user's global or system config.
     (tmp_path / "test.gitconfig").touch()
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "test.gitconfig"))
@@ -77,8 +80,15 @@ def start(p: Project, label: str) -> None:
     sh(
         "docker", "run", "-d", "--name", p.container, "--label", label,
         "-u", "agent", "-v", f"{p.volume}:/workspaces",
+        "-v", f"{session.make_socket_dir(p)}:/run/pandora:ro",
         "--entrypoint", "sleep", run_image(p), "infinity",
     )  # fmt: skip
+
+
+def seeded(p: Project) -> None:
+    add_remote(p)
+    ensure_outbox(p)
+    seed(p)
 
 
 def in_clone(p: Project, *args: str) -> str:
@@ -93,8 +103,7 @@ def agent_commit(p: Project, msg: str) -> None:
 
 def test_seed_fetch_and_push_through_running_container(project):
     p = project
-    add_remote(p)
-    seed(p)
+    seeded(p)
     assert in_clone(p, "branch", "--show-current") == "main"
     assert in_clone(p, "rev-parse", "origin/main") == git(
         p.main_worktree, "rev-parse", "main"
@@ -111,8 +120,7 @@ def test_seed_fetch_and_push_through_running_container(project):
 
 def test_fetch_and_push_with_agent_stopped(project):
     p = project
-    add_remote(p)
-    seed(p)
+    seeded(p)
     agent_commit(p, "agent")
     sh("docker", "stop", "-t", "0", p.container)
 
@@ -127,8 +135,7 @@ def test_fetch_and_push_with_agent_stopped(project):
 
 def test_clone_is_owned_by_agent(project):
     p = project
-    add_remote(p)
-    seed(p)
+    seeded(p)
     owners = sh(
         "docker", "exec", p.container, "stat", "-c", "%U",
         "/workspaces", p.workspace, f"{p.workspace}/.git/HEAD",
@@ -139,8 +146,7 @@ def test_clone_is_owned_by_agent(project):
 def test_agent_origin_without_a_session(project):
     """No `pandora AGENT` running: fetch names the way out, push lands with a warning."""
     p = project
-    add_remote(p)
-    seed(p)
+    seeded(p)
     argv = ["docker", "exec", "-u", "agent", p.container, "git", "-C", p.workspace]
     fetch = subprocess.run(
         [*argv, "fetch", "origin"], capture_output=True, text=True, check=False
@@ -156,15 +162,14 @@ def test_agent_origin_without_a_session(project):
     assert "warning: no `pandora` session" in push.stderr
     outbox = sh(
         "docker", "exec", "-u", "agent", p.container,
-        "git", "-C", "/workspaces/.pandora-outbox.git", "rev-parse", "topic",
+        "git", "-C", "/var/lib/pandora/outbox/proj.git", "rev-parse", "topic",
     )  # fmt: skip
     assert outbox == in_clone(p, "rev-parse", "HEAD")
 
 
 def test_helper_refuses_container_of_another_project(project, tmp_path):
     p = project
-    add_remote(p)
-    seed(p)
+    seeded(p)
     sh("docker", "rm", "-f", p.container)
     start(p, f"{PROJECT_LABEL}=/elsewhere")
     r = subprocess.run(
@@ -177,3 +182,32 @@ def test_helper_refuses_container_of_another_project(project, tmp_path):
 def test_volume_label_is_what_docker_reports(project):
     data = json.loads(sh("docker", "volume", "inspect", project.volume))[0]
     assert data["Labels"][PROJECT_LABEL] == str(project.main_worktree)
+
+
+def test_agent_fetches_and_pushes_origin_during_a_session(project):
+    """pandora-origin names the clone; the session serves it and fetches its pushes."""
+    p = project
+    seeded(p)
+    git(p.main_worktree, "commit", "-q", "--allow-empty", "-m", "host")
+    agent_commit(p, "agent")
+    with session.serving(p):
+        in_clone(p, "fetch", "-q", "origin")
+        assert in_clone(p, "log", "-1", "--format=%s", "origin/main") == "host"
+        in_clone(p, "switch", "-q", "-c", "topic")  # Pandora fetches the clone's branches
+        push = subprocess.run(
+            ["docker", "exec", "-u", "agent", p.container, "git", "-C", p.workspace,
+             "push", "-u", "origin", "HEAD"],
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        assert push.returncode == 0, push.stderr
+        sha = in_clone(p, "rev-parse", "HEAD")
+        for _ in range(600):  # 60 s: the fetch runs the helper and a docker exec
+            r = subprocess.run(
+                ["git", "rev-parse", "-q", "--verify", "pandora/topic"],
+                cwd=p.main_worktree, capture_output=True, text=True, check=False,
+            )  # fmt: skip
+            if r.stdout.strip() == sha:
+                break
+            time.sleep(0.1)
+        log = activity.read(activity.log_dir(p))
+        assert r.stdout.strip() == sha, f"push: {push.stderr}\nactivity log: {log}"

@@ -473,6 +473,7 @@ def _act(
                     _record(project, spec), split_hash(spec.argv)[0], spec.inputs
                 )
         clone.add_remote(project)
+        clone.ensure_outbox(project)
         _seed_if_new(project)
     except Error:  # volumes stay: they may hold the agent's work
         for container in reversed(created):

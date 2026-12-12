@@ -89,7 +89,8 @@ container, its caches, and the addresses the firewall's resolver allowed.
    old config.
 3. Creates what is missing, starts what is stopped, recreates what you approved. A new
    firewall means a new agent container too: it joins the firewall's namespace by ID.
-4. Adds the `pandora` remote to your repo and seeds a new clone ([git.md](git.md)).
+4. Adds the `pandora` remote to your repo, makes the agent's outbox if missing, and seeds a
+   new clone ([git.md](git.md)).
 
 On failure, `up` removes the containers it created in that run; volumes always stay.
 

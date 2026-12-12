@@ -33,6 +33,7 @@ RUN pacman -Syu --noconfirm --needed \
 
 RUN groupadd -g 1000 agent && useradd -m -u 1000 -g agent -s /bin/bash agent \
   && install -d -o agent -g agent /workspaces \
+  && install -d -o agent -g agent /var/lib/pandora/outbox \
   && install -d /etc/pandora && touch /etc/pandora/agents
 
 ENV SHELL=/bin/bash EDITOR=vim VISUAL=vim

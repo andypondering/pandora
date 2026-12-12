@@ -51,9 +51,14 @@ class Project:
         return f"pandora-{self.key}-repo"
 
     @property
+    def dest(self) -> str:
+        """The clone's path relative to /workspaces; names it in `origin` and its outbox."""
+        return self.main_worktree.name
+
+    @property
     def workspace(self) -> str:
         """The clone's path in the container."""
-        return f"/workspaces/{self.main_worktree.name}"
+        return f"/workspaces/{self.dest}"
 
 
 def locate(cwd: Path, *, worktree: bool = False) -> Project:

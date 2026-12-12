@@ -18,11 +18,12 @@ REMOTE = "pandora"
 SERVICES = ("git-upload-pack", "git-receive-pack")  # fetch, push
 HELPER = "git-remote-pandora"
 # The clone's origin, the host repo: fetched through the image's pandora-origin and a
-# session's socket (git ignores the URL's path once uploadpack is set). Pushes land in the
-# outbox, whose hook signals the session to fetch them into the host's pandora/*.
+# session's socket (git appends the URL's path, /pandora/origin/<DEST>, to uploadpack).
+# Pushes land in the outbox, whose hook signals the session to fetch them into the host's
+# pandora/*. Outboxes are in the container's filesystem: nothing reads their contents.
 ORIGIN_URL = "/pandora/origin"
 ORIGIN_UPLOADPACK = "pandora-origin upload-pack"
-OUTBOX = "/workspaces/.pandora-outbox.git"  # in the clone's volume, outside the clone
+OUTBOX_DIR = "/var/lib/pandora/outbox"  # made by the base images, owned by agent
 OUTBOX_HOOK = "#!/bin/sh\nexec pandora-origin published\n"  # post-receive
 
 
@@ -106,11 +107,10 @@ def seed(project: Project) -> None:
         docker.exec_in(project.container, ["git", "-C", ws, *args])
 
     docker.exec_in(project.container, ["git", "init", "-q", ws])
-    in_clone("config", "remote.origin.url", ORIGIN_URL)
+    in_clone("config", "remote.origin.url", f"{ORIGIN_URL}/{project.dest}")
     in_clone("config", "remote.origin.uploadpack", ORIGIN_UPLOADPACK)
-    in_clone("config", "remote.origin.pushurl", OUTBOX)
+    in_clone("config", "remote.origin.pushurl", outbox(project))
     in_clone("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
-    _make_outbox(project)
     # via the helper; push refspecs fill origin/*
     _host_git(project, "push", "-q", REMOTE)
     if branch:
@@ -122,12 +122,19 @@ def seed(project: Project) -> None:
         in_clone("checkout", "-q", "--detach", head)
 
 
-def _make_outbox(project: Project) -> None:
-    """The bare repo the agent's pushes to origin land in, with its signalling hook."""
-    docker.exec_in(project.container, ["git", "init", "-q", "--bare", OUTBOX])
+def outbox(project: Project) -> str:
+    """The bare repo the agent's pushes to origin land in; its path names the clone."""
+    return f"{OUTBOX_DIR}/{project.dest}.git"
+
+
+def ensure_outbox(project: Project) -> None:
+    """Make the outbox and its signalling hook if missing: at every up, as a recreated
+    container has none."""
+    box = outbox(project)
+    docker.exec_in(project.container, ["git", "init", "-q", "--bare", box])
     docker.exec_in(
         project.container,
-        ["sh", "-c", 'cat > "$1" && chmod 755 "$1"', "sh", f"{OUTBOX}/hooks/post-receive"],
+        ["sh", "-c", 'cat > "$1" && chmod 755 "$1"', "sh", f"{box}/hooks/post-receive"],
         stdin=OUTBOX_HOOK, what="writing the outbox's post-receive hook",
     )  # fmt: skip
 

@@ -10,12 +10,13 @@ from pathlib import Path
 import pytest
 
 from pandora import Error, activity, session
-from pandora.clone import add_remote, seed
+from pandora.clone import add_remote, ensure_outbox, seed
 from pandora.project import Project, locate
 
 ROOT = Path(__file__).resolve().parent.parent  # holds the git-remote-pandora wrapper
 
-# Plays the container: exec/run run locally, /workspaces mapped to a temp dir;
+# Plays the container: exec/run run locally, /workspaces and /var/lib/pandora mapped to temp
+# dirs;
 # inspect answers from a JSON state file.
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json, os, sys
@@ -45,7 +46,8 @@ elif args[0] == "run":
     cmd = [args[args.index("--entrypoint") + 1], args[-1]]
 else:
     sys.exit(f"fake docker: unexpected {args}")
-cmd = [a.replace("/workspaces", state["ws"], 1) if a.startswith("/workspaces") else a for a in cmd]
+for real, temp in (("/workspaces", state["ws"]), ("/var/lib/pandora", state["lib"])):
+    cmd = [a.replace(real, temp, 1) if a.startswith(real) else a for a in cmd]
 # The real container gets none of the host's git env (GIT_DIR would point at the host repo).
 env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 os.execvpe(cmd[0], cmd, env)
@@ -93,7 +95,8 @@ def set_state(
     """running None: no container; label None: no volume."""
     container = None if running is None else {"running": running, "label": label}
     volume = None if label is None else {"label": label}
-    state = {"ws": str(ws), "container": container, "volume": volume}
+    lib = str(tmp_path / "lib")  # the container's /var/lib/pandora
+    state = {"ws": str(ws), "lib": lib, "container": container, "volume": volume}
     (tmp_path / "state.json").write_text(json.dumps(state))
 
 
@@ -104,6 +107,7 @@ def docker_log(tmp_path: Path) -> list[str]:
 def seeded(host: Path) -> tuple[Project, Path]:
     p = locate(host)
     add_remote(p)
+    ensure_outbox(p)
     seed(p)
     return p, Path(os.environ["FAKE_DOCKER_STATE"]).parent / "volume" / "proj"
 
@@ -200,34 +204,46 @@ def test_seed_refuses_empty_repo(env, tmp_path):
         seed(p)
 
 
-def test_seed_points_origin_at_the_session_and_the_outbox(env):
-    host, ws = env
+def test_seed_points_origin_at_the_session_and_the_outbox(env, tmp_path):
+    host, _ = env
     _, clone = seeded(host)
-    assert git(clone, "config", "remote.origin.url") == "/pandora/origin"
+    assert git(clone, "config", "remote.origin.url") == "/pandora/origin/proj"
     assert (
         git(clone, "config", "remote.origin.uploadpack") == "pandora-origin upload-pack"
     )
-    # /workspaces/.pandora-outbox.git in the container
-    outbox = ws / ".pandora-outbox.git"
+    # /var/lib/pandora/outbox/proj.git in the container
+    outbox = tmp_path / "lib" / "outbox" / "proj.git"
     assert git(clone, "config", "remote.origin.pushurl") == str(outbox)
-    assert git(outbox, "rev-parse", "--is-bare-repository") == "true"
-    hook = outbox / "hooks" / "post-receive"
-    assert hook.read_text() == "#!/bin/sh\nexec pandora-origin published\n"
-    assert os.access(hook, os.X_OK)
+
+
+def test_ensure_outbox_makes_a_bare_repo_with_its_hook_again(env, tmp_path):
+    host, _ = env
+    p = locate(host)
+    outbox = tmp_path / "lib" / "outbox" / "proj.git"
+    for _ in range(2):  # every up: idempotent
+        ensure_outbox(p)
+        assert git(outbox, "rev-parse", "--is-bare-repository") == "true"
+        hook = outbox / "hooks" / "post-receive"
+        assert hook.read_text() == "#!/bin/sh\nexec pandora-origin published\n"
+        assert os.access(hook, os.X_OK)
 
 
 # --- the agent's git workflow against origin, during a session ---
 
-# Plays the image's pandora-origin: the newest socket in $FAKE_RUN_PANDORA, one request line,
-# then stdin/stdout over it.
+# Plays the image's pandora-origin: DEST from origin's URL or the outbox's dir, the newest
+# socket in $FAKE_RUN_PANDORA, one request line, then stdin/stdout over it.
 FAKE_ORIGIN = r"""#!/usr/bin/env python3
 import glob, os, socket, sys, threading
+if sys.argv[1] == "upload-pack":
+    dest = sys.argv[2].removeprefix("/pandora/origin/")
+else:  # the outbox's hook, run in the outbox
+    dest = os.path.relpath(os.getcwd(), os.environ["FAKE_OUTBOX_DIR"]).removesuffix(".git")
 socks = glob.glob(os.environ["FAKE_RUN_PANDORA"] + "/*.sock")
 sock = max(socks, key=os.path.getmtime)
 s = socket.socket(socket.AF_UNIX)
 os.chdir(os.path.dirname(sock))
 s.connect(os.path.basename(sock))
-s.sendall(sys.argv[1].encode() + b"\n")
+s.sendall(f"{sys.argv[1]} {dest}\n".encode())
 if sys.argv[1] == "published":
     sys.exit(0)
 def up():
@@ -256,6 +272,7 @@ def agent_env(env, tmp_path, monkeypatch):
     origin.chmod(0o755)
     p, clone = seeded(host)
     monkeypatch.setenv("FAKE_RUN_PANDORA", str(session.socket_dir(p)))
+    monkeypatch.setenv("FAKE_OUTBOX_DIR", str(tmp_path / "lib" / "outbox"))
     return host, p, clone
 
 

@@ -223,6 +223,8 @@ socat UNIX-LISTEN:/run/pandora/9.sock /dev/null & pid=$!
 until [ -S /run/pandora/9.sock ]; do sleep 0.1; done
 kill -9 $pid
 """
+# The outbox's post-receive hook runs in the outbox.
+IN_OUTBOX = "mkdir -p /var/lib/pandora/outbox/proj.git && cd /var/lib/pandora/outbox/proj.git\n"
 # A live session socket served by a stand-in for Pandora's proxy, a stale socket newer than
 # it, and a clone whose origin goes through pandora-origin. The 5 MB file makes the pack
 # span many pipe and socket buffers.
@@ -235,8 +237,8 @@ cat > /tmp/serve <<'END'
 #!/bin/sh
 read -r req
 case $req in
-upload-pack) exec git upload-pack --strict /srv/repo/.git ;;
-published) echo published >> /tmp/published ;;
+"upload-pack proj") exec git upload-pack --strict /srv/repo/.git ;;
+"published proj") echo published >> /tmp/published ;;
 esac
 END
 chmod +x /tmp/serve
@@ -246,7 +248,7 @@ until [ -S /run/pandora/1.sock ]; do sleep 0.1; done
 """
     + STALE_SOCKET
     + """git init -q /tmp/clone && cd /tmp/clone
-git remote add origin /pandora/origin
+git remote add origin /pandora/origin/proj
 git config remote.origin.uploadpack 'pandora-origin upload-pack'
 """
 )
@@ -259,13 +261,13 @@ def test_origin_script(base):
 
 @pytest.mark.parametrize("setup", ["", STALE_SOCKET], ids=["no-socket", "stale"])
 def test_origin_upload_pack_needs_a_session(base, setup):
-    r = run(base, "sh", "-c", setup + "pandora-origin upload-pack /pandora/origin")
+    r = run(base, "sh", "-c", setup + "pandora-origin upload-pack /pandora/origin/proj")
     assert r.returncode == 1
     assert NO_SESSION in r.stderr
 
 
 def test_origin_published_without_session_only_warns(base):
-    r = run(base, "sh", "-c", STALE_SOCKET + "pandora-origin published")
+    r = run(base, "sh", "-c", STALE_SOCKET + IN_OUTBOX + "pandora-origin published")
     assert r.returncode == 0  # from post-receive: the push itself already succeeded
     assert "pandora-origin: warning: no `pandora` session" in r.stderr
 
@@ -285,7 +287,7 @@ def test_origin_fetch_fails_fast_when_the_session_drops_it(base):
 
 
 def test_origin_published_signals_the_session(base):
-    script = FAKE_SESSION + (
+    script = FAKE_SESSION + IN_OUTBOX + (
         "pandora-origin published\n"
         "for i in $(seq 50); do [ -s /tmp/published ] && break; sleep 0.1; done\n"
         "cat /tmp/published\n"
@@ -293,10 +295,23 @@ def test_origin_published_signals_the_session(base):
     assert out(base, "sh", "-c", script) == "published"
 
 
-def test_origin_refuses_other_requests(base):
-    r = run(base, "pandora-origin", "receive-pack", "/pandora/origin")
+@pytest.mark.parametrize(
+    "request_",
+    [
+        "pandora-origin receive-pack /pandora/origin/proj",
+        "pandora-origin upload-pack /pandora/origin",  # no DEST
+        "pandora-origin upload-pack /elsewhere/proj",
+        "cd /tmp && pandora-origin published",  # not in an outbox
+    ],
+)
+def test_origin_refuses_other_requests(base, request_):
+    r = run(base, "sh", "-c", request_)
     assert r.returncode == 2
-    assert "usage: pandora-origin upload-pack|published" in r.stderr
+    assert "usage: pandora-origin upload-pack /pandora/origin/DEST" in r.stderr
+
+
+def test_outbox_dir_is_owned_by_agent(base):
+    assert out(base, "stat", "-c", "%U", "/var/lib/pandora/outbox") == "agent"
 
 
 def test_tz_unset_is_utc_and_machine_tz_works(base):

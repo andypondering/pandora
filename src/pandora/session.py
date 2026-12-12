@@ -1,10 +1,12 @@
 """The session proxy: while `pandora AGENT` runs, it serves the agent's `origin` on a unix
 socket in <state dir>/origin/, which the agent container sees at /run/pandora/.
 
-One request line per connection, from the image's `pandora-origin`:
-- `upload-pack`: the agent's fetch from the host repo; branches and tags only, protocol v0.
-- `published`: the agent pushed to its outbox; fetch `pandora` into the host's `pandora/*`.
-Anything else, including pandora-origin's empty liveness probe, just closes.
+One request line per connection, from the image's `pandora-origin`, naming the clone by
+its path under /workspaces (DEST):
+- `upload-pack DEST`: the agent's fetch from the host repo; branches and tags only, protocol v0.
+- `published DEST`: the agent pushed to its outbox; fetch `pandora` into the host's `pandora/*`.
+An unknown DEST is logged and closed; anything else, including pandora-origin's empty
+liveness probe, just closes.
 """
 
 import os
@@ -20,11 +22,12 @@ from pandora.clone import REMOTE
 from pandora.project import Project
 
 SOCKET_DIR = "origin"  # in the state dir; mounted at /run/pandora/
-REQUEST_MAX = 32  # bytes of the request line
+REQUEST_MAX = 4096  # bytes of the request line
 REQUEST_TIMEOUT = 10  # seconds to send it
 ACCEPT_POLL = 0.1  # seconds between checks for the session's end
 # Only branches and tags: not the stash, other remotes' refs, notes or anything else.
 HIDE_REFS = ("refs/", "!refs/heads/", "!refs/tags/")
+EVENTS = {"upload-pack": "agent fetch", "published": "agent push"}  # activity log names
 
 
 def socket_dir(project: Project) -> Path:
@@ -146,9 +149,15 @@ class _Server:
             except OSError:
                 return
             conn.setblocking(True)  # upload-pack gets the fd itself
-            if request == "upload-pack":
+            verb, _, dest = request.partition(" ")
+            event = EVENTS.get(verb)
+            if event is None or not dest:
+                return
+            if dest != self.project.dest:
+                activity.write(self.project, event, f"unknown repo {dest!r}")
+            elif verb == "upload-pack":
                 self.upload_pack(conn)
-            elif request == "published":
+            else:
                 self.fetcher.trigger()
 
     def upload_pack(self, conn: socket.socket) -> None:

@@ -1,5 +1,6 @@
 # pandora:1-debian, also tagged pandora:1 (the default), the Debian base image:
-# user agent (1000:1000), tools, /workspaces, pandora-origin (the agent's way to origin),
+# user agent (1000:1000), tools, /workspaces, /var/lib/pandora/outbox (the outboxes of the
+# agent's pushes to origin), pandora-origin (the agent's way to origin),
 # and pandora-install-agent with every shipped agent's install.sh.
 # Built with the package's data/ dir as context (see data/.dockerignore).
 # Stays USER root: project Dockerfiles install as root; containers run `-u agent`.
@@ -33,6 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN groupadd -g 1000 agent && useradd -m -u 1000 -g agent -s /bin/bash agent \
   && install -d -o agent -g agent /workspaces \
+  && install -d -o agent -g agent /var/lib/pandora/outbox \
   && install -d /etc/pandora && touch /etc/pandora/agents
 
 ENV SHELL=/bin/bash EDITOR=vim VISUAL=vim

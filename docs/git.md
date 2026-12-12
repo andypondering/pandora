@@ -134,24 +134,26 @@ During a session, the agent's `origin` reaches your repo through Pandora:
 | The agent runs | It reaches | It writes |
 |---|---|---|
 | `git fetch` / `git pull` | your repo, through the session's socket | its `origin/*` |
-| `git push` | the outbox, a bare repo in its volume; then a signal | your `pandora/*`, by your fetch |
+| `git push` | its outbox, a bare repo in its container; then a signal | your `pandora/*`, by your fetch |
 
 - **The session socket.** While `pandora AGENT` runs, Pandora listens on a unix socket in
   its state dir, mounted read-only at `/run/pandora/` in the agent container. The clone's
-  `origin` runs `pandora-origin upload-pack` instead of a URL; `pandora-origin` (in the base
-  images) connects to the newest live socket.
+  `origin` is `/pandora/origin/<name>` (`<name>`: the clone's path under `/workspaces`),
+  fetched with `pandora-origin upload-pack`; `pandora-origin` (in the base images) connects
+  to the newest live socket and names the clone. Pandora refuses a name it doesn't know.
 - **Fetch.** Pandora runs `git upload-pack` on your repo for the agent, with your hooks and
   fsmonitor off. It serves only branches and tags (`uploadpack.hideRefs`), and with protocol
   v0 only: v2 would serve any object asked for by its SHA, your stash's too.
-- **Push.** A push lands in `/workspaces/.pandora-outbox.git`. Its `post-receive` hook
-  signals the session, and Pandora runs `git fetch pandora` in your repo: the same fetch you
-  run, with your refspec, writing only `pandora/*`. Signals that arrive during a fetch coalesce
-  into one more. A failed fetch goes to the activity log (`pandora logs pandora`), not to your
+- **Push.** A push lands in the outbox, `/var/lib/pandora/outbox/<name>.git`, in the
+  container's filesystem (`up` makes it if missing). Its `post-receive` hook signals the
+  session, and Pandora runs `git fetch pandora` in your repo: the same fetch you run, with
+  your refspec, writing only `pandora/*`. Signals that arrive during a fetch coalesce into
+  one more. A failed fetch goes to the activity log (`pandora logs pandora`), not to your
   terminal, which the agent owns.
-- Nothing the agent sends names a ref or a path on your host: fetch negotiation, and a
-  signal that starts your own fetch.
-- All of this is the agent's own territory: its config, its volume, its outbox. Changing it
-  only changes what the agent itself sees.
+- Nothing the agent sends names a ref or a path on your host: fetch negotiation, the
+  clone's name, and a signal that starts your own fetch.
+- All of this is the agent's own territory: its config, its container, its outbox. Changing
+  it only changes what the agent itself sees.
 
 ## Gotchas
 

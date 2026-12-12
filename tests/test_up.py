@@ -82,6 +82,7 @@ class Fake:
         monkeypatch.setattr(firewall, "reload", self.firewall_reload)
         monkeypatch.setattr(docker, "inspect_image", lambda i: {})
         monkeypatch.setattr(clone, "add_remote", lambda p: self.log("add_remote"))
+        monkeypatch.setattr(clone, "ensure_outbox", lambda p: self.log("outbox"))
         monkeypatch.setattr(clone, "seed", lambda p: self.log("seed"))
 
     def log(self, event: str) -> None:
@@ -188,7 +189,7 @@ def test_up_creates_everything_then_seeds_a_new_clone(fake, p):
         "firewall create",
         "docker create --name",
         f"docker start {p.container}",
-        "add_remote", "seed",
+        "add_remote", "outbox", "seed",
     ]  # fmt: skip
     assert containers.load_record(p.state_dir / "agent.json") == {
         "argv": containers.split_hash(agent_argv(p))[0], "inputs": [RUN_ID],
@@ -234,15 +235,15 @@ def test_up_leaves_running_unchanged_containers_and_an_existing_clone(fake, p):
     fake.volumes[containers.agent_volume(p, "agy", "config")] = str(p.main_worktree)
     asked, _ = up(p)
     assert asked == []
-    assert fake.events == ["gitconfig", "ensure_base", "add_remote"]
+    assert fake.events == ["gitconfig", "ensure_base", "add_remote", "outbox"]
 
 
 def test_up_starts_stopped_containers_firewall_first(fake, p):
     fake.has(p.firewall, running=False)
     fake.has(p.container, running=False)
     up(p)
-    assert fake.events[-3:] == [
-        "firewall start", f"docker start {p.container}", "add_remote",
+    assert fake.events[-4:] == [
+        "firewall start", f"docker start {p.container}", "add_remote", "outbox",
     ]  # fmt: skip
 
 
@@ -265,9 +266,9 @@ def test_up_asks_before_recreating_a_changed_agent_and_shows_what_changed(fake, 
     asked, said = up(p)
     assert "  - A=1" in said
     assert len(asked) == 1 and "ecreate" in asked[0]
-    assert fake.events[-4:] == [
+    assert fake.events[-5:] == [
         f"remove {p.container}", "docker create --name", f"docker start {p.container}",
-        "add_remote",
+        "add_remote", "outbox",
     ]  # fmt: skip
 
 
@@ -377,7 +378,7 @@ def test_up_makes_links_when_nothing_changed(fake, p):
     fake.volumes = {p.volume: str(p.main_worktree)}
     fake.volumes[containers.agent_volume(p, "agy", "config")] = str(p.main_worktree)
     up(p, cfg=LINKS)
-    assert fake.events[-2:] == ["add_remote", link_event()]
+    assert fake.events[-3:] == ["add_remote", "outbox", link_event()]
 
 
 def test_up_makes_installed_agents_links_after_the_config_ones(fake, p):
@@ -602,9 +603,9 @@ def ensure(p) -> None:
 def test_ensure_running_creates_missing_containers_as_up_does(fake, p):
     fake.git = False  # a new clone
     ensure(p)
-    assert fake.events[-5:] == [
+    assert fake.events[-6:] == [
         "firewall create", "docker create --name", f"docker start {p.container}",
-        "add_remote", "seed",
+        "add_remote", "outbox", "seed",
     ]  # fmt: skip
 
 
