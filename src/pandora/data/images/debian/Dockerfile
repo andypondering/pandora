@@ -22,6 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     less \
     man-db \
     nano \
+    openssh-client \
     poppler-utils \
     procps \
     socat \

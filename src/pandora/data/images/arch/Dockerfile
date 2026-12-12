@@ -8,7 +8,8 @@ FROM archlinux:base
 RUN sed -i -e '/^NoExtract.*usr\/share\/man/d' \
     -e 's/^ParallelDownloads.*/ParallelDownloads = 3/' /etc/pacman.conf
 
-# Debian's packages by their Arch names (dnsutils: bind; poppler-utils: poppler)
+# Debian's packages by their Arch names (dnsutils: bind; openssh-client: openssh;
+# poppler-utils: poppler)
 RUN pacman -Syu --noconfirm --needed \
     bash \
     bind \
@@ -21,6 +22,7 @@ RUN pacman -Syu --noconfirm --needed \
     less \
     man-db \
     nano \
+    openssh \
     poppler \
     procps-ng \
     socat \

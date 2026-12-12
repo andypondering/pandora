@@ -114,7 +114,7 @@ def test_default_tag_is_debian(base):
 def test_tools(base):
     out(base, "git", "--version")
     tools = "curl jq less man vim nano dig pdftotext ip ps unzip gpg sha512sum tar"
-    tools += " socat"
+    tools += " socat ssh ssh-keygen ssh-add"
     out(base, "bash", "-c", f"for t in {tools}; do command -v $t || exit 1; done")
     assert out(base, "bash", "-c", "ls /usr/share/man/man1 | grep -c '^git'") != "0"
 
