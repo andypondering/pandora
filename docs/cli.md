@@ -22,7 +22,7 @@ can.
 | `config` | prints the effective config |
 | `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
 | `firewall reload` (or `fw reload`) | applies the allowlist, denylist and `check_hostnames` to the running firewall; the agent keeps running |
-| `blocked [-f] [-n N]` | the firewall's blocked-packet log |
+| `logs [-f] [-n N]` (or `fw logs`) | the firewall's log: blocked packets, refused connections, reloads |
 | `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
 
 ## Running an agent
@@ -140,7 +140,7 @@ pandora config                       # project, containers, image, agents, allow
 pandora ps                           # docker ps of the project's containers
 pandora ps -a --format '{{.Names}} {{.Status}}'
 pandora top                          # processes in the agent container (running sessions)
-pandora blocked -f                   # follow the firewall's blocked-packet log
+pandora logs -f                      # follow the firewall's log (also: pandora fw logs -f)
 pandora ls                           # every project with running containers, from any dir
 pandora ls -a                        # also stopped ones, and those down with volumes kept
 ```

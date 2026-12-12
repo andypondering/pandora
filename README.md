@@ -117,7 +117,7 @@ git-remote-pandora ── docker exec ──▶    │
 | `config` | prints the effective config |
 | `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
 | `firewall reload` (or `fw reload`) | applies the allowlist, denylist and `check_hostnames` to the running firewall; the agent keeps running |
-| `blocked [-f] [-n N]` | the firewall's blocked-packet log |
+| `logs [-f] [-n N]` (or `fw logs`) | the firewall's log: blocked packets, refused connections, reloads |
 | `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
 
 Details: [cli.md](docs/cli.md).
@@ -145,7 +145,7 @@ recreate: they use the containers as they are.
 **After a reboot.** The containers are stopped. `pandora claude` (or `start`, or `up`) starts
 them again.
 
-**See what the firewall blocked.** `pandora blocked -f`.
+**See what the firewall blocked.** `pandora logs -f`.
 
 **Use your own agent settings.** Mount the folder that holds them, and link each file where
 the agent looks with `links`: [agents.md](docs/agents.md#your-agent-settings).
@@ -249,7 +249,7 @@ Layout:
 | `src/pandora/firewall.py` | allowlist, ruleset, the firewall container and its checks |
 | `src/pandora/images.py` | base, project, `-uid` and firewall image builds |
 | `src/pandora/clone.py`, `remote.py` | clone mode: the `pandora` remote, seeding, the remote helper |
-| `src/pandora/passthrough.py` | `exec`, `cp`, `top`, `ps`, `blocked` |
+| `src/pandora/passthrough.py` | `exec`, `cp`, `top`, `ps`, `logs` |
 | `src/pandora/docker.py` | every docker call, and the labels Pandora sets |
 | `src/pandora/agents.py`, `data/agents/` | agent definitions, as data ([agents.md](docs/agents.md#how-a-definition-is-built)) |
 | `src/pandora/data/` | Dockerfiles, the firewall's entrypoint, config templates |

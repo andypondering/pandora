@@ -47,9 +47,9 @@ firewall.allowlist = ["172.17.0.1:11434", "192.168.1.50:8000"]
 **See what was blocked.**
 
 ```sh
-pandora blocked          # the whole log
-pandora blocked -n 20    # its last 20 lines
-pandora blocked -f       # follow it
+pandora logs             # the whole log; pandora fw logs is the same
+pandora logs -n 20       # its last 20 lines
+pandora logs -f          # follow it
 ```
 
 Each line is a rejected packet's destination address and port. Map an address back to a
@@ -58,7 +58,7 @@ isn't allowlisted fails earlier, at its lookup: the agent's tools report that th
 couldn't be resolved, and nothing reaches the log. A line starting `pandora relay:` is a
 connection the hostname relay refused (HAProxy's log line). It ends with the name the agent
 asked for, in braces: allowlist that domain if the agent needs it. Empty braces or `{-}`
-mean it sent none.
+mean it sent none. A line `pandora-firewall: reloaded` marks a `pandora fw reload`.
 
 **Check the effective allowlist.** `pandora config` lists it: base, agents', and your
 config's entries, less the denylist, which it lists too.

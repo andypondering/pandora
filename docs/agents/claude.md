@@ -42,9 +42,9 @@ than in `~`, where a recreate would lose it.
 
 The firewall allows claude's runtime domain automatically: `api.anthropic.com`, which also
 serves sign-in and token refresh. Claude's telemetry hosts stay blocked and show up in
-`pandora blocked`. `platform.claude.com`, which Anthropic's docs name for the sign-in's
+`pandora logs`. `platform.claude.com`, which Anthropic's docs name for the sign-in's
 token exchange, is reachable too: it shares `api.anthropic.com`'s address (the firewall
-filters by address). If a sign-in ever fails, look in `pandora blocked` first: allowing
+filters by address). If a sign-in ever fails, look in `pandora logs` first: allowing
 `platform.claude.com` is the first thing to try.
 
 ## Permission prompts

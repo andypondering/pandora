@@ -1,5 +1,5 @@
 """Docker's own commands aimed at the project's containers: exec, cp, top, ps, and the
-firewall's blocked-packet log. The user's words go to docker untouched, but for the
+firewall's log. The user's words go to docker untouched, but for the
 container Pandora fills in."""
 
 from collections.abc import Iterable, Sequence
@@ -43,7 +43,7 @@ def ps_argv(project: Project, args: Iterable[str]) -> list[str]:
     return ["docker", "ps", "--filter", label, *args]
 
 
-def blocked_argv(project: Project, *, follow: bool, lines: int | None) -> list[str]:
-    """The firewall's blocked-packet log: all of it, or its last lines; follow waits for more."""
+def logs_argv(project: Project, *, follow: bool, lines: int | None) -> list[str]:
+    """The firewall's log: all of it, or its last lines; follow waits for more."""
     tail = ["-n", "+1" if lines is None else str(lines), *(["-f"] if follow else [])]
     return ["docker", "exec", project.firewall, "tail", *tail, firewall.BLOCKED_LOG]

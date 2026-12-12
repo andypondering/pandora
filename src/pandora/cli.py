@@ -31,6 +31,9 @@ from pandora import (
 from pandora.agents import Agent
 
 
+LOGS_HELP = "the firewall's log: blocked packets, refused connections, reloads"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pandora",
@@ -114,13 +117,14 @@ def build_parser() -> argparse.ArgumentParser:
         "reload",
         help="apply the allowlist, denylist and check_hostnames; the agent keeps running",
     ).set_defaults(run=_fw_reload)
-
-    blocked = sub.add_parser("blocked", help="the firewall's blocked-packet log")
-    blocked.add_argument("-f", "--follow", action="store_true", help="wait for more")
-    blocked.add_argument(
-        "-n", "--lines", type=int, metavar="N", help="only the last N lines"
-    )
-    blocked.set_defaults(run=_blocked)
+    # `fw logs` is `logs`: the firewall's log is the only log Pandora has
+    for group in (sub, fw_sub):
+        logs = group.add_parser("logs", help=LOGS_HELP)
+        logs.add_argument("-f", "--follow", action="store_true", help="wait for more")
+        logs.add_argument(
+            "-n", "--lines", type=int, metavar="N", help="only the last N lines"
+        )
+        logs.set_defaults(run=_logs)
 
     for name, text, run in (
         ("exec", "docker exec in the agent container", _exec),
@@ -326,9 +330,9 @@ def _fw_reload(args: argparse.Namespace) -> None:
     containers.reload_firewall(p, cfg, say=_say)
 
 
-def _blocked(args: argparse.Namespace) -> None:
+def _logs(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    docker.replace(passthrough.blocked_argv(p, follow=args.follow, lines=args.lines))
+    docker.replace(passthrough.logs_argv(p, follow=args.follow, lines=args.lines))
 
 
 def _build(args: argparse.Namespace) -> None:

@@ -309,8 +309,12 @@ def replaced(monkeypatch, no_tty) -> list[list[str]]:
         (["top"], ["docker", "top", PROJECT.container]),
         (["ps", "-a", "--format", "{{.Names}}"], ["docker", "ps", "--filter",
          f"label=pandora.project={PROJECT.main_worktree}", "-a", "--format", "{{.Names}}"]),
-        (["blocked", "-f", "-n", "5"], ["docker", "exec", PROJECT.firewall, "tail", "-n",
+        (["logs", "-f", "-n", "5"], ["docker", "exec", PROJECT.firewall, "tail", "-n",
          "5", "-f", "/var/log/pandora/blocked.log"]),
+        (["fw", "logs", "-n", "5"], ["docker", "exec", PROJECT.firewall, "tail", "-n",
+         "5", "/var/log/pandora/blocked.log"]),
+        (["firewall", "logs"], ["docker", "exec", PROJECT.firewall, "tail", "-n", "+1",
+         "/var/log/pandora/blocked.log"]),
     ],
 )  # fmt: skip
 def test_passthrough_commands(replaced, argv, expected):

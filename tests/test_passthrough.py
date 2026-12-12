@@ -74,7 +74,7 @@ def test_top_and_ps():
     "follow, lines, tail",
     [(False, None, ["-n", "+1"]), (True, 20, ["-n", "20", "-f"])],
 )
-def test_blocked(follow, lines, tail):
-    assert passthrough.blocked_argv(P, follow=follow, lines=lines) == [
+def test_logs(follow, lines, tail):
+    assert passthrough.logs_argv(P, follow=follow, lines=lines) == [
         "docker", "exec", P.firewall, "tail", *tail, "/var/log/pandora/blocked.log",
     ]  # fmt: skip

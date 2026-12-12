@@ -349,14 +349,14 @@ def test_cp_in_keeps_the_host_owner_which_is_agent(project, tmp_path):
     )
 
 
-def test_blocked_shows_a_blocked_syn(project):
+def test_logs_shows_a_blocked_syn(project):
     p = project
     up(p)
     # an address: a name that isn't allowlisted fails at its lookup and sends no packet
     sh("docker", "exec", p.container, "curl", "-s", "-m", "3", "https://1.1.1.1",
        check=False)  # fmt: skip
     for _ in range(50):  # the log reader writes a moment after the reject
-        log = sh(*passthrough.blocked_argv(p, follow=False, lines=None))
+        log = sh(*passthrough.logs_argv(p, follow=False, lines=None))
         if ".443: Flags [S]" in log:
             break
         time.sleep(0.1)
