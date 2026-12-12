@@ -412,6 +412,7 @@ def config_text(
            else "unknown (the project image is not built)"),
         *(line for n in names for line in _agent_lines(n, cfg)),
         f"git: {cfg.git_name or 'from host git'} <{cfg.git_email or 'from host git'}>",
+        _log_line(cfg),
         *_listed("allowlist (base, agents', config's)",
                  (e for e in allowlist if not e.startswith(firewall.CARVE_OUT))),
         *_listed("denylist (taken out of the allowlist)", cfg.denylist),
@@ -422,6 +423,12 @@ def config_text(
         *_listed("env_file", (str(f) for f in cfg.env_file)),
     ]  # fmt: skip
     return "\n".join(lines)
+
+
+def _log_line(cfg: config.Config) -> str:
+    size = cfg.log_max_size or config.LOG_MAX_SIZE
+    unlimited = " (unlimited)" if cfg.log_size() is None else ""
+    return f"log: max_size = {size}{unlimited}, max_file = {cfg.log_files()}"
 
 
 def _agent_lines(name: str, cfg: config.Config) -> list[str]:

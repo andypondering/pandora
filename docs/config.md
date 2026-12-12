@@ -44,8 +44,8 @@ be committed by accident.
   Docker's error.
 - **`links`** are made in file order (machine, team, local): for a link path given twice,
   the last one wins.
-- **`git.*`, `firewall.check_hostnames` and `skip_permissions`**: the last file that sets
-  one wins. Agents' `args`,
+- **`git.*`, `log.*`, `firewall.check_hostnames` and `skip_permissions`**: the last file
+  that sets one wins. Agents' `args`,
   `mounts` and `links` from every file apply, in file order.
 
 ## Keys
@@ -217,6 +217,20 @@ Mount the directory, not the file: a single-file mount keeps the file it saw at 
 editors that save by replacing the file never reach the running container. Signing and push recipes:
 [git.md](git.md#signing-and-pushing).
 
+### `log.max_size`, `log.max_file`
+
+The project's activity log (`activity.log` in its state dir, shown by `pandora logs`,
+[cli.md](cli.md#the-activity-log)) rotates as Docker's `local` log driver, with its
+defaults:
+
+```toml
+log.max_size = "20m"   # per file: a size with k, m or g; "-1": unlimited, no rotation
+log.max_file = 5       # files kept, the current one included
+```
+
+A team file can set them too: a change there, like any to the team file, is yours to
+review before you merge it.
+
 ### Agent settings
 
 Keys in the agent's table, after every top-level key:
@@ -247,17 +261,6 @@ init.base_image = "pandora:1-arch"   # the FROM line; default "pandora:1" (Debia
 init.agents = ["claude"]             # the agents' lines uncommented; default none
 ```
 
-### Machine only: `log.max_size`, `log.max_file`
-
-**Accepted only in the machine config**, so a project's files can't shrink the activity
-log (`activity.log` in the state dir). It rotates as Docker's `local` log driver, with its
-defaults:
-
-```toml
-log.max_size = "20m"   # per file: a size with k, m or g; "-1": unlimited, no rotation
-log.max_file = 5       # files kept, the current one included
-```
-
 Changing them later changes no existing project: there, the Dockerfile is the source of
 truth, so edit it directly ([images.md](images.md)).
 
@@ -273,6 +276,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions`, `args` | the next agent run |
+| `log.*` | the next line written to the activity log |
 
 Recreating is cheap: the clone and the agents' sign-ins live in volumes. To see what `up`
 would compare against, Pandora keeps each container's create arguments in its state dir

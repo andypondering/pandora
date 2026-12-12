@@ -1,7 +1,7 @@
 """Pandora's activity log: what the agent and Pandora did, in <state dir>/activity.log.
 
 Lines are `YYYY-MM-DD HH:MM:SS source: message`, in UTC like the firewall's log. Rotated as
-Docker's `local` log driver, sized by the machine config's [log]. `pandora logs` shows it
+Docker's `local` log driver, sized by the config's [log]. `pandora logs` shows it
 merged with the firewall's, as `docker compose logs` shows services.
 """
 
@@ -27,12 +27,9 @@ PREFIX = {"firewall": "firewall | ", "pandora": "pandora  | "}  # as compose's `
 
 def write(project: Project, source: str, message: str) -> None:
     """Append source's message to project's log."""
-    env = os.environ
-    machine = config.config_dir(env) / "config.toml"
-    cfg = config.load_file(machine, "machine", env, project.main_worktree)
-    max_size = config.size_bytes(cfg.log_max_size)
+    cfg = config.load_unchecked(project.main_worktree, os.environ)
     entry = line(source, message, time.gmtime())
-    append(project.state_dir, entry, max_size=max_size, max_file=cfg.log_max_file)
+    append(project.state_dir, entry, max_size=cfg.log_size(), max_file=cfg.log_files())
 
 
 def line(source: str, message: str, when: time.struct_time) -> str:

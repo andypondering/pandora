@@ -29,6 +29,12 @@
 # git.name = "Your Name (agent)"
 # git.email = "you@example.com"
 
+# The activity log (`pandora logs pandora`) rotates as Docker's `local` log driver.
+# Per file: a size with k, m or g ("-1": unlimited, no rotation):
+# log.max_size = "20m"
+# Files kept, the current one included:
+# log.max_file = 5
+
 # Each agent's settings, in its own table: keep your own keys above the first [agent] line,
 # or they become that agent's. An agent's mounts and links join the ones above while it is
 # installed in the project's image.

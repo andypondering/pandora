@@ -375,6 +375,7 @@ def test_config_text():
     assert "fake: skip_permissions = true" in lines
     assert "fake: args = --settings '/a b.json'" in lines
     assert "git: Me <from host git>" in lines
+    assert "log: max_size = 20m, max_file = 5" in lines  # the defaults
     i = lines.index("allowlist (base, agents', config's):")
     assert lines[i + 1 : i + 4] == [
         "  base.example",
@@ -402,6 +403,12 @@ def test_config_text_before_a_build():
         in text.splitlines()
     )
     assert "denylist (taken out of the allowlist): -" in text.splitlines()
+
+
+def test_config_text_log_unlimited():
+    cfg = config.Config(log_max_size="-1", log_max_file=2)
+    text = cli.config_text(PROJECT, cfg, None, ())
+    assert "log: max_size = -1 (unlimited), max_file = 2" in text.splitlines()
 
 
 # init

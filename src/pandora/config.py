@@ -2,7 +2,7 @@
 
 Machine: `config.toml` in Pandora's config dir; every key.
 Team `.pandora/config.toml` (committed) and local `.pandora/config.local.toml`
-(gitignored, checked): every key but [init], which only `init` reads, and [log].
+(gitignored, checked): every key but [init], which only `init` reads.
 `links` entries are "target:link" paths in the agent container; `~` is the agent's home.
 An agent's own `mounts` and `links` (`claude.mounts`) join the top-level ones when it is
 installed.
@@ -31,19 +31,13 @@ LOCAL_FILE = Path(".pandora/config.local.toml")
 T = TypeVar("T")
 Kind = Literal["machine", "team", "local"]
 
-_PROJECT_KEYS = {"firewall", "mounts", "links", "env", "env_file", "git"}  # + agents
+_PROJECT_KEYS = {"firewall", "mounts", "links", "env", "env_file", "git", "log"}  # + agents
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 # Docker's size syntax (go-units RAMInBytes): 1024-based, unit letter, optional i and b
 _SIZE = re.compile(r"(\d+(?:\.\d+)?) ?([kmgtp])?i?b?", re.IGNORECASE)
-_MACHINE_ONLY = {
-    "init": "it sets the base image and agents `pandora init` writes to a new project's "
-    ".pandora/Dockerfile; move it there, and change this project's image and agents in "
-    "its .pandora/Dockerfile",
-    "log": "it sizes Pandora's activity log, which a project's files must not shrink; "
-    "move it there",
-}
+LOG_MAX_SIZE, LOG_MAX_FILE = "20m", 5  # Docker's `local` log driver's defaults
 AGENT_HOME = "/home/agent"
 
 
@@ -69,8 +63,15 @@ class Config:
     agents_settings: Mapping[str, AgentSettings] = field(default_factory=dict)
     git_name: str | None = None
     git_email: str | None = None
-    log_max_size: str = "20m"  # Docker's `local` log driver's defaults; "-1": unlimited
-    log_max_file: int = 5
+    log_max_size: str | None = None  # None: not set in this file; "-1": unlimited
+    log_max_file: int | None = None
+
+    def log_size(self) -> int | None:
+        """The activity log's file size in bytes, the default if unset; None: unlimited."""
+        return size_bytes(self.log_max_size or LOG_MAX_SIZE)
+
+    def log_files(self) -> int:
+        return self.log_max_file or LOG_MAX_FILE
 
     def agent_settings(self, agent: str) -> AgentSettings:
         """agent's settings, an unset skip_permissions made true."""
@@ -102,6 +103,11 @@ def config_dir(env: Mapping[str, str]) -> Path:
 def load(main_worktree: Path, env: Mapping[str, str]) -> Config:
     """The merged config of the project at main_worktree; env expands paths."""
     _check_local_ignored(main_worktree)
+    return load_unchecked(main_worktree, env)
+
+
+def load_unchecked(main_worktree: Path, env: Mapping[str, str]) -> Config:
+    """load without the local file's git check: no git call, for the activity log."""
     return merge(
         load_file(config_dir(env) / "config.toml", "machine", env, main_worktree),
         load_file(main_worktree / TEAM_FILE, "team", env, main_worktree),
@@ -138,6 +144,8 @@ def merge(machine: Config, team: Config, local: Config) -> Config:
         },
         git_name=_last(c.git_name for c in files),
         git_email=_last(c.git_email for c in files),
+        log_max_size=_last(c.log_max_size for c in files),
+        log_max_file=_last(c.log_max_file for c in files),
     )
 
 
@@ -259,8 +267,8 @@ def _parse(
         ),
         git_name=git.get("name"),
         git_email=git.get("email"),
-        log_max_size=_max_size(log.get("max_size", "20m")),
-        log_max_file=_max_file(log.get("max_file", 5)),
+        log_max_size=_max_size(log.get("max_size")),
+        log_max_file=_max_file(log.get("max_file")),
         agents_settings={
             a: _agent_settings(data, a, path) for a in KNOWN_AGENTS if data.get(a)
         },  # an empty table (the templates' bare headers) sets nothing
@@ -270,12 +278,14 @@ def _parse(
 def _check_top_keys(data: dict[str, Any], kind: Kind, machine: Path) -> None:
     allowed = _PROJECT_KEYS | set(KNOWN_AGENTS)
     for key in data:
-        if key in _MACHINE_ONLY and kind == "machine":
+        if key == "init" and kind == "machine":
             continue
-        if key in _MACHINE_ONLY:
+        if key == "init":
             raise Error(
-                f"[{key}] is read only from Pandora's machine config {machine}: "
-                + _MACHINE_ONLY[key]
+                f"[init] is read only from Pandora's machine config {machine}: it sets "
+                "the base image and agents `pandora init` writes to a new project's "
+                ".pandora/Dockerfile; move it there, and change this project's image "
+                "and agents in its .pandora/Dockerfile"
             )
         if key not in allowed:
             raise Error(f"unknown key {key}")
@@ -339,7 +349,9 @@ def size_bytes(value: str) -> int | None:
     return int(float(m[1]) * 1024**power)
 
 
-def _max_size(value: Any) -> str:
+def _max_size(value: Any) -> str | None:
+    if value is None:
+        return None
     if not isinstance(value, str):
         raise Error('log.max_size must be a string such as "20m"')
     if size_bytes(value) == 0:
@@ -347,7 +359,9 @@ def _max_size(value: Any) -> str:
     return value
 
 
-def _max_file(value: Any) -> int:
+def _max_file(value: Any) -> int | None:
+    if value is None:
+        return None
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise Error("log.max_file must be a whole number, at least 1")
     return value

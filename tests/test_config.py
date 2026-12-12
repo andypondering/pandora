@@ -98,7 +98,8 @@ def test_empty_file_gives_defaults(tmp_path):
 
 
 def test_log_defaults_are_dockers_local_driver():
-    assert (Config().log_max_size, Config().log_max_file) == ("20m", 5)
+    assert (Config().log_size(), Config().log_files()) == (20 << 20, 5)
+    assert Config(log_max_size="-1").log_size() is None
 
 
 def test_log_keys(tmp_path):
@@ -400,11 +401,16 @@ def test_team_values(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["team", "local"])
-@pytest.mark.parametrize("text", ["[log]\nmax_file = 1", "log.max_size = '1k'"])
-def test_only_the_machine_config_sets_log(tmp_path, kind, text):
-    msg = refused(tmp_path, text, kind)
-    assert "[log] is read only from Pandora's machine config" in msg
-    assert str(config.config_dir(ENV) / "config.toml") in msg
+def test_project_files_set_log(tmp_path, kind):
+    c = load_text(tmp_path, '[log]\nmax_size = "1k"\nmax_file = 1', kind)
+    assert (c.log_max_size, c.log_max_file) == ("1k", 1)
+
+
+def test_log_keys_last_file_wins():
+    machine = Config(log_max_size="1g", log_max_file=2)
+    team = Config(log_max_size="1k")
+    merged = merge(machine, team, Config())
+    assert (merged.log_max_size, merged.log_max_file) == ("1k", 2)
 
 
 @pytest.mark.parametrize("kind", ["team", "local"])
@@ -762,11 +768,13 @@ def test_machine_template_loads_as_defaults(tmp_path):
     assert load_text(tmp_path, config.machine_template()) == Config()
 
 
-def test_machine_template_log_examples_are_the_defaults(tmp_path):
-    text = config.machine_template()
+@pytest.mark.parametrize("kind", ["machine", "local"])
+def test_template_log_examples_are_the_defaults(tmp_path, kind):
+    text = config.machine_template() if kind == "machine" else config.local_template()
     for line in ('log.max_size = "20m"', "log.max_file = 5"):
         text = uncomment(text, line)
-    assert load_text(tmp_path, text) == Config()
+    c = load_text(tmp_path, text, kind)
+    assert (c.log_size(), c.log_files()) == (Config().log_size(), Config().log_files())
 
 
 def test_machine_template_lists_valid_agents():
