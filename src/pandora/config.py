@@ -33,7 +33,16 @@ LOCAL_FILE = Path(".pandora/config.local.toml")
 T = TypeVar("T")
 Kind = Literal["machine", "team", "local"]
 
-_PROJECT_KEYS = {"firewall", "mounts", "links", "env", "env_file", "git", "log"}  # + agents
+# + agents
+_PROJECT_KEYS = {
+    "firewall",
+    "mounts",
+    "links",
+    "env",
+    "env_file",
+    "git",
+    "log",
+}
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
@@ -53,7 +62,9 @@ class AgentSettings:
 
 @dataclass(frozen=True)
 class Config:
-    init_base_image: str = "pandora:1"  # what `init` writes to a new project's Dockerfile
+    init_base_image: str = (
+        "pandora:1"  # what `init` writes to a new project's Dockerfile
+    )
     init_agents: tuple[str, ...] = ()
     allowlist: tuple[str, ...] = ()
     denylist: tuple[str, ...] = ()  # taken out of every allowlist, agents' included
@@ -67,7 +78,9 @@ class Config:
     git_email: str | None = None
     log_max_size: str | None = None  # None: not set in this file; "-1": unlimited
     log_max_file: int | None = None
-    log_dir: Path | None = None  # None: not set in this file, which means Pandora's state dir
+    log_dir: Path | None = (
+        None  # None: not set in this file, which means Pandora's state dir
+    )
 
     def log_size(self) -> int | None:
         """The activity log's file size in bytes, the default if unset; None: unlimited."""
@@ -353,7 +366,7 @@ def size_bytes(value: str) -> int | None:
         return None
     m = _SIZE.fullmatch(value)
     if m is None:
-        raise Error(f"log.max_size {value!r} is not a size such as \"20m\", or \"-1\"")
+        raise Error(f'log.max_size {value!r} is not a size such as "20m", or "-1"')
     power = "kmgtp".find(m[2].lower()) + 1 if m[2] else 0
     return int(float(m[1]) * 1024**power)
 
@@ -364,7 +377,7 @@ def _max_size(value: Any) -> str | None:
     if not isinstance(value, str):
         raise Error('log.max_size must be a string such as "20m"')
     if size_bytes(value) == 0:
-        raise Error("log.max_size must be more than 0 (\"-1\": unlimited)")
+        raise Error('log.max_size must be more than 0 ("-1": unlimited)')
     return value
 
 
@@ -419,7 +432,9 @@ def _firewall_ported(value: str, host: str, port: int, key: str) -> str:
         raise Error(f"{key} entry {value!r}: port {port} is not 1-65535")
     entry = _firewall_entry(host, key)
     if not firewall.is_net(entry):
-        raise Error(f"{key} entry {value!r}: a port goes with an IP address or range only")
+        raise Error(
+            f"{key} entry {value!r}: a port goes with an IP address or range only"
+        )
     if value.startswith("[") != (":" in entry):  # brackets for IPv6 only
         raise Error(f"{key} entry {value!r} is {_NOT_AN_ENTRY}")
     return firewall.with_port(entry, port)
@@ -526,7 +541,9 @@ def machine_template() -> str:
 
 def local_template() -> str:
     """The `.pandora/config.local.toml` `init` writes: every key commented out."""
-    return _template("local.toml").format(body=_user_body('# log.dir = "~/logs/pandora"'))
+    return _template("local.toml").format(
+        body=_user_body('# log.dir = "~/logs/pandora"')
+    )
 
 
 def _user_body(log_dir: str) -> str:
@@ -539,7 +556,10 @@ def _user_body(log_dir: str) -> str:
         f"\n[{a}]\n{agents.config_snippet(a, 'section')}" for a in KNOWN_AGENTS
     )
     body = _template("body.toml").format(
-        agents_env=env, agents_firewall=firewall, agent_sections=sections, log_dir=log_dir
+        agents_env=env,
+        agents_firewall=firewall,
+        agent_sections=sections,
+        log_dir=log_dir,
     )
     return body.rstrip("\n")  # the including template ends the file
 

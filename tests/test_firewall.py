@@ -10,6 +10,7 @@ import pytest
 from pandora import Error, agents, docker, firewall, images
 from pandora.project import Project, project_key
 
+
 def test_base_allowlist_is_empty():
     assert firewall.base_allowlist() == ()
 
@@ -36,7 +37,8 @@ def test_compose_denylist_wins_over_every_source():
 
 def test_compose_denied_domain_takes_out_its_subdomains_too():
     composed = firewall.compose(
-        ("github.com", "api.github.com", "notgithub.com", "pypi.org"), [],
+        ("github.com", "api.github.com", "notgithub.com", "pypi.org"),
+        [],
         denylist=("github.com",),
     )
     assert composed == ("notgithub.com", "pypi.org")
@@ -45,7 +47,8 @@ def test_compose_denied_domain_takes_out_its_subdomains_too():
 def test_compose_denied_subdomain_of_an_allowed_domain_is_carved_out():
     # github.com stays (and its other subdomains); docs.github.com gets no answer
     composed = firewall.compose(
-        ("github.com", "docs.github.com", "pypi.org"), [],
+        ("github.com", "docs.github.com", "pypi.org"),
+        [],
         denylist=("docs.github.com", "x.pypi.org.example"),
     )
     assert composed == ("github.com", "pypi.org", "!docs.github.com")
@@ -58,7 +61,8 @@ def test_compose_denied_address_is_not_a_domain_suffix():
 
 def test_compose_denied_range_takes_out_the_addresses_and_ranges_it_covers():
     composed = firewall.compose(
-        ("10.1.2.3", "10.1.0.0/16", "10.0.0.0/7", "2001:db8::1", "github.com"), [],
+        ("10.1.2.3", "10.1.0.0/16", "10.0.0.0/7", "2001:db8::1", "github.com"),
+        [],
         denylist=("10.0.0.0/8",),
     )
     # 10.0.0.0/7 only partly denied: kept, the ruleset rejects the denied part
@@ -67,7 +71,8 @@ def test_compose_denied_range_takes_out_the_addresses_and_ranges_it_covers():
 
 def test_compose_denied_address_or_range_takes_out_its_port_entries():
     composed = firewall.compose(
-        ("1.2.3.4:443", "10.1.2.3:22", "10.0.0.0/7:80", "5.6.7.8:443"), [],
+        ("1.2.3.4:443", "10.1.2.3:22", "10.0.0.0/7:80", "5.6.7.8:443"),
+        [],
         denylist=("1.2.3.4", "10.0.0.0/8"),
     )
     assert composed == ("10.0.0.0/7:80", "5.6.7.8:443", "!1.2.3.4", "!10.0.0.0/8")
@@ -76,19 +81,20 @@ def test_compose_denied_address_or_range_takes_out_its_port_entries():
 def test_compose_carves_out_every_denied_address():
     # the ruleset rejects them, also when an allowed domain resolves to one
     composed = firewall.compose(
-        ("203.0.113.0/24", "github.com"), [], denylist=("203.0.113.5", "198.51.100.7"),
+        ("203.0.113.0/24", "github.com"),
+        [],
+        denylist=("203.0.113.5", "198.51.100.7"),
     )
-    assert composed == (
-        "203.0.113.0/24", "github.com", "!203.0.113.5", "!198.51.100.7"
-    )
+    assert composed == ("203.0.113.0/24", "github.com", "!203.0.113.5", "!198.51.100.7")
 
 
 def test_split_leaves_out_carve_outs():
-    assert firewall.split(["github.com", "!docs.github.com", "1.2.3.4", "!5.6.7.8"]) == (
-        ("github.com",), ("1.2.3.4",)
-    )
+    assert firewall.split(
+        ["github.com", "!docs.github.com", "1.2.3.4", "!5.6.7.8"]
+    ) == (("github.com",), ("1.2.3.4",))
     assert firewall.carve_outs(["github.com", "!docs.github.com", "!5.6.7.8"]) == (
-        ("docs.github.com",), ("5.6.7.8",)
+        ("docs.github.com",),
+        ("5.6.7.8",),
     )
 
 
@@ -167,11 +173,15 @@ def test_ruleset_port_entries_go_to_their_own_sets():
         "\tset allowed_ports_v6 {\n\t\ttype ipv6_addr . inet_service\n\t\tflags interval\n"
         "\t\telements = { 2001:db8::1 . 11434 }\n\t}\n"
     ) in text
-    assert "\tset allowed_nets_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t}\n" in text
+    assert (
+        "\tset allowed_nets_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t}\n" in text
+    )
 
 
 def test_ruleset_denied_addresses_and_ranges_in_interval_sets():
-    text = firewall.ruleset([], denied=["203.0.113.5", "198.51.100.0/24", "2001:db8::1"])
+    text = firewall.ruleset(
+        [], denied=["203.0.113.5", "198.51.100.0/24", "2001:db8::1"]
+    )
     assert (
         "\tset denied_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n"
         "\t\telements = { 198.51.100.0/24, 203.0.113.5 }\n\t}\n"
@@ -351,7 +361,9 @@ def test_loaded_with_the_hostname_check_needs_its_nat_chain():
 def test_loaded_refuses_a_nat_chain_that_is_not_nat():
     chain = {"chain": NAT["chain"] | {"type": "filter"}}
     with pytest.raises(Error, match="chain nat_output: type filter, hook output"):
-        firewall.check_loaded(listing(*pandora_table(), chain), NS, check_hostnames=True)
+        firewall.check_loaded(
+            listing(*pandora_table(), chain), NS, check_hostnames=True
+        )
 
 
 def test_loaded_refuses_other_tables():
@@ -376,7 +388,8 @@ def test_loaded_refuses_accept_policy():
 
 def test_loaded_refuses_dns_other_than_the_nameservers():
     with pytest.raises(
-        Error, match=r"DNS set dns_v4 holds 1\.1\.1\.1, /etc/pandora/upstream\.conf has 10"
+        Error,
+        match=r"DNS set dns_v4 holds 1\.1\.1\.1, /etc/pandora/upstream\.conf has 10",
     ):
         firewall.check_loaded(
             listing(*pandora_table(dns=(["1.1.1.1"], ["fd00::53"]))), NS
@@ -450,13 +463,21 @@ def test_relay_conf_refuses_tls_without_a_name_and_names_not_allowed():
 def test_relay_conf_dials_the_name_through_dnsmasq_not_the_agents_address():
     conf = firewall.relay_conf(["github.com"])
     assert "  nameserver dnsmasq 127.0.0.1:53\n" in conf
-    assert "  tcp-request content do-resolve(txn.dst,dnsmasq,ipv4) req.ssl_sni,lower\n" in conf
+    assert (
+        "  tcp-request content do-resolve(txn.dst,dnsmasq,ipv4) req.ssl_sni,lower\n"
+        in conf
+    )
     assert "  tcp-request content set-dst var(txn.dst)\n" in conf
-    assert "  http-request do-resolve(txn.dst,dnsmasq,ipv4) hdr(host),host_only,lower\n" in conf
+    assert (
+        "  http-request do-resolve(txn.dst,dnsmasq,ipv4) hdr(host),host_only,lower\n"
+        in conf
+    )
     assert "  http-request set-dst var(txn.dst)\n" in conf
     # no answer (a name dnsmasq refuses, such as a carved-out one): refused
     assert "  tcp-request content reject unless { var(txn.dst) -m found }\n" in conf
-    assert "  http-request deny deny_status 502 unless { var(txn.dst) -m found }\n" in conf
+    assert (
+        "  http-request deny deny_status 502 unless { var(txn.dst) -m found }\n" in conf
+    )
     # 0.0.0.0: the address set-dst gave
     assert "  server out 0.0.0.0:443\n" in conf and "  server out 0.0.0.0:80\n" in conf
 
@@ -505,7 +526,9 @@ def test_resolver_is_the_local_dnsmasq():
     firewall.check_resolver("# written by pandora-firewall\nnameserver 127.0.0.1\n")
 
 
-@pytest.mark.parametrize("text", ["nameserver 10.2.0.1\n", "nameserver 127.0.0.1\nnameserver 10.2.0.1\n"])
+@pytest.mark.parametrize(
+    "text", ["nameserver 10.2.0.1\n", "nameserver 127.0.0.1\nnameserver 10.2.0.1\n"]
+)
 def test_resolver_refuses_another_nameserver(text):
     with pytest.raises(Error, match="resolv.conf"):
         firewall.check_resolver(text)
@@ -594,7 +617,14 @@ class FakeDocker:
         self.label = label  # the container's check_hostnames label (None: none)
         self.started = False
         self.exits = exits  # the entrypoint fails: the container is not running
-        for name in ("run", "exec_in", "remove", "inspect_container", "logs", "read_file"):
+        for name in (
+            "run",
+            "exec_in",
+            "remove",
+            "inspect_container",
+            "logs",
+            "read_file",
+        ):
             monkeypatch.setattr(firewall.docker, name, getattr(self, name))
 
     def run(self, argv):
@@ -644,7 +674,13 @@ def test_start_creates_copies_the_rules_and_resolver_config_in_starts_and_checks
 ):
     fake = FakeDocker(monkeypatch)
     p = project_in(tmp_path)
-    allowlist = ["api.github.com", "1.2.3.4", "10.0.0.0/8", "!x.api.github.com", "!5.6.7.8"]
+    allowlist = [
+        "api.github.com",
+        "1.2.3.4",
+        "10.0.0.0/8",
+        "!x.api.github.com",
+        "!5.6.7.8",
+    ]
     firewall.start(p, allowlist, "pandora-fw:1", "sha256:1", check_hostnames=False)
     rules = p.state_dir / "firewall.nft"
     conf = p.state_dir / "dnsmasq.conf"
@@ -680,7 +716,9 @@ def test_start_with_the_hostname_check_loads_and_checks_the_redirects(
     assert rules == firewall.ruleset([], [], check_hostnames=True)
     FakeDocker(monkeypatch)  # loads without the nat chain: refused, removed
     with pytest.raises(Error, match="missing chain nat_output"):
-        firewall.start(p, ["github.com"], "pandora-fw:1", "sha256:1", check_hostnames=True)
+        firewall.start(
+            p, ["github.com"], "pandora-fw:1", "sha256:1", check_hostnames=True
+        )
 
 
 def test_start_checks_the_domains_before_creating_the_container(monkeypatch, tmp_path):
@@ -756,7 +794,9 @@ class FakeReload(FakeDocker):
 
 
 def reload(p, allowlist=("github.com",), check=False):
-    firewall.reload(p, list(allowlist), "sha256:1", check_hostnames=check, config_hash="h1")
+    firewall.reload(
+        p, list(allowlist), "sha256:1", check_hostnames=check, config_hash="h1"
+    )
 
 
 def test_reload_copies_new_files_in_has_the_entrypoint_apply_them_and_checks(
@@ -791,7 +831,9 @@ def test_reload_names_the_firewalls_log_when_it_stopped(monkeypatch, tmp_path):
         raise Error("in fw: the firewall's reload failed: ")
 
     monkeypatch.setattr(firewall.docker, "exec_in", exec_in)
-    with pytest.raises(Error, match="the firewall stopped during the reload: pandora-fire"):
+    with pytest.raises(
+        Error, match="the firewall stopped during the reload: pandora-fire"
+    ):
         reload(project_in(tmp_path))
 
 
@@ -845,5 +887,7 @@ def test_start_checked_takes_the_check_from_the_last_reload_over_the_label(monke
 
 
 def test_entrypoint_has_a_reload_the_running_entrypoint_applies():
-    script = (images.data_dir() / "images" / "firewall" / "pandora-firewall").read_text()
+    script = (
+        images.data_dir() / "images" / "firewall" / "pandora-firewall"
+    ).read_text()
     assert '"${1:-}" = reload' in script and "trap " in script and " HUP" in script

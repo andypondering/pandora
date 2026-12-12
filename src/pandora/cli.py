@@ -31,8 +31,9 @@ from pandora import (
 )  # fmt: skip
 from pandora.agents import Agent
 
-
-LOGS_HELP = "Pandora's activity log and the firewall's (blocked packets, refused connections)"
+LOGS_HELP = (
+    "Pandora's activity log and the firewall's (blocked packets, refused connections)"
+)
 FW_LOGS_HELP = "the firewall's log: blocked packets, refused connections, reloads"
 
 
@@ -148,7 +149,9 @@ def _logs_parser(
 ) -> argparse.ArgumentParser:
     logs = sub.add_parser("logs", help=text)
     logs.add_argument("-f", "--follow", action="store_true", help="wait for more")
-    logs.add_argument("-n", "--lines", type=int, metavar="N", help="only the last N lines")
+    logs.add_argument(
+        "-n", "--lines", type=int, metavar="N", help="only the last N lines"
+    )
     logs.set_defaults(run=_logs)
     return logs
 
@@ -312,7 +315,8 @@ def _agent(args: argparse.Namespace) -> int:
 
 def _exec(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    activity.write(p, "exec", shlex.join(args.args))  # at start: docker replaces Pandora
+    # at start: docker replaces Pandora
+    activity.write(p, "exec", shlex.join(args.args))
     docker.replace(passthrough.exec_argv(p, args.args, tty=sys.stdin.isatty()))
 
 
@@ -349,9 +353,11 @@ def ls_text(rows: list[containers.Listed], *, quiet: bool, fmt: str) -> str:
 
 def _table(lines: list[tuple[str, ...]]) -> str:
     """Columns as compose's tabwriter: at least 20 wide, 3 spaces past the widest cell."""
-    widths = [max(20, max(len(c) for c in col) + 3) for col in zip(*lines)]
+    widths = [max(20, max(len(c) for c in col) + 3) for col in zip(*lines, strict=True)]
     return "".join(
-        "".join(c.ljust(w) for c, w in zip(line[:-1], widths)) + line[-1] + "\n"
+        "".join(c.ljust(w) for c, w in zip(line[:-1], widths, strict=False))
+        + line[-1]
+        + "\n"
         for line in lines
     )
 
@@ -371,7 +377,9 @@ def _logs(args: argparse.Namespace) -> None:
     firewall = args.source is None and _running(p.firewall)
     if args.source is None and not firewall:
         _say("the firewall is not running: only Pandora's activity log is shown")
-    passthrough.show(p, log_dir, firewall=firewall, follow=args.follow, lines=args.lines)
+    passthrough.show(
+        p, log_dir, firewall=firewall, follow=args.follow, lines=args.lines
+    )
 
 
 def _running(container: str) -> bool:

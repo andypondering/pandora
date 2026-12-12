@@ -193,8 +193,11 @@ def test_seed_points_origin_at_the_session_and_the_outbox(env):
     host, ws = env
     _, clone = seeded(host)
     assert git(clone, "config", "remote.origin.url") == "/pandora/origin"
-    assert git(clone, "config", "remote.origin.uploadpack") == "pandora-origin upload-pack"
-    outbox = ws / ".pandora-outbox.git"  # /workspaces/.pandora-outbox.git in the container
+    assert (
+        git(clone, "config", "remote.origin.uploadpack") == "pandora-origin upload-pack"
+    )
+    # /workspaces/.pandora-outbox.git in the container
+    outbox = ws / ".pandora-outbox.git"
     assert git(clone, "config", "remote.origin.pushurl") == str(outbox)
     assert git(outbox, "rev-parse", "--is-bare-repository") == "true"
     hook = outbox / "hooks" / "post-receive"

@@ -258,7 +258,10 @@ ROOT = DATA.parent.parent.parent
 
 @pytest.mark.parametrize(
     "script",
-    [*sorted((DATA / "bin").iterdir()), DATA / "images" / "firewall" / "pandora-firewall"],
+    [
+        *sorted((DATA / "bin").iterdir()),
+        DATA / "images" / "firewall" / "pandora-firewall",
+    ],
     ids=lambda p: p.name,
 )
 def test_image_scripts_are_bash(script):

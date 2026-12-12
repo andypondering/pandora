@@ -86,7 +86,9 @@ def test_logs(follow, lines, tail):
 def test_show_merges_the_firewalls_log_and_keeps_the_last_lines(
     tmp_path, monkeypatch, capsys
 ):
-    p = Project(main_worktree=tmp_path, here=tmp_path, key="k", state_dir=tmp_path / "s")
+    p = Project(
+        main_worktree=tmp_path, here=tmp_path, key="k", state_dir=tmp_path / "s"
+    )
     p.state_dir.mkdir()
     (p.state_dir / "activity.log").write_text(
         "2026-12-12 10:00:00 up: create firewall\n2026-12-12 10:00:03 fake: started\n"

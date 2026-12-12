@@ -66,7 +66,8 @@ def show(
         shown = activity.merged(theirs.splitlines(), ours)
     else:
         shown = ours
-    tail = activity.Tail(log_dir / activity.LOG)  # XXX: lines written since read() are skipped
+    # XXX: lines written since read() are skipped
+    tail = activity.Tail(log_dir / activity.LOG)
     out = sys.stdout
     for ln in activity.last(shown, lines):
         out.write(ln + "\n")

@@ -272,7 +272,9 @@ def up(
     _make_links(project, links, say)  # after _act: a failed link keeps the containers
 
 
-def reload_firewall(project: Project, cfg: Config, *, say: Callable[[str], None]) -> None:
+def reload_firewall(
+    project: Project, cfg: Config, *, say: Callable[[str], None]
+) -> None:
     """Apply cfg's firewall config to the running firewall in place (the agent keeps its
     netns) when it differs from what the firewall has; says what changed."""
     data = _inspect_owned(project, project.firewall)
@@ -310,7 +312,11 @@ def _fw_spec(
     argv = firewall.create_argv(
         project, fw_image, fw_id, allowlist, check_hostnames=check
     )
-    return _Spec("firewall", project.firewall, argv, [fw_id, *allowlist]), allowlist, check
+    return (
+        _Spec("firewall", project.firewall, argv, [fw_id, *allowlist]),
+        allowlist,
+        check,
+    )
 
 
 def _current_hash(project: Project, container: str, data: dict) -> str | None:
@@ -342,7 +348,8 @@ def _find(
         return Found("missing"), ""
     state = "running" if data["State"]["Running"] else "stopped"
     changed = (
-        argv is not None and _current_hash(project, container, data) != split_hash(argv)[1]
+        argv is not None
+        and _current_hash(project, container, data) != split_hash(argv)[1]
     )
     return Found(state, changed), data["State"].get("StartedAt", "")
 

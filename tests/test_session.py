@@ -83,7 +83,12 @@ def clone(tmp_path: Path, sock: Path) -> Path:
     agent.mkdir()
     git(agent, "init", "-q", "-b", "main")
     git(agent, "remote", "add", "origin", "/pandora/origin")
-    git(agent, "config", "remote.origin.uploadpack", f"{sys.executable} {relay} {sock} #")
+    git(
+        agent,
+        "config",
+        "remote.origin.uploadpack",
+        f"{sys.executable} {relay} {sock} #",
+    )
     return agent
 
 
@@ -173,7 +178,9 @@ def test_published_fetches_into_pandora_refs(project, tmp_path):
         with connect(sock) as c:
             c.sendall(b"published\n")
         assert wait_for(fetched)
-        update = f"agent push: fetched pandora: refs/remotes/pandora/main {'0' * 40}..{head}"
+        update = (
+            f"agent push: fetched pandora: refs/remotes/pandora/main {'0' * 40}..{head}"
+        )
         assert wait_for(lambda: update in logged(project))
     assert not (host / ".git" / "FETCH_HEAD").exists()
 

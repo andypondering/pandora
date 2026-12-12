@@ -9,8 +9,17 @@ from pathlib import Path
 import pytest
 
 from pandora import (
-    Error, __version__, activity, agents, cli, config, containers, docker, passthrough,
-    project, session,
+    Error,
+    __version__,
+    activity,
+    agents,
+    cli,
+    config,
+    containers,
+    docker,
+    passthrough,
+    project,
+    session,
 )
 from pandora.agents import Agent
 from pandora.cli import main
@@ -239,7 +248,7 @@ def agent_run(calls, monkeypatch) -> AgentRun:
     return run
 
 
-CONFIG =config.Config(agents_settings={"fake": AgentSettings(skip_permissions=True)})
+CONFIG = config.Config(agents_settings={"fake": AgentSettings(skip_permissions=True)})
 
 
 def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkeypatch):

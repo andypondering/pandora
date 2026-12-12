@@ -142,13 +142,15 @@ def test_agent_origin_without_a_session(project):
     add_remote(p)
     seed(p)
     argv = ["docker", "exec", "-u", "agent", p.container, "git", "-C", p.workspace]
-    fetch = subprocess.run([*argv, "fetch", "origin"], capture_output=True, text=True)
+    fetch = subprocess.run(
+        [*argv, "fetch", "origin"], capture_output=True, text=True, check=False
+    )
     assert fetch.returncode != 0
     assert "ask them to run `git push pandora`" in fetch.stderr
     agent_commit(p, "agent")
     push = subprocess.run(
         [*argv, "push", "origin", "HEAD:refs/heads/topic"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, check=False,
     )  # fmt: skip
     assert push.returncode == 0, push.stderr
     assert "warning: no `pandora` session" in push.stderr

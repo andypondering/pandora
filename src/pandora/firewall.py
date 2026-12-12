@@ -122,9 +122,7 @@ def split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
 
 def carve_outs(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(domains, addresses and ranges) of the firewall's carve-out entries, each in order."""
-    return _split(
-        e.removeprefix(CARVE_OUT) for e in entries if e.startswith(CARVE_OUT)
-    )
+    return _split(e.removeprefix(CARVE_OUT) for e in entries if e.startswith(CARVE_OUT))
 
 
 def _split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -158,7 +156,8 @@ def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
     for domain in domains:
         if not _DOMAIN.fullmatch(domain):  # the config's syntax uses / and #
             raise Error(f"firewall: {domain!r} is not a domain name")
-        lines.append(f"nftset=/{domain}/{sets}")  # the entrypoint reads the domains here
+        # the entrypoint reads the domains here
+        lines.append(f"nftset=/{domain}/{sets}")
     for name in carved:
         if not _DOMAIN.fullmatch(name):
             raise Error(f"firewall: {name!r} is not a domain name")
@@ -177,7 +176,8 @@ def relay_conf(domains: Iterable[str]) -> str:
     through dnsmasq, never the address the agent chose."""
     domains = list(domains)
     for domain in domains:
-        if not _DOMAIN.fullmatch(domain):  # the config's syntax uses spaces and newlines
+        # the config's syntax uses spaces and newlines
+        if not _DOMAIN.fullmatch(domain):
             raise Error(f"firewall: {domain!r} is not a domain name")
 
     def acls(fetch: str) -> list[str]:
@@ -336,8 +336,12 @@ def ruleset(
             _set("resolved_v6", "ipv6_addr", []),
             _set("allowed_nets_v4", "ipv4_addr", nets_v4, interval=True),
             _set("allowed_nets_v6", "ipv6_addr", nets_v6, interval=True),
-            _set("allowed_ports_v4", "ipv4_addr . inet_service", ports_v4, interval=True),
-            _set("allowed_ports_v6", "ipv6_addr . inet_service", ports_v6, interval=True),
+            _set(
+                "allowed_ports_v4", "ipv4_addr . inet_service", ports_v4, interval=True
+            ),
+            _set(
+                "allowed_ports_v6", "ipv6_addr . inet_service", ports_v6, interval=True
+            ),
             _set("denied_v4", "ipv4_addr", denied_v4, interval=True),
             _set("denied_v6", "ipv6_addr", denied_v6, interval=True),
             _set("dns_v4", "ipv4_addr", []),
@@ -472,7 +476,8 @@ def _write_files(
     texts = {
         RULES: ruleset(addresses, denied, check_hostnames),
         DNSMASQ_CONF: dnsmasq_conf(domains, carved),
-        RELAY_CONF: relay_conf(domains),  # runs with the check off too: one entrypoint path
+        # runs with the check off too: one entrypoint path
+        RELAY_CONF: relay_conf(domains),
     }
     project.state_dir.mkdir(parents=True, exist_ok=True)
     files = {}
@@ -600,7 +605,9 @@ def is_net(entry: str) -> bool:
 
 def _nets_by_version(nets: Iterable[str]) -> tuple[list[str], list[str]]:
     """(v4, v6) of addresses and ranges, sorted, unique; a lone address stays bare."""
-    found = sorted({ipaddress.ip_network(n) for n in nets}, key=lambda n: (n.version, n))
+    found = sorted(
+        {ipaddress.ip_network(n) for n in nets}, key=lambda n: (n.version, n)
+    )
     text = [
         (n.version, str(n.network_address if n.prefixlen == n.max_prefixlen else n))
         for n in found
@@ -615,7 +622,10 @@ def _ported_by_version(entries: Iterable[str]) -> tuple[list[str], list[str]]:
         key=lambda np: (np[0].version, np[0], np[1]),
     )
     text = [
-        (n.version, f"{n.network_address if n.prefixlen == n.max_prefixlen else n} . {p}")
+        (
+            n.version,
+            f"{n.network_address if n.prefixlen == n.max_prefixlen else n} . {p}",
+        )
         for n, p in found
     ]
     return [t for v, t in text if v == 4], [t for v, t in text if v == 6]

@@ -254,7 +254,9 @@ def test_allowlist_bad_port(tmp_path, entry, error):
 
 
 def test_denylist_takes_no_port(tmp_path):
-    with pytest.raises(Error, match="denylist entry '1.2.3.4:22': a denied entry takes no port"):
+    with pytest.raises(
+        Error, match="denylist entry '1.2.3.4:22': a denied entry takes no port"
+    ):
         load_text(tmp_path, '[firewall]\ndenylist = ["1.2.3.4:22"]')
 
 

@@ -63,7 +63,9 @@ def fw_relay(tmp_path, fw_image):
     """As fw with the hostname check, also allowing githubusercontent.com and cloudflare.com
     (an HTTPS record upstream)."""
     allow = ["github.com", "githubusercontent.com", "cloudflare.com"]
-    yield from started(tmp_path, fw_image, allow, ["docs.github.com"], check_hostnames=True)
+    yield from started(
+        tmp_path, fw_image, allow, ["docs.github.com"], check_hostnames=True
+    )
 
 
 def started(
@@ -135,7 +137,12 @@ def test_agent_resolves_only_through_the_firewall(fw):
 def resolved_v4(fw) -> set[str]:
     listing = json.loads(sh("docker", "exec", fw.firewall, "nft", "-j", "list", "set",
                             "inet", "pandora", "resolved_v4").stdout)  # fmt: skip
-    return {str(e) for o in listing["nftables"] if "set" in o for e in o["set"].get("elem", [])}
+    return {
+        str(e)
+        for o in listing["nftables"]
+        if "set" in o
+        for e in o["set"].get("elem", [])
+    }
 
 
 def test_the_agents_answers_are_allowed(fw):
@@ -225,10 +232,12 @@ def test_plain_docker_start_reloads_the_rules(fw):
     sh("docker", "stop", "-t", "1", fw.container, fw.firewall)
     sh("docker", "start", fw.firewall)
     sh("docker", "start", fw.container)
+
     def cat(path: str) -> str:
         return sh("docker", "exec", fw.firewall, "cat", path).stdout
 
-    for _ in range(50):  # the entrypoint loads the table once dnsmasq and the relay listen
+    # the entrypoint loads the table once dnsmasq and the relay listen
+    for _ in range(50):
         listing = json.loads(
             sh("docker", "exec", fw.firewall, "nft", "-j", "list", "ruleset").stdout
         )
@@ -337,7 +346,9 @@ def test_relay_refusals_are_logged_with_the_name(fw_relay):
     curl(fw_relay.container, "-H", "Host: example.github.io", f"http://{ip}/")
     want = [f"{{{PAGES_SITE}}}", "{example.github.io}"]
     for _ in range(50):  # HAProxy logs when the connection ends
-        log = sh("docker", "exec", fw_relay.firewall, "cat", firewall.BLOCKED_LOG).stdout
+        log = sh(
+            "docker", "exec", fw_relay.firewall, "cat", firewall.BLOCKED_LOG
+        ).stdout
         lines = [ln for ln in log.splitlines() if ln.startswith("pandora relay: ")]
         if all(any(w in ln for ln in lines) for w in want):
             break
@@ -352,7 +363,8 @@ def test_relay_leaves_other_ports_to_the_address_rules(fw_relay):
 
 def test_https_records_are_filtered(fw_relay):
     # no ECH config: a client sends its server name in clear, for the relay
-    assert lookup(fw_relay.container, "cloudflare.com").stdout.strip()  # A still answers
+    # A still answers
+    assert lookup(fw_relay.container, "cloudflare.com").stdout.strip()
     https = sh("docker", "exec", fw_relay.container, "dig", "+short", "+tries=1",
                "+time=3", "cloudflare.com", "HTTPS", check=False)  # fmt: skip
     assert https.returncode == 0 and not https.stdout.strip()
@@ -410,7 +422,10 @@ def test_reload_applies_a_new_allowlist_and_keeps_both_containers(fw, fw_image):
     assert (started_at(fw.container), started_at(fw.firewall)) == before
     log = sh("docker", "exec", fw.firewall, "cat", firewall.BLOCKED_LOG).stdout
     assert "pandora-firewall: reloaded" in log
-    assert firewall.applied(fw.firewall) == {"config_hash": "test", "check_hostnames": False}
+    assert firewall.applied(fw.firewall) == {
+        "config_hash": "test",
+        "check_hostnames": False,
+    }
 
 
 def test_reload_takes_out_what_the_allowlist_no_longer_has(fw, fw_image):
@@ -481,7 +496,14 @@ def wait_for(condition, tries: int = 50) -> None:
 def test_reload_refuses_a_bad_config_and_keeps_the_running_one(fw):
     for path in (firewall.RULES, firewall.DNSMASQ_CONF, firewall.RELAY_CONF):
         sh("docker", "exec", fw.firewall, "cp", path, f"{path}.new")
-    sh("docker", "exec", fw.firewall, "sh", "-c", f"echo nonsense >>{firewall.RULES}.new")
+    sh(
+        "docker",
+        "exec",
+        fw.firewall,
+        "sh",
+        "-c",
+        f"echo nonsense >>{firewall.RULES}.new",
+    )
     r = sh("docker", "exec", fw.firewall, "pandora-firewall", "reload", check=False)
     assert r.returncode != 0 and "does not load" in r.stderr
     assert reaches(fw.container, "github.com", 443)

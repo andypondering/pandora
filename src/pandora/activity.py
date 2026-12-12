@@ -22,7 +22,11 @@ LOCK = ".activity.lock"  # held while appending or rotating: sessions, helpers, 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _NAMED = {"\n": r"\n", "\r": r"\r", "\t": r"\t"}
 _STAMP = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")  # both logs' lines start so
-PREFIX = {"firewall": "firewall | ", "pandora": "pandora  | "}  # as compose's `service |`
+# as compose's `service |`
+PREFIX = {
+    "firewall": "firewall | ",
+    "pandora": "pandora  | ",
+}
 
 
 def write(project: Project, source: str, message: str) -> None:
@@ -35,7 +39,9 @@ def write(project: Project, source: str, message: str) -> None:
 
 def log_dir(project: Project) -> Path:
     """The dir of project's log, by its config's log.dir."""
-    return config.load_unchecked(project.main_worktree, os.environ).log_dir_for(project.key)
+    return config.load_unchecked(project.main_worktree, os.environ).log_dir_for(
+        project.key
+    )
 
 
 def line(source: str, message: str, when: time.struct_time) -> str:
@@ -85,7 +91,9 @@ def read(log_dir: Path) -> list[str]:
         (p for p in log_dir.glob(f"{LOG}.*") if p.suffix[1:].isdigit()),
         key=lambda p: int(p.suffix[1:]),
     )
-    return [ln for p in reversed(files) if p.exists() for ln in p.read_text().splitlines()]
+    return [
+        ln for p in reversed(files) if p.exists() for ln in p.read_text().splitlines()
+    ]
 
 
 def last(lines: list[str], n: int | None) -> list[str]:

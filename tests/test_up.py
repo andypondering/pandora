@@ -181,7 +181,8 @@ def test_up_creates_everything_then_seeds_a_new_clone(fake, p):
 
 def test_up_makes_the_session_socket_dir(fake, p):
     up(p)
-    sockets = p.state_dir / "origin"  # the agent's /run/pandora: a bind source must exist
+    # the agent's /run/pandora: a bind source must exist
+    sockets = p.state_dir / "origin"
     assert sockets.is_dir()
     assert sockets.stat().st_mode & 0o777 == 0o700
 

@@ -12,7 +12,7 @@ import socket
 import subprocess
 import threading
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from pandora import HOST_GIT, Error, activity
@@ -107,14 +107,13 @@ class Fetcher:
 
     def _run(self) -> None:
         while True:
-            try:
+            with suppress(Exception):  # a failed fetch must not wedge the worker
                 self._fetch()
-            finally:
-                with self._lock:
-                    if not self._queued:
-                        self._running = False
-                        return
-                    self._queued = False
+            with self._lock:
+                if not self._queued:
+                    self._running = False
+                    return
+                self._queued = False
 
 
 class _Server:
@@ -167,7 +166,8 @@ class _Server:
     def fetch_published(self) -> None:
         # --no-write-fetch-head: a `git pull` of the user's may be reading it
         argv = [*HOST_GIT, "-C", str(self.project.main_worktree)]
-        argv += ["fetch", "--porcelain", "--no-write-fetch-head", REMOTE]  # not -q: hides it
+        # not -q: hides it
+        argv += ["fetch", "--porcelain", "--no-write-fetch-head", REMOTE]
         try:
             r = subprocess.run(
                 argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
@@ -177,7 +177,9 @@ class _Server:
             activity.write(self.project, "agent push", f"fetch failed: {e}")
             return
         if r.returncode:
-            activity.write(self.project, "agent push", f"fetch failed: {r.stderr.strip()}")
+            activity.write(
+                self.project, "agent push", f"fetch failed: {r.stderr.strip()}"
+            )
             return
         for update in fetched_updates(r.stdout) or ["nothing new"]:
             activity.write(self.project, "agent push", f"fetched {REMOTE}: {update}")

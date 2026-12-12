@@ -61,7 +61,9 @@ def test_write_rotates_by_the_machine_config(project, tmp_path, monkeypatch):
     assert sorted(p.name for p in d.iterdir()) == [
         ".activity.lock", "activity.log", "activity.log.1", "activity.log.2"
     ]  # fmt: skip
-    assert [ln[23:] for ln in activity.read(d)] == [f"message {i}" for i in range(3, 10)]
+    assert [ln[23:] for ln in activity.read(d)] == [
+        f"message {i}" for i in range(3, 10)
+    ]
 
 
 def test_write_goes_to_the_projects_log_dir(project, tmp_path):
@@ -88,7 +90,7 @@ def test_append_one_file_truncates(tmp_path):
 
 
 def test_append_unlimited_never_rotates(tmp_path):
-    for i in range(3):
+    for _ in range(3):
         activity.append(tmp_path, "x" * 100 + "\n", max_size=None, max_file=1)
     assert len((tmp_path / "activity.log").read_text()) == 303
 
@@ -115,7 +117,10 @@ def test_merged_by_time_prefixed_untimed_lines_keep_their_place():
         "pandora relay: 10.0.0.2:5 refused {x.com}",  # HAProxy's raw lines carry no time
         "2026-12-12 10:00:09.000001 IP 10.0.0.2.6 > 1.2.3.4.443",
     ]
-    ours = ["2026-12-12 10:00:00 up: create firewall", "2026-12-12 10:00:05 fake: started"]
+    ours = [
+        "2026-12-12 10:00:00 up: create firewall",
+        "2026-12-12 10:00:05 fake: started",
+    ]
     assert activity.merged(fw, ours) == [
         "pandora  | 2026-12-12 10:00:00 up: create firewall",
         "firewall | 2026-12-12 10:00:01.000001 IP 10.0.0.2.5 > 1.2.3.4.443",

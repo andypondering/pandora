@@ -71,7 +71,9 @@ def test_run_child_reports_a_signal_death_as_shells_do():
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
 def test_run_child_forwards_signals_sent_to_pandora(tmp_path, sig):
     ready = tmp_path / "ready"
-    script = f"trap 'exit 7' {sig.name[3:]}; touch {ready}; while :; do sleep 0.05; done"
+    script = (
+        f"trap 'exit 7' {sig.name[3:]}; touch {ready}; while :; do sleep 0.05; done"
+    )
 
     def send_when_ready():
         for _ in range(200):
@@ -82,7 +84,8 @@ def test_run_child_forwards_signals_sent_to_pandora(tmp_path, sig):
 
     before = signal.getsignal(sig)
     threading.Thread(target=send_when_ready, daemon=True).start()
-    assert docker.run_child(["sh", "-c", script]) == 7  # the child's trap, not Pandora's death
+    # the child's trap, not Pandora's death
+    assert docker.run_child(["sh", "-c", script]) == 7
     assert signal.getsignal(sig) == before  # restored
 
 
@@ -96,9 +99,13 @@ def test_read_file_untars_what_docker_cp_writes(tmp_path, monkeypatch):
     src.mkdir()
     (src / "applied.json").write_text('{"a": 1}\n')
     # docker cp CONTAINER:PATH - writes a tar of the one file
-    fake_docker(tmp_path, monkeypatch, f'echo "$*" > "$0.args"; tar -C {src} -cf - applied.json')
+    fake_docker(
+        tmp_path, monkeypatch, f'echo "$*" > "$0.args"; tar -C {src} -cf - applied.json'
+    )
     assert docker.read_file("fw", "/etc/pandora/applied.json") == '{"a": 1}\n'
-    assert (tmp_path / "docker.args").read_text() == "cp fw:/etc/pandora/applied.json -\n"
+    assert (
+        tmp_path / "docker.args"
+    ).read_text() == "cp fw:/etc/pandora/applied.json -\n"
 
 
 def test_read_file_without_the_file_is_none(tmp_path, monkeypatch):
