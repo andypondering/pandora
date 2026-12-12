@@ -8,15 +8,15 @@ optionally the commented snippets `init` pastes into the config templates:
 """
 
 import tomllib
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 from pandora import Error
 
-_KEYS = {"command", "skip_permissions", "env", "volumes"}
+_KEYS = {"command", "skip_permissions", "skip_permissions_after", "env", "volumes"}
 _DIR = Path(str(files("pandora") / "data" / "agents"))
 
 
@@ -29,6 +29,14 @@ class Agent:
     # <what> -> container path; volume pandora-<key>-<name>-<what>
     volumes: Mapping[str, str]
     allowlist: tuple[str, ...]  # runtime domains, read on the host for the firewall
+    # subcommand -> its own skip args; when set, skip_permissions is the bare command's only
+    skip_permissions_after: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def skip_args(self, args: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The skip args to put before a run's args, and those to put after its first arg."""
+        if not self.skip_permissions_after or not args or args[0].startswith("-"):
+            return self.skip_permissions, ()
+        return (), self.skip_permissions_after.get(args[0], ())
 
 
 def names() -> tuple[str, ...]:
@@ -45,6 +53,7 @@ def load(name: str) -> Agent:
         name=name,
         command=data["command"],
         skip_permissions=_skip_args(data["skip_permissions"]),
+        skip_permissions_after=_skip_after(data.get("skip_permissions_after", {})),
         env=data.get("env", {}),
         volumes=data.get("volumes", {}),
         allowlist=parse_allowlist((d / "allowlist").read_text()),
@@ -67,6 +76,15 @@ def _skip_args(value: Any) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(a, str) for a in value):
         raise Error("agent.toml: skip_permissions must be a list of strings")
     return tuple(value)
+
+
+def _skip_after(value: Any) -> dict[str, tuple[str, ...]]:
+    def strings(v: Any) -> bool:
+        return isinstance(v, list) and all(isinstance(a, str) for a in v)
+
+    if not isinstance(value, dict) or not all(strings(v) for v in value.values()):
+        raise Error("agent.toml: skip_permissions_after must map subcommands to lists of strings")
+    return {k: tuple(v) for k, v in value.items()}
 
 
 def _check_keys(data: dict[str, Any]) -> None:

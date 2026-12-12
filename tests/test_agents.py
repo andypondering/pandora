@@ -118,6 +118,31 @@ def test_skip_permissions_must_be_a_list_of_strings(tmp_path, monkeypatch, value
         agents.load("x")
 
 
+def test_skip_permissions_after_loads_per_subcommand_args(tmp_path, monkeypatch):
+    d = tmp_path / "x"
+    d.mkdir()
+    (d / "agent.toml").write_text(
+        'command = "x"\nskip_permissions = ["--auto"]\n'
+        '[skip_permissions_after]\nrun = ["--auto", "-q"]\n'
+    )
+    (d / "allowlist").write_text("")
+    monkeypatch.setattr(agents, "_DIR", tmp_path)
+    assert agents.load("x").skip_permissions_after == {"run": ("--auto", "-q")}
+
+
+@pytest.mark.parametrize("value", ['"--auto"', '{ run = "--auto" }', "{ run = [1] }"])
+def test_skip_permissions_after_must_map_to_lists_of_strings(tmp_path, monkeypatch, value):
+    d = tmp_path / "x"
+    d.mkdir()
+    (d / "agent.toml").write_text(
+        f'command = "x"\nskip_permissions = []\nskip_permissions_after = {value}\n'
+    )
+    (d / "allowlist").write_text("")
+    monkeypatch.setattr(agents, "_DIR", tmp_path)
+    with pytest.raises(Error, match="skip_permissions_after must map"):
+        agents.load("x")
+
+
 def test_allowlist_skips_comments_and_blanks(tmp_path, monkeypatch):
     d = tmp_path / "x"
     d.mkdir()

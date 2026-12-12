@@ -169,6 +169,36 @@ def test_agent_exec_argv_puts_config_args_before_the_run_args():
     assert argv[-5:] == ["--yolo", "--no-ask", "--settings", "/s.json", "x"]
 
 
+# an agent whose skip flag belongs to the bare command or to one subcommand (opencode)
+SUB_AGENT = Agent(
+    name="oc", command="oc", skip_permissions=("--auto",), env={}, volumes={},
+    allowlist=(), skip_permissions_after={"run": ("--auto",)},
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("args", "tail"),
+    [
+        ([], ["oc", "--auto"]),
+        (["-c"], ["oc", "--auto", "-c"]),
+        (["run", "hi"], ["oc", "run", "--auto", "hi"]),
+        (["auth", "login"], ["oc", "auth", "login"]),  # a subcommand without the flag
+    ],
+)
+def test_agent_exec_argv_places_the_skip_args_by_subcommand(args, tail):
+    p = project()
+    settings = AgentSettings(skip_permissions=True)
+    argv = containers.agent_exec_argv(p, SUB_AGENT, args, settings, tty=False)
+    assert argv[argv.index(p.container) + 1 :] == tail
+
+
+def test_agent_exec_argv_keeps_config_args_before_the_subcommand():
+    p = project()
+    settings = AgentSettings(skip_permissions=True, args=("--log-level", "warn"))
+    argv = containers.agent_exec_argv(p, SUB_AGENT, ["run", "hi"], settings, tty=False)
+    assert argv[-6:] == ["oc", "--log-level", "warn", "run", "--auto", "hi"]
+
+
 def test_agent_exec_argv_takes_per_run_env_before_the_container():
     p = project()
     argv = containers.agent_exec_argv(
