@@ -321,13 +321,12 @@ def test_codex_installed(with_codex):
     assert out(with_codex, "readlink", "-f", "/usr/local/bin/codex") == (
         "/usr/local/lib/codex/bin/codex"
     )
-    owners = out(with_codex, "find", "/usr/local/lib/codex", "/etc/codex",
+    owners = out(with_codex, "find", "/usr/local/lib/codex",
                  "-not", "-type", "l", "-printf", "%u %m\\n")  # fmt: skip
     assert {line.split()[0] for line in owners.splitlines()} == {"root"}
     assert all(not int(line.split()[1][-1]) & 2 for line in owners.splitlines())
-    conf = out(with_codex, "cat", "/etc/codex/config.toml")
-    assert "check_for_update_on_startup = false" in conf
-    assert "[analytics]\nenabled = false" in conf
+    # left for the user's own mount
+    assert run(with_codex, "test", "-e", "/etc/codex").returncode == 1
     assert out(with_codex, "cat", "/etc/pandora/agents") == "codex"
     assert out(with_codex, "stat", "-c", "%U", "/home/agent/.codex") == "agent"
 

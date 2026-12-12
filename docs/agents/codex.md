@@ -55,7 +55,7 @@ Other ways in:
 The firewall allows codex's runtime domains automatically: `chatgpt.com` (models, with a
 ChatGPT sign-in), `auth.openai.com` (sign-in and token refresh) and `api.openai.com` (an API
 key's requests). Its metrics host `ab.chatgpt.com` and the TUI's optional pet sprites on
-`persistent.oaistatic.com` stay blocked and show up in `pandora blocked`.
+`persistent.oaistatic.com` stay blocked and show up in `pandora logs`.
 
 ## Permission prompts
 
@@ -80,6 +80,7 @@ Keep your files in a folder on your host:
 
 ```
 /path/to/codex
+├── config.toml      # your codex settings
 └── AGENTS.md        # codex's global instructions
 ```
 
@@ -89,27 +90,28 @@ table; the config files `pandora init` writes hold this example, commented out u
 
 ```toml
 [codex]
-mounts = ["type=bind,src=/path/to/codex,dst=/mnt/codex,readonly"]
-links = ["/mnt/codex/AGENTS.md:~/.codex/AGENTS.md"]
+mounts = ["type=bind,src=/path/to/codex,dst=/etc/codex,readonly"]
+links = ["/etc/codex/AGENTS.md:~/.codex/AGENTS.md"]
 ```
 
-Then `pandora up`. It creates the container with the mount and makes the link: in the
-agent container, `~/.codex/AGENTS.md` points at `/mnt/codex/AGENTS.md`, which is your host's
-`/path/to/codex/AGENTS.md`. The general rules (mount the folder, link single files, adding
-later): [agents.md](../agents.md#your-agent-settings).
+Then `pandora up`. It creates the container with the mount and makes the link: your
+`config.toml` is codex's system config, `/etc/codex/config.toml`, and `~/.codex/AGENTS.md`
+points at your `AGENTS.md`. Pandora's image leaves `/etc/codex` to this mount. The
+general rules (mount the folder, link single files, adding later):
+[agents.md](../agents.md#your-agent-settings).
 
-- **`config.toml`** can be linked too (`"/mnt/codex/config.toml:~/.codex/config.toml"`), but
-  codex saves to it (`codex features`, some choices in the TUI). It saves through the link,
-  writing a new file next to your host file: through a `readonly` mount that save fails with
-  an error (your file and the link stay); through a writable mount codex rewrites your host
-  file, with mode 600. Otherwise keep `config.toml` in the volume and pass single settings
-  with `args`: `args = ["-c", "model_reasoning_effort=high"]`.
-- `args` in `[codex]` adds flags before your own on every `pandora codex`.
+- **Why `/etc/codex`, not a link to `~/.codex/config.toml`**: codex saves to its user config
+  (`codex features`, some choices in the TUI), and saves through a link: a `readonly` mount
+  makes the save fail, a writable one has codex rewrite your host file. It never writes its
+  system config, so your file stays as you wrote it.
+- **codex's saves still work**: they go to `~/.codex/config.toml` in the project's volume,
+  which overrides your file key by key. Clear a key there to get yours back.
+- **The whole folder is codex's**: codex also reads `requirements.toml` there (settings it
+  enforces, for admins); keep other files out of it.
+- `args` in `[codex]` adds flags before your own on every `pandora codex`:
+  `args = ["-c", "model_reasoning_effort=high"]`.
 
-## Updating codex
-
-**Self-update is off, and not supported.** Pandora's image writes `/etc/codex/config.toml`,
-codex's system-wide defaults:
+### Recommended settings
 
 ```toml
 check_for_update_on_startup = false
@@ -118,10 +120,19 @@ check_for_update_on_startup = false
 enabled = false
 ```
 
-The first stops codex's startup check for a newer release (on GitHub, blocked unless your
-allowlist has it), and with it the banner for an update only a rebuild can install. The
-second turns off codex's usage metrics, which the firewall blocks anyway. Both are the lowest layer of codex's config: your own `config.toml` overrides
-them. Why updates come only by rebuilding: [self-update.md](../self-update.md).
+- **`check_for_update_on_startup = false`**: codex updates in Pandora only by a rebuild
+  (below). Its startup check asks GitHub for a newer release: blocked by the firewall unless
+  your allowlist has GitHub, and if it gets through, it shows a banner for an update codex
+  can't install in Pandora.
+- **`enabled = false` under `[analytics]`**: turns off codex's usage metrics. They go to
+  `ab.chatgpt.com`, which the firewall blocks: each try is noise in `pandora logs`. Allowing
+  that host instead sends OpenAI usage data from the container.
+
+## Updating codex
+
+**Self-update is not supported.** Updates come by rebuilding the image; why:
+[self-update.md](../self-update.md). Turn codex's update check off (above): it can only
+announce updates.
 
 **To update codex**, rebuild a `codex:latest` line, or change the pinned version on it:
 

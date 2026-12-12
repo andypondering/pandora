@@ -4,8 +4,8 @@
 # As OpenAI's install.sh does (the release's package from GitHub, its sha256 from
 # codex-package_SHA256SUMS, whose own sha256 is the digest GitHub's release API gives), minus
 # its per-user install in ~/.codex and ~/.local.
-# Also writes /etc/codex/config.toml (update check and analytics off; codex's lowest config
-# layer, so a user's config.toml overrides it) and creates agent.toml's volume mount point.
+# Also creates agent.toml's volume mount point. Leaves /etc/codex (codex's system config)
+# empty for the user's own mount (docs/agents/codex.md).
 # NOTE: root-owned on purpose: codex updates only by a rebuild (`latest`) or a new pinned version.
 # TODO: check the package's cosign signature.
 set -euo pipefail
@@ -67,12 +67,4 @@ mv "$tmp/pkg" "$DEST"
 chmod 755 "$DEST"
 ln -sfn ../lib/codex/bin/codex /usr/local/bin/codex # codex finds its package by its real path
 
-install -d /etc/codex
-cat >/etc/codex/config.toml <<'EOF'
-# Pandora's defaults for codex; your ~/.codex/config.toml overrides them.
-check_for_update_on_startup = false
-
-[analytics]
-enabled = false
-EOF
 install -d -o agent -g agent /home/agent/.codex

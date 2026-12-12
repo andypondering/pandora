@@ -51,7 +51,7 @@ def test_codex():
     assert a.command == "codex"
     # its own sandbox (bwrap) cannot run in the container, which is the sandbox
     assert a.skip_permissions == ("--dangerously-bypass-approvals-and-sandbox",)
-    assert a.env == {}  # update check and analytics: /etc/codex/config.toml (install.sh)
+    assert a.env == {}  # no env switches: the docs recommend config.toml keys
     assert a.volumes == {"config": "/home/agent/.codex"}
     assert a.allowlist == ("chatgpt.com", "auth.openai.com", "api.openai.com")
 

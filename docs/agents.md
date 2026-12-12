@@ -103,8 +103,9 @@ shows it. An agent's `args` go before your own on every run.
 Agents in Pandora are updated by rebuilding the project image, never by updating
 themselves: an agent that can replace its own binary can also plant commands that you and
 Pandora run, and the container drifts from the image you built. Each agent definition turns
-the agent's self-update off where the agent has a switch for it. Why, with the tests behind
-it: [self-update.md](self-update.md).
+the agent's self-update off where the agent has an env switch for it; codex has only a
+config key, which its page recommends. Why, with the tests behind it:
+[self-update.md](self-update.md).
 
 ```sh
 pandora build --no-cache    # reinstalls every layer, the agent at its latest release

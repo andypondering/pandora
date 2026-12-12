@@ -1,5 +1,5 @@
 # codex's runtime domains. GitHub (download, update check) is needed only at build.
-# Blocked: ab.chatgpt.com (metrics, off in /etc/codex/config.toml anyway) and
+# Blocked: ab.chatgpt.com (metrics; the docs recommend analytics off) and
 # persistent.oaistatic.com (the TUI's optional pet sprites).
 # ChatGPT sign-in: models and responses
 chatgpt.com

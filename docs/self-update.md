@@ -50,9 +50,9 @@ out of the agent's reach. Self-update needs two things a sandbox would otherwise
 ## How Pandora keeps updates off
 
 Each agent's binary is installed root-owned under `/usr/local` (Codex's package in
-`/usr/local/lib/codex`, linked from `/usr/local/bin`), the agent runs as an
-unprivileged user, and no user-writable folder is on `PATH`. Where an agent has a switch,
-its definition turns the updater off as well. Tested in December 2026:
+`/usr/local/lib/codex`, linked from `/usr/local/bin`), the agent runs as an unprivileged
+user, and no user-writable folder is on `PATH`. Where an agent has an env switch, its
+definition turns the updater off as well. Tested in December 2026:
 
 1. **agy skips a binary it can't write.** Its updater checks that it can write the folder its
    binary is in, logs "Directory /usr/local/bin is not fully accessible ... skipping update"
@@ -68,9 +68,9 @@ its definition turns the updater off as well. Tested in December 2026:
    Pandora sets both.
 4. **Codex has a config switch, no env one.** Its startup check looks for a newer release
    and offers an update by the way it was installed; for an install it doesn't recognize, as
-   Pandora's, it offers none it can run. Pandora's image sets
-   `check_for_update_on_startup = false` in `/etc/codex/config.toml`, codex's system-wide
-   defaults (read in codex's source, 0.177.3).
+   Pandora's, it offers none it can run. Pandora leaves Codex's config to you and recommends
+   `check_for_update_on_startup = false` ([agents/codex.md](agents/codex.md#recommended-settings);
+   read in Codex's source, 0.177.3).
 
 The gain self-update would bring is skipping a rebuild. To update, rebuild
 ([agents.md](agents.md#updates)).
