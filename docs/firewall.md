@@ -184,6 +184,9 @@ The check covers ports 80 and 443 to dnsmasq's answers. Other ports, and the add
 ranges you list, stay filtered by address. With the check off, the ruleset leaves out the
 redirects and the QUIC reject; the relay still runs, unused.
 
+Why a resolver and a relay, and the designs they were chosen over:
+[hostname-filtering.md](hostname-filtering.md).
+
 ### Loading and checking
 
 1. Pandora writes the ruleset (`firewall.nft`), dnsmasq's config (`dnsmasq.conf`) and the

@@ -35,7 +35,8 @@ getting secrets into the sandbox). It is not yet a full comparison.
   as agent-sandbox's, dials the name itself rather than the address the agent chose. As
   sandwall does, it rejects QUIC to resolved addresses and drops HTTPS/SVCB records, so
   clients send no Encrypted Client Hello. Their common gaps, Pandora's too: domain
-  fronting, shared-content names.
+  fronting, shared-content names. Comparison and choices:
+  [hostname-filtering.md](hostname-filtering.md).
 - **sbx**: a hostname-filtering egress proxy in front of a microVM. API keys stay on the host
   and the proxy adds them to outgoing requests, so the agent holds only a placeholder. Its
   resolver answers only names an allow rule matches.
