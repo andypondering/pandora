@@ -1,14 +1,18 @@
 """Pandora's activity log: what the agent and Pandora did, in <state dir>/activity.log.
 
 Lines are `YYYY-MM-DD HH:MM:SS source: message`, in UTC like the firewall's log. Rotated as
-Docker's `local` log driver, sized by the machine config's [log].
+Docker's `local` log driver, sized by the machine config's [log]. `pandora logs` shows it
+merged with the firewall's, as `docker compose logs` shows services.
 """
 
 import fcntl
+import heapq
 import os
 import re
 import time
+from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import TextIO
 
 from pandora import config
 from pandora.project import Project
@@ -17,6 +21,8 @@ LOG = "activity.log"
 LOCK = ".activity.lock"  # held while appending or rotating: sessions, helpers, commands
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _NAMED = {"\n": r"\n", "\r": r"\r", "\t": r"\t"}
+_STAMP = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")  # both logs' lines start so
+PREFIX = {"firewall": "firewall | ", "pandora": "pandora  | "}  # as compose's `service |`
 
 
 def write(project: Project, source: str, message: str) -> None:
@@ -77,3 +83,61 @@ def read(state_dir: Path) -> list[str]:
         key=lambda p: int(p.suffix[1:]),
     )
     return [ln for p in reversed(files) if p.exists() for ln in p.read_text().splitlines()]
+
+
+def last(lines: list[str], n: int | None) -> list[str]:
+    """The last n lines; all of them for None."""
+    return lines if n is None else lines[max(len(lines) - n, 0) :]
+
+
+def merged(firewall: Iterable[str], pandora: Iterable[str]) -> list[str]:
+    """Both logs prefixed, in time order. A line without a leading time (HAProxy's) keeps
+    its place after the line before it; on equal times the firewall's come first."""
+    both = heapq.merge(_timed("firewall", firewall), _timed("pandora", pandora),
+                       key=lambda t: t[0])  # fmt: skip
+    return [entry for _, entry in both]
+
+
+def _timed(source: str, lines: Iterable[str]) -> Iterator[tuple[str, str]]:
+    stamp = ""
+    for ln in lines:
+        if m := _STAMP.match(ln):
+            stamp = m[0]
+        yield stamp, PREFIX[source] + ln
+
+
+class Tail:
+    """New lines of a log that rotates, as `tail -F`: from its end at creation.
+    WARN: a file rotated twice between two reads loses its lines (20m files: never)."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.file = self._open()
+        if self.file is not None:
+            self.file.seek(0, os.SEEK_END)
+
+    def _open(self) -> TextIO | None:
+        try:
+            return self.path.open()
+        except FileNotFoundError:
+            return None
+
+    def read_new(self) -> list[str]:
+        """The lines written since the last call, those of a file since rotated away first."""
+        lines = self.file.read().splitlines() if self.file is not None else []
+        if self._replaced():
+            if self.file is not None:
+                self.file.close()
+            self.file = self._open()
+            lines += self.file.read().splitlines() if self.file is not None else []
+        return lines
+
+    def _replaced(self) -> bool:
+        try:
+            now = self.path.stat()
+        except FileNotFoundError:
+            return False
+        if self.file is None:
+            return True
+        then = os.fstat(self.file.fileno())
+        return (now.st_ino, now.st_dev) != (then.st_ino, then.st_dev)

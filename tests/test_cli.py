@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from pandora import (
-    Error, __version__, activity, agents, cli, config, containers, docker, project, session,
+    Error, __version__, activity, agents, cli, config, containers, docker, passthrough,
+    project, session,
 )
 from pandora.agents import Agent
 from pandora.cli import main
@@ -322,7 +323,7 @@ def replaced(monkeypatch, no_tty) -> list[list[str]]:
         (["top"], ["docker", "top", PROJECT.container]),
         (["ps", "-a", "--format", "{{.Names}}"], ["docker", "ps", "--filter",
          f"label=pandora.project={PROJECT.main_worktree}", "-a", "--format", "{{.Names}}"]),
-        (["logs", "-f", "-n", "5"], ["docker", "exec", PROJECT.firewall, "tail", "-n",
+        (["logs", "firewall", "-f", "-n", "5"], ["docker", "exec", PROJECT.firewall, "tail", "-n",
          "5", "-f", "/var/log/pandora/blocked.log"]),
         (["fw", "logs", "-n", "5"], ["docker", "exec", PROJECT.firewall, "tail", "-n",
          "5", "/var/log/pandora/blocked.log"]),
@@ -521,3 +522,38 @@ def test_ls_command(monkeypatch, capsys):
     assert main(["ls", "-a", "-q"]) == 0
     assert got == {"all": True}
     assert capsys.readouterr().out == "/r/a\n"
+
+
+@pytest.fixture
+def shown(monkeypatch, no_tty) -> list[tuple]:
+    """Each passthrough.show call: (firewall, follow, lines); the firewall running unless set."""
+    calls: list[tuple] = []
+    monkeypatch.setattr(project, "locate", lambda cwd: PROJECT)
+    monkeypatch.setattr(
+        passthrough, "show",
+        lambda p, *, firewall, follow, lines: calls.append((firewall, follow, lines)),
+    )  # fmt: skip
+    monkeypatch.setattr(
+        docker, "inspect_container", lambda name: {"State": {"Running": True}}
+    )
+    return calls
+
+
+def test_logs_shows_both_by_default(shown):
+    assert main(["logs", "-f", "-n", "5"]) == 0
+    assert shown == [(True, True, 5)]
+
+
+def test_logs_pandora_shows_only_the_activity_log(shown):
+    assert main(["logs", "pandora"]) == 0
+    assert shown == [(False, False, None)]
+
+
+@pytest.mark.parametrize("state", [None, {"State": {"Running": False}}])
+def test_logs_without_a_running_firewall_shows_the_activity_log(
+    shown, monkeypatch, capsys, state
+):
+    monkeypatch.setattr(docker, "inspect_container", lambda name: state)
+    assert main(["logs"]) == 0
+    assert shown == [(False, False, None)]
+    assert "the firewall is not running" in capsys.readouterr().err

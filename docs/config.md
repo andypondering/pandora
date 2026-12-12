@@ -93,7 +93,7 @@ allowed domain resolves to it. A domain entry that matches nothing is ignored. `
 firewall.denylist = ["registry.npmjs.org"]
 ```
 
-Taking out an agent's own domain breaks that agent. `pandora logs` logs its rejected
+Taking out an agent's own domain breaks that agent. `pandora logs firewall` shows its rejected
 connections by address and port, not domain ([firewall.md](firewall.md#quick-ref-common-tasks)).
 On ports other than 80 and 443, or with `firewall.check_hostnames = false`, the firewall
 allows addresses, not names: a denied domain stays reachable there through any address it

@@ -32,7 +32,8 @@ from pandora import (
 from pandora.agents import Agent
 
 
-LOGS_HELP = "the firewall's log: blocked packets, refused connections, reloads"
+LOGS_HELP = "Pandora's activity log and the firewall's (blocked packets, refused connections)"
+FW_LOGS_HELP = "the firewall's log: blocked packets, refused connections, reloads"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -118,14 +119,13 @@ def build_parser() -> argparse.ArgumentParser:
         "reload",
         help="apply the allowlist, denylist and check_hostnames; the agent keeps running",
     ).set_defaults(run=_fw_reload)
-    # `fw logs` is `logs`: the firewall's log is the only log Pandora has
-    for group in (sub, fw_sub):
-        logs = group.add_parser("logs", help=LOGS_HELP)
-        logs.add_argument("-f", "--follow", action="store_true", help="wait for more")
-        logs.add_argument(
-            "-n", "--lines", type=int, metavar="N", help="only the last N lines"
-        )
-        logs.set_defaults(run=_logs)
+    # `fw logs` is `logs firewall`; `logs` alone shows both, as `docker compose logs`
+    logs = _logs_parser(sub, LOGS_HELP)
+    logs.add_argument(
+        "source", nargs="?", choices=("firewall", "pandora"),
+        help="only this log; default both, each line prefixed with its source",
+    )  # fmt: skip
+    _logs_parser(fw_sub, FW_LOGS_HELP).set_defaults(source="firewall")
 
     for name, text, run in (
         ("exec", "docker exec in the agent container", _exec),
@@ -141,6 +141,16 @@ def build_parser() -> argparse.ArgumentParser:
         agent = _passthrough(sub, name, f"run {name} in the agent container")
         agent.set_defaults(run=_agent, agent=name)
     return parser
+
+
+def _logs_parser(
+    sub: "argparse._SubParsersAction[argparse.ArgumentParser]", text: str
+) -> argparse.ArgumentParser:
+    logs = sub.add_parser("logs", help=text)
+    logs.add_argument("-f", "--follow", action="store_true", help="wait for more")
+    logs.add_argument("-n", "--lines", type=int, metavar="N", help="only the last N lines")
+    logs.set_defaults(run=_logs)
+    return logs
 
 
 def _passthrough(
@@ -351,7 +361,18 @@ def _fw_reload(args: argparse.Namespace) -> None:
 
 def _logs(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    docker.replace(passthrough.logs_argv(p, follow=args.follow, lines=args.lines))
+    if args.source == "firewall":
+        argv = passthrough.logs_argv(p, follow=args.follow, lines=args.lines)
+        return docker.replace(argv)
+    firewall = args.source is None and _running(p.firewall)
+    if args.source is None and not firewall:
+        _say("the firewall is not running: only Pandora's activity log is shown")
+    passthrough.show(p, firewall=firewall, follow=args.follow, lines=args.lines)
+
+
+def _running(container: str) -> bool:
+    data = docker.inspect_container(container)
+    return data is not None and data["State"]["Running"]
 
 
 def _build(args: argparse.Namespace) -> None:

@@ -47,9 +47,10 @@ firewall.allowlist = ["172.17.0.1:11434", "192.168.1.50:8000"]
 **See what was blocked.**
 
 ```sh
-pandora logs             # the whole log; pandora fw logs is the same
-pandora logs -n 20       # its last 20 lines
-pandora logs -f          # follow it
+pandora logs firewall        # the whole log; pandora fw logs is the same
+pandora logs firewall -n 20  # its last 20 lines
+pandora logs firewall -f     # follow it
+pandora logs -f              # follow it and Pandora's activity log, merged
 ```
 
 Each line is a rejected packet's destination address and port. Map an address back to a

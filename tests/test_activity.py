@@ -95,3 +95,49 @@ def test_read_oldest_first_and_missing(tmp_path):
     (tmp_path / "activity.log.1").write_text("b\n")
     (tmp_path / "activity.log.10").write_text("a\n")  # left by a larger max_file
     assert activity.read(tmp_path) == ["a", "b", "c"]
+
+
+# pandora logs: both logs merged, and following the activity log
+
+
+def test_merged_by_time_prefixed_untimed_lines_keep_their_place():
+    fw = [
+        "2026-12-12 10:00:01.000001 IP 10.0.0.2.5 > 1.2.3.4.443",
+        "pandora relay: 10.0.0.2:5 refused {x.com}",  # HAProxy's raw lines carry no time
+        "2026-12-12 10:00:09.000001 IP 10.0.0.2.6 > 1.2.3.4.443",
+    ]
+    ours = ["2026-12-12 10:00:00 up: create firewall", "2026-12-12 10:00:05 fake: started"]
+    assert activity.merged(fw, ours) == [
+        "pandora  | 2026-12-12 10:00:00 up: create firewall",
+        "firewall | 2026-12-12 10:00:01.000001 IP 10.0.0.2.5 > 1.2.3.4.443",
+        "firewall | pandora relay: 10.0.0.2:5 refused {x.com}",
+        "pandora  | 2026-12-12 10:00:05 fake: started",
+        "firewall | 2026-12-12 10:00:09.000001 IP 10.0.0.2.6 > 1.2.3.4.443",
+    ]
+
+
+@pytest.mark.parametrize("n, kept", [(None, ["a", "b", "c"]), (2, ["b", "c"]), (0, []),
+                                     (9, ["a", "b", "c"])])  # fmt: skip
+def test_last(n, kept):
+    assert activity.last(["a", "b", "c"], n) == kept
+
+
+def test_tail_reads_new_lines_across_a_rotation(tmp_path):
+    def add(text: str) -> None:
+        activity.append(tmp_path, text + "\n", max_size=8, max_file=2)
+
+    add("old")
+    tail = activity.Tail(tmp_path / activity.LOG)  # from the end, as `tail -f`
+    assert tail.read_new() == []
+    add("one")
+    add("two")  # rotates: "one" is only in activity.log.1 now
+    add("six")
+    assert tail.read_new() == ["one", "two", "six"]
+    assert tail.read_new() == []
+
+
+def test_tail_waits_for_a_missing_log(tmp_path):
+    tail = activity.Tail(tmp_path / activity.LOG)
+    assert tail.read_new() == []
+    activity.append(tmp_path, "first\n", max_size=None, max_file=1)
+    assert tail.read_new() == ["first"]

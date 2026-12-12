@@ -22,7 +22,8 @@ can.
 | `config` | prints the effective config |
 | `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
 | `firewall reload` (or `fw reload`) | applies the allowlist, denylist and `check_hostnames` to the running firewall; the agent keeps running |
-| `logs [-f] [-n N]` (or `fw logs`) | the firewall's log: blocked packets, refused connections, reloads |
+| `logs [-f] [-n N] [firewall\|pandora]` | the firewall's log (blocked packets, refused connections, reloads) and Pandora's activity log, merged; one of them by name |
+| `fw logs [-f] [-n N]` | `logs firewall` |
 | `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
 
 ## Running an agent
@@ -140,7 +141,9 @@ pandora config                       # project, containers, image, agents, allow
 pandora ps                           # docker ps of the project's containers
 pandora ps -a --format '{{.Names}} {{.Status}}'
 pandora top                          # processes in the agent container (running sessions)
-pandora logs -f                      # follow the firewall's log (also: pandora fw logs -f)
+pandora logs -f                      # follow both logs, each line prefixed with its source
+pandora logs firewall -n 20          # the firewall's last 20 lines (also: pandora fw logs)
+pandora logs pandora                 # the activity log: what the agent and Pandora did
 pandora ls                           # every project with running containers, from any dir
 pandora ls -a                        # also stopped ones, and those down with volumes kept
 ```
@@ -168,6 +171,10 @@ old                  volumes(3)          /home/me/code/old
   objects carry the label `pandora.project=<path>` for `docker ... --filter label=...`.
 
 ### The activity log
+
+`pandora logs` shows the firewall's log and the activity log merged by time, as `docker
+compose logs` shows services: each line starts `firewall |` or `pandora  |`. With `-f`, lines
+come as they are written. With the firewall stopped, it shows the activity log alone.
 
 Pandora records what the agent and Pandora did in `activity.log` in the project's state
 dir (`~/.local/state/pandora/<project-key>/`), one line each, times in UTC:
@@ -211,7 +218,7 @@ pandora cp :/workspaces/myproject/out.csv .             # copy out
   ([images.md](images.md#the--uid-image)); without it they would be root's and the agent could
   not edit them.
 - `ps` filters by the project's label; Docker's flags (`-a`, `--format`) work as usual.
-- For anything else (`logs`, `inspect`, `stats`, ...), use `docker` with the container name
+- For anything else (`docker logs`, `inspect`, `stats`, ...), use `docker` with the container name
   `pandora ps` shows.
 
 `exec`, `cp` and `top` need the agent container running: Docker's own error says so.

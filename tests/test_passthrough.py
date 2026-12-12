@@ -78,3 +78,31 @@ def test_logs(follow, lines, tail):
     assert passthrough.logs_argv(P, follow=follow, lines=lines) == [
         "docker", "exec", P.firewall, "tail", *tail, "/var/log/pandora/blocked.log",
     ]  # fmt: skip
+
+
+# pandora logs
+
+
+def test_show_merges_the_firewalls_log_and_keeps_the_last_lines(
+    tmp_path, monkeypatch, capsys
+):
+    p = Project(main_worktree=tmp_path, here=tmp_path, key="k", state_dir=tmp_path / "s")
+    p.state_dir.mkdir()
+    (p.state_dir / "activity.log").write_text(
+        "2026-12-12 10:00:00 up: create firewall\n2026-12-12 10:00:03 fake: started\n"
+    )
+    argvs = []
+
+    def run(argv):
+        argvs.append(argv)
+        return "2026-12-12 10:00:02.000001 IP 10.0.0.2.5 > 1.2.3.4.443\n"
+
+    monkeypatch.setattr(passthrough.docker, "run", run)
+    passthrough.show(p, firewall=True, follow=False, lines=2)
+    assert capsys.readouterr().out == (
+        "firewall | 2026-12-12 10:00:02.000001 IP 10.0.0.2.5 > 1.2.3.4.443\n"
+        "pandora  | 2026-12-12 10:00:03 fake: started\n"
+    )
+    assert argvs == [passthrough.logs_argv(p, follow=False, lines=None)]
+    passthrough.show(p, firewall=False, follow=False, lines=None)
+    assert capsys.readouterr().out == (p.state_dir / "activity.log").read_text()
