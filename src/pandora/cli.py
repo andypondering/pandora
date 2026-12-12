@@ -3,7 +3,7 @@
 Errors print as `pandora: <message>` and exit 1. Progress goes to stderr, so stdout stays
 for output. Questions are [y/N] on a terminal; --force answers yes; with no terminal a
 question is refused, naming --force. Each agent is a command: `pandora [-e ...] AGENT ARGS`
-passes ARGS to the agent untouched.
+passes ARGS to the agent untouched. -W takes `.pandora/` from the current worktree.
 """
 
 import argparse
@@ -51,6 +51,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--env-file", action="append", default=[], metavar="FILE",
         help="env file for this agent run only (before the agent's name)",
     )  # fmt: skip
+    parser.add_argument(
+        "-W", "--worktree", action="store_true",
+        help="use this worktree's .pandora/ instead of the main worktree's",
+    )  # fmt: skip
+    parser.add_argument(
+        "--force", action="store_true",
+        help="go on when the containers run another worktree's config (AGENT, "
+        "firewall reload); up, down: as their --force",
+    )  # fmt: skip
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
     sub.add_parser(
@@ -62,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     up.add_argument("--recreate", action="store_true", help="recreate both containers")
     up.add_argument(
-        "--force", action="store_true",
+        "--force", action="store_true", default=argparse.SUPPRESS,
         help="recreate changed containers without asking",
     )  # fmt: skip
     up.set_defaults(run=_up)
@@ -73,7 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="also remove the clone's and the agents' volumes",
     )  # fmt: skip
     down.add_argument(
-        "--force", action="store_true",
+        "--force", action="store_true", default=argparse.SUPPRESS,
         help="with -v, remove the volumes without asking",
     )  # fmt: skip
     down.set_defaults(run=_down)
@@ -226,8 +235,12 @@ def _ask(args: argparse.Namespace) -> Callable[[str], bool]:
     return asker(force=args.force, stdin=sys.stdin, stderr=sys.stderr)
 
 
+def _locate(args: argparse.Namespace) -> project.Project:
+    return project.locate(Path.cwd(), worktree=args.worktree)
+
+
 def _init(args: argparse.Namespace) -> None:
-    init_files(project.locate(Path.cwd()).config_root, os.environ, _say)
+    init_files(_locate(args).config_root, os.environ, _say)
 
 
 def init_files(root: Path, env: Mapping[str, str], say: Callable[[str], None]) -> None:
@@ -263,24 +276,24 @@ def _write(path: Path, text: str) -> None:
 
 
 def _up(args: argparse.Namespace) -> None:
-    p = project.locate(Path.cwd())
+    p = _locate(args)
     cfg = config.load(p.config_root, os.environ)
     say = _logged_say(p, "up")
     containers.up(p, cfg, recreate=args.recreate, ask=_ask(args), say=say)
 
 
 def _down(args: argparse.Namespace) -> None:
-    p = project.locate(Path.cwd())
+    p = _locate(args)
     containers.down(p, volumes=args.volumes, ask=_ask(args), say=_logged_say(p, "down"))
 
 
 def _start(args: argparse.Namespace) -> None:
-    p = project.locate(Path.cwd())
+    p = _locate(args)
     containers.start(p, say=_logged_say(p, "start"))
 
 
 def _stop(args: argparse.Namespace) -> None:
-    p = project.locate(Path.cwd())
+    p = _locate(args)
     containers.stop(p, say=_logged_say(p, "stop"))
 
 
@@ -290,8 +303,11 @@ def _restart(args: argparse.Namespace) -> None:
 
 
 def _agent(args: argparse.Namespace) -> int:
-    p = project.locate(Path.cwd())
+    p = _locate(args)
     cfg = config.load(p.config_root, os.environ)
+    # a question, not a notice: nothing may print before the fullscreen agent
+    if not containers.check_worktree(p, args.agent, _ask(args), _say):
+        return 1
     containers.ensure_running(p, cfg, say=_logged_say(p, args.agent))
     containers.check_installed(p, args.agent)
     agent = agents.load(args.agent)
@@ -312,24 +328,24 @@ def _agent(args: argparse.Namespace) -> int:
 
 
 def _exec(args: argparse.Namespace) -> None:
-    p = project.locate(Path.cwd())
+    p = _locate(args)
     # at start: docker replaces Pandora
     activity.write(p, "exec", shlex.join(args.args))
     docker.replace(passthrough.exec_argv(p, args.args, tty=sys.stdin.isatty()))
 
 
 def _cp(args: argparse.Namespace) -> None:
-    p = project.locate(Path.cwd())
+    p = _locate(args)
     activity.write(p, "cp", shlex.join(args.args))  # at start: docker replaces Pandora
     docker.replace(passthrough.cp_argv(p, args.args))
 
 
 def _top(args: argparse.Namespace) -> None:
-    docker.replace(passthrough.top_argv(project.locate(Path.cwd()), args.args))
+    docker.replace(passthrough.top_argv(_locate(args), args.args))
 
 
 def _ps(args: argparse.Namespace) -> None:
-    docker.replace(passthrough.ps_argv(project.locate(Path.cwd()), args.args))
+    docker.replace(passthrough.ps_argv(_locate(args), args.args))
 
 
 def _ls(args: argparse.Namespace) -> None:
@@ -342,11 +358,15 @@ def ls_text(rows: list[containers.Listed], *, quiet: bool, fmt: str) -> str:
     if quiet:
         return "".join(f"{r.directory}\n" for r in rows)
     if fmt == "json":
-        items = [{"Name": r.name, "Status": r.status, "Directory": r.directory}
-                 for r in rows]  # fmt: skip
+        items = [{"Name": r.name, "Status": r.status, "Directory": r.directory,
+                  "Worktree": r.worktree} for r in rows]  # fmt: skip
         return json.dumps(items, separators=(",", ":"), ensure_ascii=False) + "\n"
     return _table([("NAME", "STATUS", "DIRECTORY"),
-                   *((r.name, r.status, r.directory) for r in rows)])  # fmt: skip
+                   *((r.name, r.status, _directory(r)) for r in rows)])  # fmt: skip
+
+
+def _directory(r: containers.Listed) -> str:
+    return f"{r.directory} (config from {r.worktree})" if r.worktree else r.directory
 
 
 def _table(lines: list[tuple[str, ...]]) -> str:
@@ -360,14 +380,16 @@ def _table(lines: list[tuple[str, ...]]) -> str:
     )
 
 
-def _fw_reload(args: argparse.Namespace) -> None:
-    p = project.locate(Path.cwd())
+def _fw_reload(args: argparse.Namespace) -> int | None:
+    p = _locate(args)
     cfg = config.load(p.config_root, os.environ)
+    if not containers.check_worktree(p, "fw reload", _ask(args), _say):
+        return 1
     containers.reload_firewall(p, cfg, say=_logged_say(p, "fw reload"))
 
 
 def _logs(args: argparse.Namespace) -> None:
-    p = project.locate(Path.cwd())
+    p = _locate(args)
     log_dir = config.load(p.config_root, os.environ).log_dir_for(p.key)
     if args.source != "pandora" and not _running(p.firewall):
         _say("the firewall is not running: its log so far is shown")
@@ -382,7 +404,8 @@ def _running(container: str) -> bool:
 
 
 def _build(args: argparse.Namespace) -> None:
-    p = project.locate(Path.cwd())
+    p = _locate(args)
+    _note_worktree(p)
     activity.write(p, "build", "started" + (" (--no-cache)" if args.no_cache else ""))
     try:
         images.ensure_base(p)
@@ -394,13 +417,19 @@ def _build(args: argparse.Namespace) -> None:
 
 
 def _config(args: argparse.Namespace) -> None:
-    p = project.locate(Path.cwd())
+    p = _locate(args)
     cfg = config.load(p.config_root, os.environ)
+    _note_worktree(p)
     image = images.run_image(p)
     built = docker.inspect_image(image) is not None
     installed = images.installed_agents(image) if built else None
     allowlist = firewall.compose(cfg.allowlist, installed or (), cfg.denylist)
     print(config_text(p, cfg, installed, allowlist))
+
+
+def _note_worktree(p: project.Project) -> None:
+    if note := containers.worktree_note(p):
+        _say(note)
 
 
 def config_text(
@@ -413,6 +442,7 @@ def config_text(
     names = [a.name for a in installed] if installed is not None else agents.names()
     lines = [
         f"project: {p.main_worktree}",
+        f"config from: {p.config_root}",
         f"agent container: {p.container}",
         f"firewall container: {p.firewall}",
         f"image: {p.image}",

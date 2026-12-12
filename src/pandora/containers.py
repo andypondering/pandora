@@ -41,6 +41,7 @@ def agent_create_argv(
     argv = [
         "docker", "create", "--name", project.container,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
+        *docker.worktree_label(project.config_root, project.main_worktree),
         "--label", "pandora.role=agent",
         "--network", f"container:{project.firewall}",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--init",
@@ -245,6 +246,8 @@ def up(
     """Create, start or recreate (on recreate, or a change ask approves) the firewall and
     agent with cfg (merged), then seed a new clone; a failure removes what this run created.
     Without check_changes, existing containers count as unchanged."""
+    if project.worktree:
+        say(f"config from {project.config_root}")
     config.write_gitconfig(project.state_dir / "gitconfig", project.main_worktree, cfg)
     session.make_socket_dir(project)
     images.ensure_base(project)
@@ -265,7 +268,10 @@ def up(
     else:
         fw, agent = _find_both(project, None, None)
     volumes = _volumes(project, installed)
-    recreate_fw, recreate_agent = _decide(project, specs, fw, agent, recreate, ask, say)
+    hint = worktree_mismatch(project, "up")
+    recreate_fw, recreate_agent = _decide(
+        project, specs, fw, agent, recreate, ask, say, hint
+    )
     actions = plan(fw, agent, recreate_fw, recreate_agent)
     fw_log = firewall.log_opts(cfg.log_size(), cfg.log_files())
     _act(
@@ -392,9 +398,10 @@ def _decide(
     recreate: bool,
     ask: Callable[[str], bool],
     say: Callable[[str], None],
+    hint: Iterable[str] = (),
 ) -> tuple[bool, bool]:
     """(recreate the firewall, recreate the agent): all on recreate, else the changed ones
-    when ask approves."""
+    when ask approves. hint: said before the question (worktree_mismatch)."""
     if recreate:
         return True, True
     changed = [
@@ -412,6 +419,8 @@ def _decide(
         and fw_saved["inputs"][:1] == specs["firewall"].inputs[:1]  # same image
     ):  # fmt: skip
         say("To keep the agent running instead, answer no and run `pandora fw reload`.")
+    for line in hint:
+        say(line)
     if ask("Recreate the changed containers?"):
         return fw.changed, agent.changed
     say("Keeping the existing containers: they run with the old config.")
@@ -591,6 +600,73 @@ def check_installed(project: Project, name: str) -> None:
         )
 
 
+# -W: which worktree's config the containers run with, against the one a command uses
+
+
+def check_worktree(
+    project: Project,
+    command: str,
+    ask: Callable[[str], bool],
+    say: Callable[[str], None],
+) -> bool:
+    """True to go on: the containers run with project's config_root's config (or don't
+    exist), or ask approves after the mismatch is said."""
+    lines = worktree_mismatch(project, command)
+    if not lines:
+        return True
+    for line in lines:
+        say(line)
+    return ask(f"Run {command} with {_config_of(project, project.config_root)} anyway?")
+
+
+def worktree_note(project: Project) -> str | None:
+    """One line on the containers' config when it is not from project's config_root."""
+    lines = worktree_mismatch(project, "")
+    return lines[0] if lines else None
+
+
+def worktree_mismatch(project: Project, command: str) -> list[str]:
+    """What differs and how to run command (`pandora [-W] command`) with the containers'
+    config; none when it matches or there are no containers."""
+    ran = _running_worktree(project)
+    root = project.config_root
+    if ran is None or ran == root:
+        return []
+    said = (
+        f"The containers run with {_config_of(project, ran)}, "
+        f"not {_config_of(project, root)}."
+    )
+    if ran == project.main_worktree:
+        hint = f"For that config, run `pandora {command}` without -W."
+    elif not ran.exists():
+        hint = (
+            "" if command == "up"  # up's own question is about recreating them
+            else "`pandora up` recreates them with the main worktree's config."
+        )  # fmt: skip
+    elif ran == project.here:
+        hint = f"For that config, run `pandora -W {command}`."
+    else:
+        hint = f"For that config, run `pandora -W {command}` in {ran}."
+    return [said, hint] if hint else [said]
+
+
+def _running_worktree(project: Project) -> Path | None:
+    """The worktree whose config created the containers (by the agent's label, else the
+    firewall's); None without containers."""
+    for container in (project.container, project.firewall):
+        data = _inspect_owned(project, container)
+        if data is not None:
+            labels = data["Config"].get("Labels") or {}
+            return Path(labels.get(docker.WORKTREE_LABEL, project.main_worktree))
+    return None
+
+
+def _config_of(project: Project, root: Path) -> str:
+    if root == project.main_worktree:
+        return "the main worktree's config"
+    return f"the config of worktree {root}" + ("" if root.exists() else " (removed)")
+
+
 # down: remove the agent, then the firewall; the volumes only on request
 
 
@@ -631,11 +707,13 @@ def _project_volumes(project: Project) -> list[str]:
 
 @dataclass(frozen=True)
 class Listed:
-    """A project in `ls`: its dir name, compose-style status, main worktree path."""
+    """A project in `ls`: its dir name, compose-style status, main worktree path, and
+    the linked worktree whose config (-W) its containers run with ("": the main one)."""
 
     name: str
     status: str
     directory: str
+    worktree: str = ""
 
 
 def list_projects(*, all: bool) -> list[Listed]:
@@ -643,28 +721,40 @@ def list_projects(*, all: bool) -> list[Listed]:
     only volumes left (the clone may hold unfetched work)."""
     label = f"label={docker.PROJECT_LABEL}"
     owner = f'{{{{.Label "{docker.PROJECT_LABEL}"}}}}'
+    worktree = f'{{{{.Label "{docker.WORKTREE_LABEL}"}}}}'
     state = "{{.State}}"
-    out = docker.run(["docker", "ps", *(["-a"] if all else []),
-                      "--filter", label, "--format", f"{owner}\t{state}"])  # fmt: skip
-    pairs = (line.rpartition("\t") for line in out.splitlines())
-    states = [(directory, s) for directory, _, s in pairs]
+    out = docker.run(["docker", "ps", *(["-a"] if all else []), "--filter", label,
+                      "--format", f"{owner}\t{worktree}\t{state}"])  # fmt: skip
+    states = [_split3(line) for line in out.splitlines()]
     if not all:
         return listed(states, [])
     out = docker.run(["docker", "volume", "ls", "--filter", label, "--format", owner])
     return listed(states, out.splitlines())
 
 
-def listed(states: Iterable[tuple[str, str]], volumes: Iterable[str]) -> list[Listed]:
-    """Projects from (directory, container state) pairs and volumes' directories, sorted
-    by name, then directory. Status as compose's: each state's count; else `volumes(N)`."""
+def _split3(line: str) -> tuple[str, str, str]:
+    directory, worktree, state = line.rsplit("\t", 2)  # a tab in a dir name stays in it
+    return directory, worktree, state
+
+
+def listed(
+    states: Iterable[tuple[str, str, str]], volumes: Iterable[str]
+) -> list[Listed]:
+    """Projects from (directory, worktree label, container state) triples and volumes'
+    directories, sorted by name, then directory. Status as compose's: each state's
+    count; else `volumes(N)`."""
     by_dir: dict[str, Counter[str]] = {}
-    for directory, state in states:
+    worktrees: dict[str, str] = {}
+    for directory, worktree, state in states:
         by_dir.setdefault(directory, Counter())[state] += 1
+        if worktree:
+            worktrees[directory] = worktree
     volume_counts = Counter(volumes)
     rows = [
-        Listed(Path(d).name, _status(by_dir.get(d), volume_counts[d]), d)
+        Listed(Path(d).name, _status(by_dir.get(d), volume_counts[d]), d,
+               worktrees.get(d, ""))
         for d in by_dir.keys() | volume_counts.keys()
-    ]
+    ]  # fmt: skip
     return sorted(rows, key=lambda r: (r.name, r.directory))
 
 

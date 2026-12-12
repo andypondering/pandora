@@ -29,6 +29,11 @@ def project(tmp_path) -> Project:
     return Project(main_worktree=path, here=path, key=key, state_dir=tmp_path / key)
 
 
+def with_w(p: Project, here: Path) -> Project:
+    """p as `pandora -W` in the linked worktree here."""
+    return dataclasses.replace(p, here=here, worktree=True)
+
+
 def fw_argv(p: Project, cfg: Config = CONFIG) -> list[str]:
     allowlist = firewall.compose(cfg.allowlist, [AGENT])
     check = cfg.check_hostnames is not False
@@ -85,15 +90,21 @@ class Fake:
             raise Error(f"failed: {event}")
 
     def has(self, name, *, running=True, changed=False, started="2026-12-09T10:00:00Z",
-            owner=None):  # fmt: skip
-        argv = fw_argv(self.p) if name == self.p.firewall else agent_argv(self.p)
+            owner=None, worktree=None):  # fmt: skip
+        """worktree: the container was created with -W there."""
+        p = self.p if worktree is None else with_w(self.p, worktree)
+        argv = fw_argv(p) if name == p.firewall else agent_argv(p)
+        labels = {
+            docker.PROJECT_LABEL: owner or str(p.main_worktree),
+            docker.CONFIG_HASH_LABEL:
+                "old" if changed else containers.split_hash(argv)[1],
+        }  # fmt: skip
+        if worktree is not None:
+            labels[docker.WORKTREE_LABEL] = str(worktree)
         self.containers[name] = {
             "State": {"Running": running, "StartedAt": started},
-            "Config": {"Labels": {
-                docker.PROJECT_LABEL: owner or str(self.p.main_worktree),
-                docker.CONFIG_HASH_LABEL: "old" if changed else containers.split_hash(argv)[1],
-            }},
-        }  # fmt: skip
+            "Config": {"Labels": labels},
+        }
 
     def firewall_start(
         self, p, allowlist, image, image_id, *, check_hostnames, log_opts
@@ -698,3 +709,76 @@ def test_up_names_no_reload_for_a_new_firewall_image(fake, p):
     save_fw_record(p, image="sha256:old")
     _, said = up(p, answer=False)
     assert not any("reload" in line for line in said)
+
+
+# -W: config from a linked worktree; a question when the containers run another's
+
+
+def test_up_with_w_says_where_its_config_comes_from(fake, p, tmp_path):
+    _, said = up(with_w(p, tmp_path))
+    assert said[0] == f"config from {tmp_path}"
+
+
+def test_up_without_w_hints_at_it_with_the_change(fake, p, tmp_path):
+    fake.has(p.firewall, worktree=tmp_path)
+    fake.has(p.container, worktree=tmp_path)
+    asked, said = up(dataclasses.replace(p, here=tmp_path))
+    assert len(asked) == 1  # the change's question: no second one
+    assert any(f"worktree {tmp_path}" in s for s in said)
+    assert any("`pandora -W up`" in s for s in said)
+
+
+def check(p, answer=True):
+    asked: list[str] = []
+    said: list[str] = []
+
+    def ask(question):
+        asked.append(question)
+        return answer
+
+    return containers.check_worktree(p, "claude", ask, said.append), asked, said
+
+
+def test_check_worktree_asks_nothing_when_the_config_matches(fake, p, tmp_path):
+    assert check(p) == (True, [], [])
+    fake.has(p.container, worktree=tmp_path)
+    assert check(with_w(p, tmp_path)) == (True, [], [])
+
+
+def test_check_worktree_asks_nothing_without_containers(fake, p, tmp_path):
+    assert check(with_w(p, tmp_path)) == (True, [], [])
+
+
+def test_check_worktree_on_containers_from_a_linked_worktree(fake, p, tmp_path):
+    fake.has(p.container, worktree=tmp_path)
+    ok, asked, said = check(dataclasses.replace(p, here=tmp_path), answer=False)
+    assert not ok
+    assert f"worktree {tmp_path}" in said[0] and "main worktree" in said[0]
+    assert "`pandora -W claude`" in said[1]
+    assert asked == ["Run claude with the main worktree's config anyway?"]
+
+
+def test_check_worktree_names_where_to_run_from_another_worktree(fake, p, tmp_path):
+    fake.has(p.container, worktree=tmp_path)
+    _, _, said = check(p)
+    assert said[1].endswith(f"`pandora -W claude` in {tmp_path}.")
+
+
+def test_check_worktree_on_containers_from_the_main_worktree(fake, p, tmp_path):
+    fake.has(p.container)
+    ok, asked, said = check(with_w(p, tmp_path))
+    assert ok and len(asked) == 1
+    assert "without -W" in said[1]
+
+
+def test_check_worktree_names_a_removed_worktree(fake, p, tmp_path):
+    fake.has(p.firewall, worktree=tmp_path / "gone")
+    _, asked, said = check(p)
+    assert "(removed)" in said[0] and "`pandora up`" in said[1]
+    assert len(asked) == 1
+
+
+def test_worktree_note(fake, p, tmp_path):
+    assert containers.worktree_note(p) is None
+    fake.has(p.container, worktree=tmp_path)
+    assert f"worktree {tmp_path}" in (containers.worktree_note(p) or "")

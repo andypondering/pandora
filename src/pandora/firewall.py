@@ -391,6 +391,7 @@ def create_argv(
     argv = [
         "docker", "create", "--name", project.firewall,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
+        *docker.worktree_label(project.config_root, project.main_worktree),
         "--label", "pandora.role=firewall",
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_BIND_SERVICE",
         "--security-opt", "no-new-privileges", "--init",

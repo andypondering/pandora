@@ -70,6 +70,29 @@ class Tty(io.StringIO):
         return True
 
 
+class Worktree:
+    """The -W checks the CLI ran (their commands); answer: check_worktree's result (no:
+    it asks); note: worktree_note's."""
+
+    def __init__(self) -> None:
+        self.checks: list[str] = []
+        self.answer = True
+        self.note: str | None = None
+
+
+@pytest.fixture(autouse=True)
+def worktree(monkeypatch) -> Worktree:
+    w = Worktree()
+
+    def check(p, command, ask, say):
+        w.checks.append(command)
+        return w.answer if w.answer else ask("go on?")
+
+    monkeypatch.setattr(containers, "check_worktree", check)
+    monkeypatch.setattr(containers, "worktree_note", lambda p: w.note)
+    return w
+
+
 @pytest.fixture
 def logged(monkeypatch) -> list[tuple[str, str]]:
     """Each activity log write: (source, message)."""
@@ -84,7 +107,7 @@ def logged(monkeypatch) -> list[tuple[str, str]]:
 def calls(monkeypatch, logged) -> list[tuple]:
     """Each up/down call with its arguments; the config is a stand-in."""
     recorded: list[tuple] = []
-    monkeypatch.setattr(project, "locate", lambda cwd: PROJECT)
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
     monkeypatch.setattr(config, "load", lambda main_worktree, env: "CONFIG")
 
     def up(p, cfg, *, recreate, ask, say):
@@ -155,7 +178,7 @@ def test_multiline_question_puts_the_prompt_on_its_own_line():
 
 
 def test_error_prints_pandora_message_and_exits_1(calls, monkeypatch, capsys):
-    def fail(cwd):
+    def fail(cwd, worktree=False):
         raise Error("not in a git repo")
 
     monkeypatch.setattr(project, "locate", fail)
@@ -318,7 +341,7 @@ def test_an_agent_named_as_a_command_is_refused(monkeypatch, capsys):
 def replaced(monkeypatch, no_tty) -> list[list[str]]:
     """The docker argv each command replaces Pandora with."""
     argvs: list[list[str]] = []
-    monkeypatch.setattr(project, "locate", lambda cwd: PROJECT)
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
     monkeypatch.setattr(docker, "replace", argvs.append)
     return argvs
 
@@ -521,14 +544,14 @@ def test_init_refuses_a_bad_machine_config_before_writing(fresh):
 
 def test_init_command(monkeypatch, capsys):
     got = []
-    monkeypatch.setattr(project, "locate", lambda cwd: PROJECT)
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
     monkeypatch.setattr(cli, "init_files", lambda main, env, say: got.append(main))
     assert main(["init"]) == 0
     assert got == [PROJECT.main_worktree]
 
 
 ROWS = [
-    containers.Listed("a", "running(2)", "/r/a"),
+    containers.Listed("a", "running(2)", "/r/a", "/r/wt"),
     containers.Listed("project-with-a-long-name", "volumes(1)", "/s/x"),
 ]
 
@@ -537,15 +560,16 @@ def test_ls_table_aligns_as_compose():
     # compose's tabwriter: columns at least 20 wide, 3 spaces after the widest cell
     assert cli.ls_text(ROWS, quiet=False, fmt="table") == (
         "NAME                       STATUS              DIRECTORY\n"
-        "a                          running(2)          /r/a\n"
+        "a                          running(2)          /r/a (config from /r/wt)\n"
         "project-with-a-long-name   volumes(1)          /s/x\n"
     )
 
 
 def test_ls_json_and_quiet():
     assert cli.ls_text(ROWS[:1], quiet=False, fmt="json") == (
-        '[{"Name":"a","Status":"running(2)","Directory":"/r/a"}]\n'
+        '[{"Name":"a","Status":"running(2)","Directory":"/r/a","Worktree":"/r/wt"}]\n'
     )
+    assert '"Worktree":""' in cli.ls_text(ROWS[1:], quiet=False, fmt="json")
     assert cli.ls_text([], quiet=False, fmt="json") == "[]\n"
     assert cli.ls_text(ROWS, quiet=True, fmt="json") == "/r/a\n/s/x\n"
 
@@ -558,7 +582,9 @@ def test_ls_command(monkeypatch, capsys):
         return ROWS[:1]
 
     monkeypatch.setattr(containers, "list_projects", list_projects)
-    monkeypatch.setattr(project, "locate", lambda cwd: pytest.fail("needs no project"))
+    monkeypatch.setattr(
+        project, "locate", lambda cwd, worktree=False: pytest.fail("needs no project")
+    )
     assert main(["ls", "-a", "-q"]) == 0
     assert got == {"all": True}
     assert capsys.readouterr().out == "/r/a\n"
@@ -569,7 +595,7 @@ def shown(monkeypatch, no_tty) -> list[tuple]:
     """Each passthrough.show call: (log dir, source, follow, lines); the firewall running
     unless set; the config's log.dir /logs."""
     calls: list[tuple] = []
-    monkeypatch.setattr(project, "locate", lambda cwd: PROJECT)
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
     monkeypatch.setattr(
         passthrough, "show",
         lambda p, log_dir, *, source, follow, lines: calls.append(
@@ -616,3 +642,93 @@ def test_logs_pandora_needs_no_firewall(shown, monkeypatch, capsys):
     monkeypatch.setattr(docker, "inspect_container", lambda name: None)
     assert main(["logs", "pandora"]) == 0
     assert capsys.readouterr().err == ""
+
+
+# -W and the global --force
+
+
+@pytest.fixture
+def located(calls, monkeypatch) -> list[bool]:
+    """Each locate call's worktree argument."""
+    got: list[bool] = []
+
+    def locate(cwd, worktree=False):
+        got.append(worktree)
+        return PROJECT
+
+    monkeypatch.setattr(project, "locate", locate)
+    return got
+
+
+@pytest.mark.parametrize(
+    "argv", [["-W", "up", "--force"], ["--worktree", "fw", "reload"], ["-W", "stop"]]
+)
+def test_w_locates_with_the_worktree(located, no_tty, argv):
+    assert main(argv) == 0
+    assert located == [True]
+
+
+def test_without_w_locates_the_main_worktree(located, no_tty):
+    assert main(["stop"]) == 0
+    assert located == [False]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--force", "up"], ["up", "--force"], ["--force", "down", "-v"],
+     ["-W", "--force", "up"]],
+)  # fmt: skip
+def test_global_force_answers_as_the_commands_own(calls, no_tty, argv):
+    assert main(argv) == 0
+    assert calls[0][-1] is True
+
+
+def test_up_without_force_still_asks(calls, no_tty):
+    assert main(["up"]) == 1  # the question, with no terminal
+
+
+def test_agent_command_checks_the_worktree_first(agent_run, calls, worktree, no_tty):
+    assert main(["--force", "fake"]) == 0
+    assert worktree.checks == ["fake"]
+    worktree.answer = False
+    assert main(["fake"]) == 1  # no terminal: the question is refused
+    assert len(agent_run) == 1
+
+
+def test_agent_command_stops_on_no(agent_run, calls, worktree, monkeypatch):
+    worktree.answer = False
+    monkeypatch.setattr(containers, "check_worktree", lambda p, c, ask, say: False)
+    assert main(["fake"]) == 1
+    assert agent_run == [] and calls == []
+
+
+def test_fw_reload_checks_the_worktree_first(calls, worktree, monkeypatch):
+    monkeypatch.setattr(containers, "check_worktree", lambda p, c, ask, say: c == "x")
+    assert main(["fw", "reload"]) == 1
+    assert calls == []
+
+
+def test_fw_reload_names_itself_in_the_check(calls, worktree, no_tty):
+    assert main(["fw", "reload"]) == 0
+    assert worktree.checks == ["fw reload"]
+
+
+def test_build_notes_the_containers_worktree(
+    replaced, logged, worktree, monkeypatch, capsys
+):
+    from pandora import images
+
+    monkeypatch.setattr(images, "ensure_base", lambda p: None)
+    monkeypatch.setattr(images, "build_project", lambda p, *, no_cache: "img")
+    worktree.note = "The containers run with the config of worktree /wt, not ..."
+    assert main(["build"]) == 0
+    assert worktree.note in capsys.readouterr().err
+
+
+def test_config_text_says_where_the_config_comes_from():
+    wt = project.Project(main_worktree=Path("/p"), here=Path("/wt"), key="p-1",
+                         state_dir=Path("/s"), worktree=True)  # fmt: skip
+    lines = cli.config_text(wt, config.Config(), (), ()).splitlines()
+    assert lines[:2] == ["project: /p", "config from: /wt"]
+    lines = cli.config_text(PROJECT, config.Config(), (), ()).splitlines()
+    assert lines[1] == "config from: /p"

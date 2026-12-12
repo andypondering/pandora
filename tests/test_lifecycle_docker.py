@@ -247,6 +247,24 @@ def test_ls_follows_the_project_through_stop_and_down(project):
     assert status(all=True) is None
 
 
+def test_up_with_w_labels_the_containers_and_plain_up_goes_back(project, tmp_path):
+    p = project
+    wt = tmp_path / "wt"
+    git(p.main_worktree, "worktree", "add", "-q", str(wt))
+    (wt / ".pandora").mkdir()  # untracked in the fixture: as a user's copy
+    dockerfile = p.main_worktree / ".pandora" / "Dockerfile"
+    (wt / ".pandora" / "Dockerfile").write_text(dockerfile.read_text())
+    up(locate(wt, worktree=True))
+    rows = containers.list_projects(all=False)
+    mine = [r for r in rows if r.directory == str(p.main_worktree)]
+    assert [r.worktree for r in mine] == [str(wt)]
+    asked, said = up(p)
+    assert len(asked) == 1
+    assert f"  - {docker.WORKTREE_LABEL}={wt}" in said
+    assert any("not the main worktree's config" in s for s in said)
+    assert containers.worktree_note(p) is None
+
+
 # start, stop, restart: the containers as they are, kept
 
 

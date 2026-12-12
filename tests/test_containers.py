@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from pandora import Error, containers, docker
+from pandora import Error, containers, docker, firewall
 from pandora.agents import Agent
 from pandora.config import AgentSettings, Config
 from pandora.project import Project, project_key
@@ -285,8 +285,8 @@ def test_link_argv_runs_bash():
 
 
 def test_listed_counts_container_states_as_compose():
-    states = [("/r/b", "running"), ("/r/a", "running"),
-              ("/r/a", "exited"), ("/r/b", "running")]  # fmt: skip
+    states = [("/r/b", "", "running"), ("/r/a", "", "running"),
+              ("/r/a", "", "exited"), ("/r/b", "", "running")]  # fmt: skip
     assert containers.listed(states, []) == [
         containers.Listed("a", "exited(1), running(1)", "/r/a"),
         containers.Listed("b", "running(2)", "/r/b"),
@@ -294,7 +294,7 @@ def test_listed_counts_container_states_as_compose():
 
 
 def test_listed_shows_volumes_only_without_containers():
-    states = [("/r/a", "running"), ("/r/a", "running")]
+    states = [("/r/a", "", "running"), ("/r/a", "", "running")]
     volumes = ["/r/a", "/s/a", "/s/a"]
     assert containers.listed(states, volumes) == [
         containers.Listed("a", "running(2)", "/r/a"),
@@ -302,10 +302,17 @@ def test_listed_shows_volumes_only_without_containers():
     ]
 
 
+def test_listed_names_a_worktree_any_container_runs_with():
+    states = [("/r/a", "", "running"), ("/r/a", "/wt", "running")]
+    assert containers.listed(states, []) == [
+        containers.Listed("a", "running(2)", "/r/a", "/wt"),
+    ]
+
+
 @pytest.mark.parametrize("all_", [False, True])
 def test_list_projects_queries_docker(monkeypatch, all_):
     argvs: list[list[str]] = []
-    out = {"ps": "/r/a\trunning\n/r/b\texited\n", "volume": "/r/c\n"}
+    out = {"ps": "/r/a\t\trunning\n/r/b\t/wt\texited\n", "volume": "/r/c\n"}
 
     def run(argv):
         argvs.append(argv)
@@ -315,10 +322,25 @@ def test_list_projects_queries_docker(monkeypatch, all_):
     rows = containers.list_projects(all=all_)
     label = "label=pandora.project"
     owner = '{{.Label "pandora.project"}}'
+    worktree = '{{.Label "pandora.worktree"}}'
     assert argvs[0] == ["docker", "ps", *(["-a"] if all_ else []), "--filter", label,
-                        "--format", f"{owner}\t{{{{.State}}}}"]  # fmt: skip
+                        "--format", f"{owner}\t{worktree}\t{{{{.State}}}}"]  # fmt: skip
+    assert [r.worktree for r in rows][:2] == ["", "/wt"]
     if not all_:
         assert len(argvs) == 1
         return
     assert argvs[1] == ["docker", "volume", "ls", "--filter", label, "--format", owner]
     assert [r.directory for r in rows] == ["/r/a", "/r/b", "/r/c"]
+
+
+def test_create_argvs_label_the_worktree_only_with_w():
+    p = project()
+    wt = Project(main_worktree=p.main_worktree, here=Path("/wt"), key=p.key,
+                 state_dir=p.state_dir, worktree=True)  # fmt: skip
+    label = f"{docker.WORKTREE_LABEL}=/wt"
+    agent = containers.agent_create_argv(wt, "img", "sha256:1", [], Config())
+    fw = firewall.create_argv(wt, "fw", "sha256:1", [], check_hostnames=True)
+    assert label in agent and label in fw
+    plain = containers.agent_create_argv(p, "img", "sha256:1", [], Config())
+    assert not any(a.startswith(docker.WORKTREE_LABEL) for a in plain)
+    assert hash_of(plain) != hash_of(agent)

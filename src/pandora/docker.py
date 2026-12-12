@@ -20,12 +20,21 @@ LOG_LINES = 10  # of an exited container's output, in its error
 # the main worktree's path; decides which project owns the object
 PROJECT_LABEL = "pandora.project"
 CONFIG_HASH_LABEL = "pandora.config-hash"  # see config_hash
+# the linked worktree whose config (-W) created a container; absent: the main worktree's
+WORKTREE_LABEL = "pandora.worktree"
 
 
 def config_hash(argv: list[str], *inputs: str) -> str:
     """sha256 of a create argv (without this label) and what else decides the container, such
     as its image ID; `up` recreates a container whose label differs."""
     return hashlib.sha256(json.dumps([argv, *inputs]).encode()).hexdigest()
+
+
+def worktree_label(config_root: Path, main_worktree: Path) -> list[str]:
+    """The worktree label options for a container created from config_root's config."""
+    if config_root == main_worktree:
+        return []
+    return ["--label", f"{WORKTREE_LABEL}={config_root}"]
 
 
 def hash_label(argv: list[str], *inputs: str) -> list[str]:
