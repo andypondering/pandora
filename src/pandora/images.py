@@ -68,7 +68,7 @@ def ensure_base(project: Project) -> None:
 
 def _from_image(project: Project) -> str:
     """The first FROM's image in the project Dockerfile (flags such as --platform skipped)."""
-    dockerfile = project.main_worktree / ".pandora" / "Dockerfile"
+    dockerfile = project.config_root / ".pandora" / "Dockerfile"
     for line in dockerfile.read_text().splitlines():
         words = line.split()
         if words[:1] and words[0].upper() == "FROM":
@@ -101,8 +101,8 @@ def _agent_block(name: str, enabled: bool) -> str:
 
 
 def project_build_argv(project: Project, *, no_cache: bool = False) -> list[str]:
-    """`docker build` of the project image from the main worktree's `.pandora/`."""
-    ctx = project.main_worktree / ".pandora"
+    """`docker build` of the project image from the config root's `.pandora/`."""
+    ctx = project.config_root / ".pandora"
     dockerfile = ctx / "Dockerfile"
     if not dockerfile.is_file():
         raise Error(f"no {dockerfile}")

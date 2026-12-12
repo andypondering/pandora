@@ -8,6 +8,7 @@ Ref behaviour: agent cloning host machine repo ~= human cloning remote repo.
 
 import shutil
 import subprocess
+from pathlib import Path
 from collections.abc import Callable
 
 from pandora import HOST_GIT, Error, docker, images
@@ -88,15 +89,17 @@ def add_remote(project: Project) -> None:
 
 
 def seed(project: Project) -> None:
-    """Fill a new, empty clone: init, push the host's branches and tags, check out its HEAD."""
+    """Fill a new, empty clone: init, push the host's branches and tags, check out the
+    config root's HEAD."""
+    root = project.config_root
     head = _host_git(
-        project, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False
+        project, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False, cwd=root
     )
     if not head:
-        raise Error(
-            f"{project.main_worktree} has no commits; commit first, then start pandora"
-        )
-    branch = _host_git(project, "symbolic-ref", "-q", "--short", "HEAD", check=False)
+        raise Error(f"{root} has no commits; commit first, then start pandora")
+    branch = _host_git(
+        project, "symbolic-ref", "-q", "--short", "HEAD", check=False, cwd=root
+    )
     ws = project.workspace
 
     def in_clone(*args: str) -> None:
@@ -165,16 +168,20 @@ def _check_service(service: str) -> None:
         )
 
 
-def _host_git(project: Project, *args: str, check: bool = True) -> str:
-    """Run host git in the main worktree; stdout, or "" on failure when not check."""
+def _host_git(
+    project: Project, *args: str, check: bool = True, cwd: Path | None = None
+) -> str:
+    """Run host git in cwd (default the main worktree); stdout, or "" on failure when not
+    check."""
+    cwd = cwd or project.main_worktree
     r = subprocess.run(
-        [*HOST_GIT, "-C", str(project.main_worktree), *args],
+        [*HOST_GIT, "-C", str(cwd), *args],
         check=False,
         capture_output=True,
         text=True,
     )
     if r.returncode and check:
         raise Error(
-            f"git {' '.join(args)} failed in {project.main_worktree}: {r.stderr.strip()}"
+            f"git {' '.join(args)} failed in {cwd}: {r.stderr.strip()}"
         )
     return r.stdout.strip() if not r.returncode else ""

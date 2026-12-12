@@ -1,7 +1,8 @@
 """Project identity: which main worktree Pandora serves, and the names derived from it.
 
 A project is a git repo's main worktree; its linked worktrees, anywhere on the host,
-share its containers and clone.
+share its containers and clone. Config (`.pandora/`) comes from the main worktree, or with
+`-W` from the worktree Pandora runs in: config_root.
 """
 
 import hashlib
@@ -20,6 +21,12 @@ class Project:
     here: Path  # the worktree Pandora was run in: the main one or a linked one
     key: str
     state_dir: Path
+    worktree: bool = False  # -W: config from here
+
+    @property
+    def config_root(self) -> Path:
+        """The worktree whose `.pandora/` (and its relative paths) Pandora reads."""
+        return self.here if self.worktree else self.main_worktree
 
     @property
     def container(self) -> str:
@@ -49,13 +56,15 @@ class Project:
         return f"/workspaces/{self.main_worktree.name}"
 
 
-def locate(cwd: Path) -> Project:
-    """The project for cwd, from any of its worktrees; refuses a dir outside any repo."""
+def locate(cwd: Path, *, worktree: bool = False) -> Project:
+    """The project for cwd, from any of its worktrees; refuses a dir outside any repo.
+    worktree: config from cwd's worktree, not the main one."""
     main_worktree, here = _worktrees(cwd)
     key = project_key(main_worktree)
     return Project(
-        main_worktree=main_worktree, here=here, key=key, state_dir=state_home() / key
-    )
+        main_worktree=main_worktree, here=here, key=key, state_dir=state_home() / key,
+        worktree=worktree and here != main_worktree,
+    )  # fmt: skip
 
 
 def project_key(main_worktree: Path) -> str:

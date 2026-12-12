@@ -120,27 +120,27 @@ def config_dir(env: Mapping[str, str]) -> Path:
     return base / "pandora"
 
 
-def load(main_worktree: Path, env: Mapping[str, str]) -> Config:
-    """The merged config of the project at main_worktree; env expands paths."""
-    _check_local_ignored(main_worktree)
-    return load_unchecked(main_worktree, env)
+def load(root: Path, env: Mapping[str, str]) -> Config:
+    """The merged config of `.pandora/` in root (a worktree); env expands paths."""
+    _check_local_ignored(root)
+    return load_unchecked(root, env)
 
 
-def load_unchecked(main_worktree: Path, env: Mapping[str, str]) -> Config:
+def load_unchecked(root: Path, env: Mapping[str, str]) -> Config:
     """load without the local file's git check: no git call, for the activity log."""
     return merge(
-        load_file(config_dir(env) / "config.toml", "machine", env, main_worktree),
-        load_file(main_worktree / TEAM_FILE, "team", env, main_worktree),
-        load_file(main_worktree / LOCAL_FILE, "local", env, main_worktree),
+        load_file(config_dir(env) / "config.toml", "machine", env, root),
+        load_file(root / TEAM_FILE, "team", env, root),
+        load_file(root / LOCAL_FILE, "local", env, root),
     )
 
 
 def load_file(
-    path: Path, kind: Kind, env: Mapping[str, str], main_worktree: Path
+    path: Path, kind: Kind, env: Mapping[str, str], root: Path
 ) -> Config:
     """The config file at path, checked for its kind; relative paths in it resolve
-    from main_worktree."""
-    return _load(path, Config, lambda d: _parse(d, kind, env, main_worktree))
+    from root."""
+    return _load(path, Config, lambda d: _parse(d, kind, env, root))
 
 
 def merge(machine: Config, team: Config, local: Config) -> Config:
@@ -206,12 +206,12 @@ def write_gitconfig(path: Path, main_worktree: Path, cfg: Config) -> None:
     tmp.unlink()
 
 
-def _check_local_ignored(main_worktree: Path) -> None:
+def _check_local_ignored(root: Path) -> None:
     """Refuse a local file that git tracks or does not ignore: it would be committed."""
-    if not (main_worktree / LOCAL_FILE).exists():
+    if not (root / LOCAL_FILE).exists():
         return
-    git = [*HOST_GIT, "-C", str(main_worktree)]
-    where = main_worktree / LOCAL_FILE
+    git = [*HOST_GIT, "-C", str(root)]
+    where = root / LOCAL_FILE
     tracked = [*git, "ls-files", "--error-unmatch", "--", str(LOCAL_FILE)]
     if subprocess.run(tracked, check=False, capture_output=True).returncode == 0:
         raise Error(
@@ -257,7 +257,7 @@ def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T
 
 
 def _parse(
-    data: dict[str, Any], kind: Kind, env: Mapping[str, str], main_worktree: Path
+    data: dict[str, Any], kind: Kind, env: Mapping[str, str], root: Path
 ) -> Config:
     _check_top_keys(data, kind, config_dir(env) / "config.toml")
     git = _git(_table(data, "git"))
@@ -267,7 +267,7 @@ def _parse(
     _check_keys(log, {"max_size", "max_file", "dir"}, "log.")
 
     def path(value: str, what: str) -> Path:
-        return main_worktree / _expand(value, env, what)  # an absolute path wins
+        return root / _expand(value, env, what)  # an absolute path wins
 
     return Config(
         init_base_image=_base_image(init.get("base_image", "pandora:1")),

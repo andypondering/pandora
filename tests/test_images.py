@@ -146,6 +146,16 @@ def test_project_build_argv(tmp_path):
     ]  # fmt: skip
 
 
+def test_project_build_argv_from_config_root(tmp_path):
+    main, wt = tmp_path / "proj", tmp_path / "wt"
+    (wt / ".pandora").mkdir(parents=True)
+    (wt / ".pandora" / "Dockerfile").write_text("FROM x\n")
+    p = Project(main_worktree=main, here=wt, key="k", state_dir=tmp_path, worktree=True)
+    ctx = wt / ".pandora"
+    assert images.project_build_argv(p)[-3:] == ["-f", str(ctx / "Dockerfile"), str(ctx)]
+    assert f"pandora.project={main}" in images.project_build_argv(p)
+
+
 def test_project_build_refuses_missing_dockerfile(tmp_path):
     p = project(str(tmp_path / "proj"))
     with pytest.raises(Error, match=r"no .*\.pandora/Dockerfile"):

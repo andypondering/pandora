@@ -168,6 +168,17 @@ def test_seed_from_linked_worktree_uses_main_worktree_head(env, tmp_path):
     assert git(tmp_path / "volume" / "proj", "branch", "--show-current") == "main"
 
 
+def test_seed_with_worktree_uses_its_head(env, tmp_path):
+    host, _ = env
+    git(host, "worktree", "add", "-q", str(tmp_path / "wt"), "feat")
+    p = locate(tmp_path / "wt", worktree=True)
+    add_remote(p)
+    seed(p)
+    clone = tmp_path / "volume" / "proj"
+    assert git(clone, "branch", "--show-current") == "feat"
+    assert git(clone, "rev-parse", "HEAD") == git(host, "rev-parse", "feat")
+
+
 def test_seed_detached_head(env):
     host, _ = env
     git(host, "checkout", "-q", "--detach", "feat")

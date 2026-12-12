@@ -120,3 +120,22 @@ def test_state_dir_ignores_empty_xdg(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", "")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     assert state_home() == tmp_path / "home" / ".local" / "state" / "pandora"
+
+
+def test_config_root_is_the_main_worktree_by_default(tmp_path):
+    main = repo(tmp_path / "proj")
+    git(main, "worktree", "add", "-q", str(tmp_path / "wt"))
+    assert locate(tmp_path / "wt").config_root == main
+
+
+def test_config_root_with_worktree_is_here(tmp_path):
+    main = repo(tmp_path / "proj")
+    git(main, "worktree", "add", "-q", str(tmp_path / "wt"))
+    p = locate(tmp_path / "wt", worktree=True)
+    assert p.config_root == tmp_path / "wt"
+    assert (p.main_worktree, p.key) == (main, locate(main).key)
+
+
+def test_config_root_with_worktree_on_the_main_worktree(tmp_path):
+    main = repo(tmp_path / "proj")
+    assert locate(main, worktree=True).config_root == main

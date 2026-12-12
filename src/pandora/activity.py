@@ -33,7 +33,7 @@ PREFIX = {
 
 def write(project: Project, source: str, message: str) -> None:
     """Append source's message to project's log."""
-    cfg = config.load_unchecked(project.main_worktree, os.environ)
+    cfg = config.load_unchecked(project.config_root, os.environ)
     entry = line(source, message, time.gmtime())
     d = cfg.log_dir_for(project.key)
     append(d, entry, max_size=cfg.log_size(), max_file=cfg.log_files())
@@ -41,7 +41,7 @@ def write(project: Project, source: str, message: str) -> None:
 
 def save_firewall(project: Project, output: str) -> None:
     """Append a firewall's output (its `docker logs`) to project's firewall.log."""
-    cfg = config.load_unchecked(project.main_worktree, os.environ)
+    cfg = config.load_unchecked(project.config_root, os.environ)
     d = cfg.log_dir_for(project.key)
     size, files = cfg.log_size(), cfg.log_files()
     append(d, output, max_size=size, max_file=files, name=FIREWALL_LOG)
@@ -49,7 +49,7 @@ def save_firewall(project: Project, output: str) -> None:
 
 def log_dir(project: Project) -> Path:
     """The dir of project's log, by its config's log.dir."""
-    return config.load_unchecked(project.main_worktree, os.environ).log_dir_for(
+    return config.load_unchecked(project.config_root, os.environ).log_dir_for(
         project.key
     )
 

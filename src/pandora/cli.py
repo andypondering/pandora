@@ -227,12 +227,10 @@ def _ask(args: argparse.Namespace) -> Callable[[str], bool]:
 
 
 def _init(args: argparse.Namespace) -> None:
-    init_files(project.locate(Path.cwd()).main_worktree, os.environ, _say)
+    init_files(project.locate(Path.cwd()).config_root, os.environ, _say)
 
 
-def init_files(
-    main_worktree: Path, env: Mapping[str, str], say: Callable[[str], None]
-) -> None:
+def init_files(root: Path, env: Mapping[str, str], say: Callable[[str], None]) -> None:
     """Write each missing config file, the machine's first: it holds the Dockerfile's
     [init]: the Dockerfile's base image and agents. Says what it wrote and skipped."""
     machine = config.config_dir(env) / "config.toml"
@@ -242,9 +240,9 @@ def init_files(
             f"wrote Pandora's machine config {machine} "
             "([init]: a new project's base image and agents)"
         )
-    cfg = config.load_file(machine, "machine", env, main_worktree)
+    cfg = config.load_file(machine, "machine", env, root)
     dockerfile = images.project_dockerfile(cfg.init_base_image, cfg.init_agents)
-    pandora = main_worktree / ".pandora"
+    pandora = root / ".pandora"
     for name, text in (
         ("Dockerfile", dockerfile),
         ("config.toml", config.project_template()),
@@ -266,7 +264,7 @@ def _write(path: Path, text: str) -> None:
 
 def _up(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    cfg = config.load(p.main_worktree, os.environ)
+    cfg = config.load(p.config_root, os.environ)
     say = _logged_say(p, "up")
     containers.up(p, cfg, recreate=args.recreate, ask=_ask(args), say=say)
 
@@ -293,7 +291,7 @@ def _restart(args: argparse.Namespace) -> None:
 
 def _agent(args: argparse.Namespace) -> int:
     p = project.locate(Path.cwd())
-    cfg = config.load(p.main_worktree, os.environ)
+    cfg = config.load(p.config_root, os.environ)
     containers.ensure_running(p, cfg, say=_logged_say(p, args.agent))
     containers.check_installed(p, args.agent)
     agent = agents.load(args.agent)
@@ -364,13 +362,13 @@ def _table(lines: list[tuple[str, ...]]) -> str:
 
 def _fw_reload(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    cfg = config.load(p.main_worktree, os.environ)
+    cfg = config.load(p.config_root, os.environ)
     containers.reload_firewall(p, cfg, say=_logged_say(p, "fw reload"))
 
 
 def _logs(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    log_dir = config.load(p.main_worktree, os.environ).log_dir_for(p.key)
+    log_dir = config.load(p.config_root, os.environ).log_dir_for(p.key)
     if args.source != "pandora" and not _running(p.firewall):
         _say("the firewall is not running: its log so far is shown")
     passthrough.show(
@@ -397,7 +395,7 @@ def _build(args: argparse.Namespace) -> None:
 
 def _config(args: argparse.Namespace) -> None:
     p = project.locate(Path.cwd())
-    cfg = config.load(p.main_worktree, os.environ)
+    cfg = config.load(p.config_root, os.environ)
     image = images.run_image(p)
     built = docker.inspect_image(image) is not None
     installed = images.installed_agents(image) if built else None

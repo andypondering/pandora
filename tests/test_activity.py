@@ -75,6 +75,16 @@ def test_write_goes_to_the_projects_log_dir(project, tmp_path):
     assert log.read_text().endswith(" up: create agent\n")
 
 
+def test_write_with_worktree_follows_its_log_dir(tmp_path):
+    main, wt = tmp_path / "proj", tmp_path / "wt"
+    team = wt / ".pandora" / "config.toml"
+    team.parent.mkdir(parents=True)
+    team.write_text('log.dir = "logs"')
+    p = Project(main_worktree=main, here=wt, key="k", state_dir=tmp_path, worktree=True)
+    activity.write(p, "up", "create agent")
+    assert (wt / "logs" / "k" / activity.LOG).read_text().endswith(" create agent\n")
+
+
 def test_append_rotates_before_passing_max_size(tmp_path):
     for i in range(4):
         activity.append(tmp_path, f"{i}234\n", max_size=10, max_file=5)
