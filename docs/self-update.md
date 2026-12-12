@@ -16,7 +16,7 @@ out of the agent's reach. Self-update needs two things a sandbox would otherwise
   `PATH`.
 - **The release host on the allowlist.** Images are built without the egress firewall;
   updates would run behind it. Claude Code needs `downloads.claude.ai`; agy needs its release
-  manifest host and `storage.googleapis.com`.
+  manifest host and `storage.googleapis.com`; Codex needs GitHub.
 
 ## Security holes
 
@@ -40,7 +40,7 @@ out of the agent's reach. Self-update needs two things a sandbox would otherwise
 ## What self-update would not open
 
 - **A foothold.** The agent already runs any code as its user, and can already leave code
-  that every later session runs: its config folder (`~/.claude`, `~/.gemini`), kept across
+  that every later session runs: its config folder (`~/.claude`, `~/.gemini`, `~/.codex`), kept across
   sessions for sign-in, holds settings with hooks, MCP servers, plugins and instruction files
   that load at each start. The holes above are about commands and network, not persistence.
 - **A weaker download check, for Claude Code.** Its updater verifies each release manifest
@@ -49,7 +49,8 @@ out of the agent's reach. Self-update needs two things a sandbox would otherwise
 
 ## How Pandora keeps updates off
 
-Each agent's binary is installed root-owned in `/usr/local/bin`, the agent runs as an
+Each agent's binary is installed root-owned under `/usr/local` (Codex's package in
+`/usr/local/lib/codex`, linked from `/usr/local/bin`), the agent runs as an
 unprivileged user, and no user-writable folder is on `PATH`. Where an agent has a switch,
 its definition turns the updater off as well. Tested in December 2026:
 
@@ -65,6 +66,11 @@ its definition turns the updater off as well. Tested in December 2026:
    updater; `claude update` still runs, as its docs say. `DISABLE_UPDATES=1` stops both:
    `claude update` prints "Updates are disabled by your administrator" and writes nothing.
    Pandora sets both.
+4. **Codex has a config switch, no env one.** Its startup check looks for a newer release
+   and offers an update by the way it was installed; for an install it doesn't recognize, as
+   Pandora's, it offers none it can run. Pandora's image sets
+   `check_for_update_on_startup = false` in `/etc/codex/config.toml`, codex's system-wide
+   defaults (read in codex's source, 0.177.3).
 
 The gain self-update would bring is skipping a rebuild. To update, rebuild
 ([agents.md](agents.md#updates)).
@@ -77,6 +83,7 @@ Full comparison of the projects surveyed: [alternatives.md](alternatives.md).
 |---|---|
 | Claude Code's dev container feature (`ghcr.io/anthropics/devcontainer-features/claude-code`) | Installs the latest Claude Code, which then updates itself. Pinning means an npm install in the Dockerfile plus `DISABLE_AUTOUPDATER=1`. |
 | Claude Code's reference dev container | npm install into a user-owned prefix; its firewall allows `registry.npmjs.org`, so updates can reach npm. |
+| Codex's installer | Installs as the user, into `~/.codex/packages/standalone` linked from `~/.local/bin/codex`; its update prompt reruns the installer. |
 | agy's installer | Installs as the user, to `~/.local/bin/agy`; updates itself in the background unless `AGY_CLI_DISABLE_AUTO_UPDATE=true`. |
 
 ## Sources
@@ -85,4 +92,5 @@ Full comparison of the projects surveyed: [alternatives.md](alternatives.md).
 [Claude Code in a dev container](https://code.claude.com/docs/en/devcontainer),
 [Claude Code network config](https://code.claude.com/docs/en/network-config),
 [Claude Code's reference firewall](https://github.com/anthropics/claude-code/blob/main/.devcontainer/init-firewall.sh),
-[agy install script](https://antigravity.google/cli/install.sh).
+[agy install script](https://antigravity.google/cli/install.sh),
+[Codex install script](https://github.com/openai/codex/blob/main/scripts/install/install.sh).

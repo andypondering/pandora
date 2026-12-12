@@ -17,8 +17,8 @@ It closes three holes of the usual "firewall inside a dev container" setup:
 - **The agent can't plant code that host git runs.** Your repo is never mounted: the agent
   works in its own clone, and host git never opens it.
 
-Status: alpha. Supported agents: claude (Anthropic's Claude Code) and agy (Google's
-Antigravity CLI). Runs on Linux with rootful Docker Engine.
+Status: alpha. Supported agents: claude (Anthropic's Claude Code), codex (OpenAI's
+Codex CLI) and agy (Google's Antigravity CLI). Runs on Linux with rootful Docker Engine.
 
 ## Requirements
 
@@ -56,6 +56,7 @@ did, for the agents in your machine config's `init.agents`):
 ```dockerfile
 # RUN pandora-install-agent agy:latest
 RUN pandora-install-agent claude:latest
+# RUN pandora-install-agent codex:latest
 ```
 
 Allow the domains your project needs in `.pandora/config.toml` (the agent's own are allowed
@@ -221,7 +222,7 @@ domain: give it dev-only, scoped credentials. And know what these choices give a
   deleted since.
 - **Only commits travel** between your repo and the clone; other files are copied by hand.
 - **Moving or renaming your repo** gives it a new, empty clone: fetch first.
-- **Two agents so far** (claude, agy); Linux with rootful Docker Engine only.
+- **Three agents so far** (claude, codex, agy); Linux with rootful Docker Engine only.
 - **Sign-in is per project.**
 - **Submodules are not seeded** into the clone.
 

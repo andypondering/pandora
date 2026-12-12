@@ -123,6 +123,7 @@ The firewall's allowlist is the union of:
 
 1. Pandora's base allowlist: empty;
 2. each installed agent's own domains (claude: `api.anthropic.com`, `platform.claude.com`;
+   codex: `chatgpt.com`, `auth.openai.com`, `api.openai.com`;
    agy: `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com`);
 3. your config files' `firewall.allowlist` entries (machine, team, local: see
    [config.md](config.md)),

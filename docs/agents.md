@@ -5,6 +5,7 @@ This page covers what is the same for every agent. Each agent's own page covers 
 start to finish, with its own examples:
 
 - **[claude](agents/claude.md)**: Anthropic's Claude Code
+- **[codex](agents/codex.md)**: OpenAI's Codex CLI
 - **[agy](agents/agy.md)**: Google's Antigravity CLI
 
 ## Enabling an agent
@@ -20,6 +21,7 @@ FROM pandora:1
 # Agents: uncomment an agent's line to install it, then run `pandora up`.
 # RUN pandora-install-agent agy:latest
 RUN pandora-install-agent claude:latest
+# RUN pandora-install-agent codex:latest
 
 # Project build steps
 ```

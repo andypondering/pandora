@@ -9,7 +9,7 @@ getting secrets into the sandbox). It is not yet a full comparison.
 
 | Project | Isolation | Network | Repo access | Notes |
 |---|---|---|---|---|
-| **Pandora** | Docker containers (rootful Docker Engine, Linux) | separate firewall container; nftables allowlist by IP, hostname check on 80/443 | own clone in a volume; git remote helper | Claude Code and agy, so far |
+| **Pandora** | Docker containers (rootful Docker Engine, Linux) | separate firewall container; nftables allowlist by IP, hostname check on 80/443 | own clone in a volume; git remote helper | Claude Code, Codex and agy, so far |
 | [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`) | microVM | egress proxy, hostname allowlist, credential injection | direct (read-write mount) or clone mode (read-only mount + own clone) | several agents; `sbx policy log` shows blocked requests |
 | [Claude Code devcontainer](https://code.claude.com/docs/en/devcontainer) | dev container | iptables in the agent's container, loaded with `sudo` at start | read-write mount | reference setup for Claude Code |
 | [Dev containers](https://containers.dev/) (VS Code, devcontainers CLI, Codespaces) | container | none by default | read-write mount at `/workspaces/<name>` | a dev environment spec, not an agent sandbox |
