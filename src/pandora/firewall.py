@@ -2,8 +2,11 @@
 it loaded.
 
 Domains never resolve on the host: dnsmasq in the firewall is the agent's only resolver,
-answers allowlisted domains (and their subdomains) only, and adds each answer to the allowed
+answers allowlisted domains (and their subdomains) only, and adds each answer to the resolved
 sets before the agent gets it, so a CDN's rotated addresses keep working.
+With the hostname check, the agent's TCP 80/443 to a resolved address goes to a relay
+(HAProxy) that reads the TLS server name or HTTP Host, refuses names not allowlisted, and
+dials the name itself through dnsmasq: a shared CDN address opens no other site.
 """
 
 import ipaddress
@@ -31,6 +34,11 @@ UPSTREAM = "/etc/pandora/upstream.conf"
 # dnsmasq's `server=/<domain>/<upstream>` lines, written by the entrypoint at each start
 SERVERS = "/etc/pandora/servers.conf"
 RESOLVER = "127.0.0.1"  # dnsmasq, on the netns' loopback
+RELAY_CONF = "/etc/pandora/haproxy.cfg"  # copied in at create, as RULES
+RELAY_TLS_PORT, RELAY_HTTP_PORT = 15443, 15080  # on the netns' loopback
+# set by the entrypoint when the netns has ::1 (Docker turns IPv6 off unless the network
+# has it, and HAProxy fails to bind a missing address)
+RELAY_V6_VAR = "PANDORA_V6"
 LOAD_POLLS, LOAD_POLL_SECONDS = 100, 0.05  # wait for the entrypoint to load the ruleset
 CHAINS = ("output", "input", "forward")  # each hooks the netfilter hook of its name
 REJECT = "reject with icmpx type admin-prohibited"
@@ -124,7 +132,7 @@ def _split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
 def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
     """dnsmasq's config: add the domains' (and subdomains') answers to the allowed sets. Their
     upstream servers come from SERVERS; any other name, and each carved name, gets none."""
-    sets = f"4#inet#{TABLE}#allowed_v4,6#inet#{TABLE}#allowed_v6"
+    sets = f"4#inet#{TABLE}#resolved_v4,6#inet#{TABLE}#resolved_v6"
     lines = [
         "# Pandora's firewall: the agent's resolver; pandora-firewall runs it",
         f"listen-address={RESOLVER}",
@@ -138,6 +146,8 @@ def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
         "group",  # no argument: no group change
         "pid-file",  # no argument: no PID file
         "log-facility=-",  # stderr: docker logs
+        # no ECH configs for clients: they send the server name in clear, for the relay
+        "filter-rr=HTTPS,SVCB",
     ]
     for domain in domains:
         if not _DOMAIN.fullmatch(domain):  # the config's syntax uses / and #
@@ -153,6 +163,82 @@ def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
 
 
 _DOMAIN = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*")
+
+
+def relay_conf(domains: Iterable[str]) -> str:
+    """HAProxy's config: on 443 the TLS server name, on 80 the HTTP Host, must be an
+    allowlisted domain or a subdomain of one; the relay then dials that name, resolved
+    through dnsmasq, never the address the agent chose."""
+    domains = list(domains)
+    for domain in domains:
+        if not _DOMAIN.fullmatch(domain):  # the config's syntax uses spaces and newlines
+            raise Error(f"firewall: {domain!r} is not a domain name")
+
+    def acls(fetch: str) -> list[str]:
+        if not domains:
+            return ["acl allowed always_false"]  # an acl with no pattern is refused
+        return [
+            f"acl allowed {fetch} -m str {' '.join(domains)}",
+            # after a dot: github.com.evil.org does not end with .github.com
+            f"acl allowed {fetch} -m end {' '.join('.' + d for d in domains)}",
+        ]
+
+    def binds(port: int) -> list[str]:
+        return [f"bind 127.0.0.1:{port}", f".if defined({RELAY_V6_VAR})",
+                f"bind [::1]:{port}", ".endif"]  # fmt: skip
+
+    sni, host = "req.ssl_sni,lower", "hdr(host),host_only,lower"
+    sections = {
+        "global": ["log stdout format raw local0 info"],
+        "defaults": [
+            "log global",
+            "option dontlog-normal",  # the log: refused and failed connections only
+            "timeout connect 10s",
+            "timeout client 1h",  # idle limits: long streams (model APIs, git) stay up
+            "timeout server 1h",
+            "timeout tunnel 1h",
+        ],
+        "resolvers dnsmasq": [f"nameserver dnsmasq {RESOLVER}:53", "hold valid 10s"],
+        "frontend tls": [
+            "mode tcp",
+            # tcplog's format, then the server name: the blocked log names what it refused
+            f'log-format "{_TCPLOG} {{%[var(sess.name)]}}"',
+            *binds(RELAY_TLS_PORT),
+            "tcp-request inspect-delay 5s",
+            *acls(sni),
+            "tcp-request content reject unless { req.ssl_hello_type 1 }",
+            f"tcp-request content set-var(sess.name) {sni}",
+            "tcp-request content reject unless allowed",  # also: no server name
+            f"tcp-request content do-resolve(txn.dst,dnsmasq,ipv4) {sni}",
+            "tcp-request content reject unless { var(txn.dst) -m found }",
+            "tcp-request content set-dst var(txn.dst)",
+            "default_backend tls",
+        ],
+        "backend tls": ["mode tcp", "server out 0.0.0.0:443"],  # 0.0.0.0: set-dst's
+        "frontend http": [
+            "mode http",
+            "option httplog",
+            "capture request header Host len 255",  # httplog shows it, in {}
+            *binds(RELAY_HTTP_PORT),
+            *acls(host),
+            "http-request deny deny_status 403 unless allowed",
+            f"http-request do-resolve(txn.dst,dnsmasq,ipv4) {host}",
+            "http-request deny deny_status 502 unless { var(txn.dst) -m found }",
+            "http-request set-dst var(txn.dst)",
+            "default_backend http",
+        ],
+        # never reuse a connection: the next request's Host may resolve elsewhere
+        "backend http": ["mode http", "http-reuse never", "server out 0.0.0.0:80"],
+    }
+    lines = ["# Pandora's firewall: the hostname relay; pandora-firewall runs it"]
+    for name, body in sections.items():
+        lines.append(name)
+        lines += [b if b.startswith(".") else f"  {b}" for b in body]
+    return "".join(f"{line}\n" for line in lines)
+
+
+# HAProxy's `option tcplog` format (its docs), to extend
+_TCPLOG = "%ci:%cp [%t] %ft %b/%s %Tw/%Tc/%Tt %B %ts %ac/%fc/%bc/%sc/%rc %sq/%bq"
 
 
 def check_resolver(resolv_conf: str) -> None:
@@ -179,22 +265,34 @@ def nameservers(resolv_conf: str) -> tuple[str, ...]:
     return tuple(found)
 
 
-def ruleset(addresses: Iterable[str], denied: Iterable[str] = ()) -> str:
+def ruleset(
+    addresses: Iterable[str], denied: Iterable[str] = (), check_hostnames: bool = False
+) -> str:
     """The nftables ruleset allowing addresses (the allowlist's addresses and ranges;
-    dnsmasq adds its answers) less denied (addresses and ranges); upstream DNS, for dnsmasq
-    only, goes to the sets dns_v4/dns_v6, which the entrypoint fills from UPSTREAM in the
-    same transaction."""
+    dnsmasq adds its answers to the resolved sets) less denied (addresses and ranges);
+    upstream DNS, for dnsmasq only, goes to the sets dns_v4/dns_v6, which the entrypoint
+    fills from UPSTREAM in the same transaction. check_hostnames sends the agent's TCP
+    80/443 to resolved addresses through the relay and rejects QUIC to them."""
     plain, ported = [], []
     for a in addresses:
         (plain if split_port(a)[1] is None else ported).append(a)
-    v4, v6 = _by_version(a for a in plain if _is_ip(a))
-    nets_v4, nets_v6 = _nets_by_version(a for a in plain if not _is_ip(a))
+    nets_v4, nets_v6 = _nets_by_version(plain)
     ports_v4, ports_v6 = _ported_by_version(ported)
     denied_v4, denied_v6 = _nets_by_version(denied)
     replies = "ct state established,related accept"
+    relay_ports = f"{{ {RELAY_HTTP_PORT}, {RELAY_TLS_PORT} }}"
     output = [
         _base("output"),
         'oif "lo" accept',
+        *(
+            [
+                # redirected to the relay: oif is still the original route's device
+                f"ct status dnat ip daddr 127.0.0.1 tcp dport {relay_ports} accept",
+                f"ct status dnat ip6 daddr ::1 tcp dport {relay_ports} accept",
+            ]
+            if check_hostnames
+            else []
+        ),
         replies,
         *(
             # uid 0: dnsmasq; the agent never runs as root, so it cannot bypass dnsmasq
@@ -205,13 +303,22 @@ def ruleset(addresses: Iterable[str], denied: Iterable[str] = ()) -> str:
         # denied before the allowed sets: deny wins, also over dnsmasq's answers
         f"ip daddr @denied_v4 {REJECT}",
         f"ip6 daddr @denied_v6 {REJECT}",
-        "ip daddr @allowed_v4 accept",  # dnsmasq adds single addresses: no interval flag
-        "ip6 daddr @allowed_v6 accept",
+        # listed entries before the resolved sets: a listed address wins over the hostname check
         "ip daddr @allowed_nets_v4 accept",
         "ip6 daddr @allowed_nets_v6 accept",
         # th: the transport header's port, for either protocol
         "meta l4proto { tcp, udp } ip daddr . th dport @allowed_ports_v4 accept",
         "meta l4proto { tcp, udp } ip6 daddr . th dport @allowed_ports_v6 accept",
+        *(
+            [  # QUIC: its server name can't be checked; clients fall back to TCP
+                f"ip daddr @resolved_v4 udp dport 443 {REJECT}",
+                f"ip6 daddr @resolved_v6 udp dport 443 {REJECT}",
+            ]
+            if check_hostnames
+            else []
+        ),
+        "ip daddr @resolved_v4 accept",  # dnsmasq adds single addresses: no interval flag
+        "ip6 daddr @resolved_v6 accept",
         f'log group {LOG_GROUP} prefix "pandora blocked: "',
         REJECT,
     ]
@@ -219,8 +326,8 @@ def ruleset(addresses: Iterable[str], denied: Iterable[str] = ()) -> str:
     return "".join(
         [
             f"table inet {TABLE} {{\n",
-            _set("allowed_v4", "ipv4_addr", v4),
-            _set("allowed_v6", "ipv6_addr", v6),
+            _set("resolved_v4", "ipv4_addr", []),
+            _set("resolved_v6", "ipv6_addr", []),
             _set("allowed_nets_v4", "ipv4_addr", nets_v4, interval=True),
             _set("allowed_nets_v6", "ipv6_addr", nets_v6, interval=True),
             _set("allowed_ports_v4", "ipv4_addr . inet_service", ports_v4, interval=True),
@@ -232,9 +339,33 @@ def ruleset(addresses: Iterable[str], denied: Iterable[str] = ()) -> str:
             _chain("output", output),
             _chain("input", input_),
             _chain("forward", [_base("forward")]),  # nothing in the netns should route
+            *([_chain("nat_output", _nat_output())] if check_hostnames else []),
             "}\n",
         ]
     )
+
+
+def _nat_output() -> list[str]:
+    """The hostname check's redirects: the agent's TCP 80/443 to a resolved address goes to
+    the relay; denied and listed entries keep their address rules."""
+    rules = [
+        "type nat hook output priority dstnat; policy accept;",
+        "meta skuid 0 return",  # dnsmasq and the relay go out as themselves
+    ]
+    for family, version in (("ip", "v4"), ("ip6", "v6")):
+        rules.append(f"{family} daddr @denied_{version} return")
+    for family, version in (("ip", "v4"), ("ip6", "v6")):
+        rules.append(f"{family} daddr @allowed_nets_{version} return")
+    for family, version in (("ip", "v4"), ("ip6", "v6")):
+        rules.append(
+            f"meta l4proto tcp {family} daddr . th dport @allowed_ports_{version} return"
+        )
+    for family, version in (("ip", "v4"), ("ip6", "v6")):
+        rules += [
+            f"{family} daddr @resolved_{version} tcp dport 443 redirect to :{RELAY_TLS_PORT}",
+            f"{family} daddr @resolved_{version} tcp dport 80 redirect to :{RELAY_HTTP_PORT}",
+        ]
+    return rules
 
 
 def create_argv(
@@ -254,7 +385,11 @@ def create_argv(
 
 
 def start(
-    project: Project, allowlist: Iterable[str], image: str, image_id: str
+    project: Project,
+    allowlist: Iterable[str],
+    image: str,
+    image_id: str,
+    check_hostnames: bool = False,
 ) -> None:
     """Create the firewall with the ruleset for allowlist (composed), start it and check
     what it loaded; on any failure, remove it."""
@@ -263,8 +398,9 @@ def start(
     carved, denied = carve_outs(allowlist)
     # before the container: nothing to clean up
     files = {
-        RULES: ruleset(addresses, denied),
+        RULES: ruleset(addresses, denied, check_hostnames),
         DNSMASQ_CONF: dnsmasq_conf(domains, carved),
+        RELAY_CONF: relay_conf(domains),  # runs with the check off too: one entrypoint path
     }
     project.state_dir.mkdir(parents=True, exist_ok=True)
     for dest, text in files.items():
@@ -274,30 +410,30 @@ def start(
         for dest in files:
             src = project.state_dir / dest.rsplit("/", 1)[1]
             docker.run(["docker", "cp", str(src), f"{project.firewall}:{dest}"])
-        _start_and_check(project)
+        _start_and_check(project, check_hostnames)
     except Error:
         docker.remove(project.firewall)
         raise
 
 
-def start_checked(project: Project) -> None:
+def start_checked(project: Project, check_hostnames: bool = False) -> None:
     """Start the existing firewall (its entrypoint reloads the ruleset copied in at create)
     and check what it loaded; on failure, stop it: no agent may join an unchecked netns."""
     try:
-        _start_and_check(project)
+        _start_and_check(project, check_hostnames)
     except Error:
         docker.run(["docker", "stop", project.firewall])
         raise
 
 
-def _start_and_check(project: Project) -> None:
+def _start_and_check(project: Project, check_hostnames: bool) -> None:
     docker.run(["docker", "start", project.firewall])
     listing = _wait_loaded(project.firewall)
 
     def cat(path: str) -> str:
         return docker.exec_in(project.firewall, ["cat", path], user="root")
 
-    check_loaded(listing, nameservers(cat(UPSTREAM)))
+    check_loaded(listing, nameservers(cat(UPSTREAM)), check_hostnames)
     check_resolver(cat("/etc/resolv.conf"))
 
 
@@ -320,9 +456,12 @@ def _list_ruleset(container: str) -> dict[str, Any]:
     )
 
 
-def check_loaded(listing: dict[str, Any], nameservers: Iterable[str]) -> None:
-    """listing must hold only Pandora's table: base chains that drop by default, and DNS sets
-    holding exactly the (upstream) nameservers."""
+def check_loaded(
+    listing: dict[str, Any], nameservers: Iterable[str], check_hostnames: bool = False
+) -> None:
+    """listing must hold only Pandora's table: base chains that drop by default, DNS sets
+    holding exactly the (upstream) nameservers, and with check_hostnames the relay's nat
+    chain (it loads with its redirects, atomically)."""
     objects = _objects(listing)
     if any(_table_of(o) != ("inet", TABLE) for o in objects):
         raise Error("loading the firewall: the netns has other tables")
@@ -336,6 +475,8 @@ def check_loaded(listing: dict[str, Any], nameservers: Iterable[str]) -> None:
                 f"loading the firewall: chain {name}: "
                 f"hook {chain.get('hook')}, policy {chain.get('policy')}"
             )
+    if check_hostnames:
+        _check_nat_chain(chains.get("nat_output"))
     sets = {b["name"]: b.get("elem", []) for o in objects if (b := o.get("set"))}
     for name, want in zip(("dns_v4", "dns_v6"), _by_version(nameservers), strict=True):
         have = sorted(str(e) for e in sets.get(name, []))
@@ -344,6 +485,16 @@ def check_loaded(listing: dict[str, Any], nameservers: Iterable[str]) -> None:
                 f"loading the firewall: DNS set {name} holds {', '.join(have) or 'nothing'}, "
                 f"{UPSTREAM} has {', '.join(want) or 'nothing'}"
             )
+
+
+def _check_nat_chain(nat: dict[str, Any] | None) -> None:
+    if nat is None:
+        raise Error("loading the firewall: missing chain nat_output")
+    if (nat.get("type"), nat.get("hook")) != ("nat", "output"):
+        raise Error(
+            f"loading the firewall: chain nat_output: "
+            f"type {nat.get('type')}, hook {nat.get('hook')}"
+        )
 
 
 def _objects(listing: dict[str, Any]) -> list[dict[str, Any]]:

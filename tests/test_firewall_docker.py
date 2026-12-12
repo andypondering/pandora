@@ -33,7 +33,8 @@ def make_project(tmp_path) -> Project:
 PROBE_IMAGE = "pandora-test-probe"
 PROBE_DOCKERFILE = """FROM debian:13-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \\
-    netcat-openbsd dnsutils iproute2 nftables && rm -rf /var/lib/apt/lists/*
+    netcat-openbsd dnsutils iproute2 nftables curl ca-certificates openssl \\
+    && rm -rf /var/lib/apt/lists/*
 """
 
 
@@ -57,10 +58,25 @@ def fw_ranges(tmp_path, fw_image):
     yield from started(tmp_path, fw_image, allow, deny)
 
 
-def started(tmp_path, fw_image, allowlist: list[str], denylist: list[str]):
+@pytest.fixture
+def fw_relay(tmp_path, fw_image):
+    """As fw with the hostname check, also allowing githubusercontent.com and cloudflare.com
+    (an HTTPS record upstream)."""
+    allow = ["github.com", "githubusercontent.com", "cloudflare.com"]
+    yield from started(tmp_path, fw_image, allow, ["docs.github.com"], check_hostnames=True)
+
+
+def started(
+    tmp_path,
+    fw_image,
+    allowlist: list[str],
+    denylist: list[str],
+    check_hostnames: bool = False,
+):
     p = make_project(tmp_path)
     entries = firewall.compose(allowlist, [], denylist=denylist)
-    firewall.start(p, entries, fw_image, docker.image_id(fw_image))
+    image_id = docker.image_id(fw_image)
+    firewall.start(p, entries, fw_image, image_id, check_hostnames)
     sh("docker", "run", "-d", "--name", p.container, f"--network=container:{p.firewall}",
        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000",
        PROBE_IMAGE, "sleep", "infinity")  # fmt: skip
@@ -116,16 +132,16 @@ def test_agent_resolves_only_through_the_firewall(fw):
     assert not reaches(fw.container, "1.1.1.1", 53)
 
 
-def allowed_v4(fw) -> set[str]:
+def resolved_v4(fw) -> set[str]:
     listing = json.loads(sh("docker", "exec", fw.firewall, "nft", "-j", "list", "set",
-                            "inet", "pandora", "allowed_v4").stdout)  # fmt: skip
+                            "inet", "pandora", "resolved_v4").stdout)  # fmt: skip
     return {str(e) for o in listing["nftables"] if "set" in o for e in o["set"].get("elem", [])}
 
 
 def test_the_agents_answers_are_allowed(fw):
     # a CDN's rotation: whatever address the agent gets is the one allowed
     answers = set(lookup(fw.container, "github.com").stdout.split())
-    assert answers and answers <= allowed_v4(fw)
+    assert answers and answers <= resolved_v4(fw)
 
 
 def test_allowlisted_range_reachable(fw_ranges):
@@ -212,9 +228,13 @@ def test_plain_docker_start_reloads_the_rules(fw):
     def cat(path: str) -> str:
         return sh("docker", "exec", fw.firewall, "cat", path).stdout
 
-    listing = json.loads(
-        sh("docker", "exec", fw.firewall, "nft", "-j", "list", "ruleset").stdout
-    )
+    for _ in range(50):  # the entrypoint loads the table once dnsmasq and the relay listen
+        listing = json.loads(
+            sh("docker", "exec", fw.firewall, "nft", "-j", "list", "ruleset").stdout
+        )
+        if len(listing["nftables"]) > 1:  # more than the metainfo
+            break
+        time.sleep(0.1)
     # Docker rewrote resolv.conf at this start: the entrypoint saved it and named dnsmasq again
     firewall.check_loaded(listing, firewall.nameservers(cat(firewall.UPSTREAM)))
     firewall.check_resolver(cat("/etc/resolv.conf"))
@@ -233,7 +253,7 @@ def test_firewall_without_its_ruleset_exits(tmp_path, fw_image):
         docker.remove(p.firewall)
 
 
-@pytest.mark.parametrize("process", ["tcpdump", "dnsmasq"])
+@pytest.mark.parametrize("process", ["tcpdump", "dnsmasq", "haproxy"])
 def test_log_reader_or_resolver_death_stops_the_firewall(fw, process):
     kill = f'for p in /proc/[0-9]*; do grep -qx {process} "$p/comm" && kill "${{p#/proc/}}"; done'
     # no pkill in debian slim; the exec dies with the container (137)
@@ -243,3 +263,114 @@ def test_log_reader_or_resolver_death_stops_the_firewall(fw, process):
         "docker", "inspect", "-f", "{{.State.Running}}", fw.firewall
     ).stdout.strip()
     assert state == "false"
+
+
+# The hostname check (the relay). GitHub Pages serves every *.github.io site from the
+# addresses of pages.github.com, which github.com's allowlisting resolves: a co-tenant.
+PAGES_SITE = "octocat.github.io"
+
+
+def address(container: str, name: str) -> str:
+    """name's address, resolved as the agent does: dnsmasq adds it to the resolved sets."""
+    answers = lookup(container, name).stdout.split()  # a CNAME comes first
+    assert answers, f"no address for {name}"
+    return answers[-1]
+
+
+def curl(container: str, *args: str) -> subprocess.CompletedProcess:
+    """curl args in container; stdout: the HTTP status (000 when none)."""
+    return sh("docker", "exec", container, "curl", "-sS", "-m", "10", "-o", "/dev/null",
+              "-w", "%{http_code}", *args, check=False)  # fmt: skip
+
+
+def https_as(container: str, name: str, ip: str) -> subprocess.CompletedProcess:
+    """https://name with the agent choosing ip: TLS server name name, sent to ip."""
+    return curl(container, "--resolve", f"{name}:443:{ip}", f"https://{name}")
+
+
+@pytest.mark.parametrize(
+    "url, want", [("https://github.com", "200"), ("https://api.github.com", "200"),
+                  ("http://github.com", "301")]
+)  # fmt: skip
+def test_relay_passes_allowlisted_names(fw_relay, url, want):
+    assert curl(fw_relay.container, url).stdout == want
+
+
+@pytest.mark.parametrize("name", [PAGES_SITE, "github.com.example.org"])
+def test_relay_refuses_other_server_names_on_an_allowed_address(fw_relay, name):
+    # github.com.example.org: a suffix that ends with github.com but no .github.com
+    ip = address(fw_relay.container, "pages.github.com")
+    assert https_as(fw_relay.container, name, ip).returncode != 0
+
+
+def test_relay_refuses_other_hosts_on_an_allowed_address(fw_relay):
+    ip = address(fw_relay.container, "pages.github.com")
+    r = curl(fw_relay.container, "-H", f"Host: {PAGES_SITE}", f"http://{ip}/")
+    assert r.stdout == "403"
+
+
+def test_relay_dials_the_name_not_the_agents_address(fw_relay):
+    # an allowed address of another domain's CDN: on its own, it serves no github.com
+    ip = address(fw_relay.container, "raw.githubusercontent.com")
+    assert https_as(fw_relay.container, "github.com", ip).stdout == "200"
+
+
+def test_relay_refuses_tls_without_a_server_name(fw_relay):
+    ip = address(fw_relay.container, "github.com")
+    r = sh("docker", "exec", fw_relay.container, "openssl", "s_client", "-connect",
+           f"{ip}:443", "-noservername", input="", check=False)  # fmt: skip
+    assert "BEGIN CERTIFICATE" not in r.stdout
+
+
+def test_relay_refuses_a_carved_subdomain(fw_relay):
+    # dnsmasq answers nothing for it, so the relay's own lookup fails
+    ip = address(fw_relay.container, "github.com")
+    assert https_as(fw_relay.container, "docs.github.com", ip).returncode != 0
+    r = curl(fw_relay.container, "-H", "Host: docs.github.com", f"http://{ip}/")
+    assert r.stdout == "502"
+
+
+def test_relay_refusals_are_logged_with_the_name(fw_relay):
+    ip = address(fw_relay.container, "github.com")
+    https_as(fw_relay.container, PAGES_SITE, ip)
+    curl(fw_relay.container, "-H", "Host: example.github.io", f"http://{ip}/")
+    want = [f"{{{PAGES_SITE}}}", "{example.github.io}"]
+    for _ in range(50):  # HAProxy logs when the connection ends
+        log = sh("docker", "exec", fw_relay.firewall, "cat", firewall.BLOCKED_LOG).stdout
+        lines = [ln for ln in log.splitlines() if ln.startswith("pandora relay: ")]
+        if all(any(w in ln for ln in lines) for w in want):
+            break
+        time.sleep(0.1)
+    assert all(any(w in ln for ln in lines) for w in want), log
+
+
+def test_relay_leaves_other_ports_to_the_address_rules(fw_relay):
+    assert reaches(fw_relay.container, "github.com", 22)
+    assert not reaches(fw_relay.container, OTHER_IP, 443)
+
+
+def test_https_records_are_filtered(fw_relay):
+    # no ECH config: a client sends its server name in clear, for the relay
+    assert lookup(fw_relay.container, "cloudflare.com").stdout.strip()  # A still answers
+    https = sh("docker", "exec", fw_relay.container, "dig", "+short", "+tries=1",
+               "+time=3", "cloudflare.com", "HTTPS", check=False)  # fmt: skip
+    assert https.returncode == 0 and not https.stdout.strip()
+
+
+def udp_443(container: str, ip: str) -> str:
+    """dig's output for a query to ip's UDP 443, as QUIC's first packet goes: an ICMP
+    reject fails fast ("unreachable"), a packet let out times out (nothing answers)."""
+    r = sh("docker", "exec", container, "dig", "+tries=1", "+time=2", "-p", "443",
+           f"@{ip}", "github.com", check=False)  # fmt: skip
+    return r.stdout + r.stderr
+
+
+def test_relay_rejects_quic_to_resolved_addresses(fw_relay):
+    out = udp_443(fw_relay.container, address(fw_relay.container, "github.com"))
+    assert "unreachable" in out
+
+
+def test_without_the_check_quic_and_other_server_names_pass(fw):
+    ip = address(fw.container, "pages.github.com")
+    assert https_as(fw.container, PAGES_SITE, ip).stdout in ("200", "301")
+    assert "unreachable" not in udp_443(fw.container, ip)

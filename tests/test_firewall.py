@@ -121,26 +121,34 @@ def test_ruleset_is_one_inet_table():
 
 
 def test_ruleset_sets_hold_sorted_unique_addresses():
+    # listed addresses go to the interval sets: the resolved sets hold dnsmasq's answers only
     text = ruleset()
-    assert "type ipv4_addr\n\t\telements = { 140.82.121.3, 140.82.121.4 }\n" in text
-    assert "type ipv6_addr\n\t\telements = { 2001:db8::1 }\n" in text
+    assert (
+        "\tset allowed_nets_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n"
+        "\t\telements = { 140.82.121.3, 140.82.121.4 }\n\t}\n"
+    ) in text
+    assert (
+        "\tset allowed_nets_v6 {\n\t\ttype ipv6_addr\n\t\tflags interval\n"
+        "\t\telements = { 2001:db8::1 }\n\t}\n"
+    ) in text
+    assert "\tset resolved_v4 {\n\t\ttype ipv4_addr\n\t}\n" in text
+    assert "\tset resolved_v6 {\n\t\ttype ipv6_addr\n\t}\n" in text
 
 
 def test_ruleset_empty_sets_have_no_elements():
     text = firewall.ruleset([])
     assert "elements" not in text
-    assert "set allowed_v4 {" in text and "set allowed_v6 {" in text
+    assert "set resolved_v4 {" in text and "set resolved_v6 {" in text
 
 
 def test_ruleset_ranges_go_to_their_own_interval_sets():
-    # dnsmasq adds single addresses to allowed_v4/v6: no interval flag there
+    # dnsmasq adds single addresses to resolved_v4/v6: no interval flag there
     text = firewall.ruleset(["10.0.0.0/8", "1.2.3.4", "2001:db8::/32"])
-    assert "\tset allowed_v4 {\n\t\ttype ipv4_addr\n\t\telements = { 1.2.3.4 }\n\t}\n" in text
     assert (
         "\tset allowed_nets_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n"
-        "\t\telements = { 10.0.0.0/8 }\n\t}\n"
+        "\t\telements = { 1.2.3.4, 10.0.0.0/8 }\n\t}\n"
     ) in text
-    assert "\tset allowed_v6 {\n\t\ttype ipv6_addr\n\t}\n" in text
+    assert "\tset resolved_v6 {\n\t\ttype ipv6_addr\n\t}\n" in text
     assert (
         "\tset allowed_nets_v6 {\n\t\ttype ipv6_addr\n\t\tflags interval\n"
         "\t\telements = { 2001:db8::/32 }\n\t}\n"
@@ -159,7 +167,7 @@ def test_ruleset_port_entries_go_to_their_own_sets():
         "\tset allowed_ports_v6 {\n\t\ttype ipv6_addr . inet_service\n\t\tflags interval\n"
         "\t\telements = { 2001:db8::1 . 11434 }\n\t}\n"
     ) in text
-    assert "\tset allowed_v4 {\n\t\ttype ipv4_addr\n\t}\n" in text  # no port-less entry
+    assert "\tset allowed_nets_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t}\n" in text
 
 
 def test_ruleset_denied_addresses_and_ranges_in_interval_sets():
@@ -186,28 +194,76 @@ def output_rules(text: str) -> list[str]:
     return [line.strip() for line in body.splitlines()]
 
 
+REJECT = "reject with icmpx type admin-prohibited"
+DNS_AND_DENIED = [
+    "ct state established,related accept",
+    # upstream DNS for the firewall's dnsmasq (root) only: the agent resolves through it
+    "meta skuid 0 ip daddr @dns_v4 udp dport 53 accept",
+    "meta skuid 0 ip daddr @dns_v4 tcp dport 53 accept",
+    "meta skuid 0 ip6 daddr @dns_v6 udp dport 53 accept",
+    "meta skuid 0 ip6 daddr @dns_v6 tcp dport 53 accept",
+    # denied before the allowed sets: deny wins, also over dnsmasq's answers
+    f"ip daddr @denied_v4 {REJECT}",
+    f"ip6 daddr @denied_v6 {REJECT}",
+    # listed entries before the resolved sets: a listed address wins over the hostname check
+    "ip daddr @allowed_nets_v4 accept",
+    "ip6 daddr @allowed_nets_v6 accept",
+    "meta l4proto { tcp, udp } ip daddr . th dport @allowed_ports_v4 accept",
+    "meta l4proto { tcp, udp } ip6 daddr . th dport @allowed_ports_v6 accept",
+]
+LOG_AND_REJECT = [f'log group {firewall.LOG_GROUP} prefix "pandora blocked: "', REJECT]
+
+
 def test_ruleset_output_chain_order():
-    reject = "reject with icmpx type admin-prohibited"
     assert output_rules(ruleset()) == [
         "type filter hook output priority filter; policy drop;",
         'oif "lo" accept',
-        "ct state established,related accept",
-        # upstream DNS for the firewall's dnsmasq (root) only: the agent resolves through it
-        "meta skuid 0 ip daddr @dns_v4 udp dport 53 accept",
-        "meta skuid 0 ip daddr @dns_v4 tcp dport 53 accept",
-        "meta skuid 0 ip6 daddr @dns_v6 udp dport 53 accept",
-        "meta skuid 0 ip6 daddr @dns_v6 tcp dport 53 accept",
-        # denied before the allowed sets: deny wins, also over dnsmasq's answers
-        f"ip daddr @denied_v4 {reject}",
-        f"ip6 daddr @denied_v6 {reject}",
-        "ip daddr @allowed_v4 accept",
-        "ip6 daddr @allowed_v6 accept",
-        "ip daddr @allowed_nets_v4 accept",
-        "ip6 daddr @allowed_nets_v6 accept",
-        "meta l4proto { tcp, udp } ip daddr . th dport @allowed_ports_v4 accept",
-        "meta l4proto { tcp, udp } ip6 daddr . th dport @allowed_ports_v6 accept",
-        f'log group {firewall.LOG_GROUP} prefix "pandora blocked: "',
-        reject,
+        *DNS_AND_DENIED,
+        "ip daddr @resolved_v4 accept",
+        "ip6 daddr @resolved_v6 accept",
+        *LOG_AND_REJECT,
+    ]
+
+
+def test_ruleset_without_the_hostname_check_has_no_nat_chain():
+    assert "nat" not in ruleset()
+
+
+def test_ruleset_hostname_check_output_chain_order():
+    text = firewall.ruleset(["1.2.3.4"], check_hostnames=True)
+    assert output_rules(text) == [
+        "type filter hook output priority filter; policy drop;",
+        'oif "lo" accept',
+        # redirected to the relay: oif is still the original route's device, not lo
+        "ct status dnat ip daddr 127.0.0.1 tcp dport { 15080, 15443 } accept",
+        "ct status dnat ip6 daddr ::1 tcp dport { 15080, 15443 } accept",
+        *DNS_AND_DENIED,
+        # QUIC: no name to check
+        f"ip daddr @resolved_v4 udp dport 443 {REJECT}",
+        f"ip6 daddr @resolved_v6 udp dport 443 {REJECT}",
+        "ip daddr @resolved_v4 accept",
+        "ip6 daddr @resolved_v6 accept",
+        *LOG_AND_REJECT,
+    ]
+
+
+def test_ruleset_hostname_check_redirects_resolved_web_traffic_to_the_relay():
+    text = firewall.ruleset(["1.2.3.4"], check_hostnames=True)
+    body = text.split("chain nat_output {\n", 1)[1].split("\t}\n", 1)[0]
+    assert [line.strip() for line in body.splitlines()] == [
+        "type nat hook output priority dstnat; policy accept;",
+        "meta skuid 0 return",  # dnsmasq and the relay go out as themselves
+        # denied and listed entries: not checked by name (rejected / allowed by address)
+        "ip daddr @denied_v4 return",
+        "ip6 daddr @denied_v6 return",
+        "ip daddr @allowed_nets_v4 return",
+        "ip6 daddr @allowed_nets_v6 return",
+        "meta l4proto tcp ip daddr . th dport @allowed_ports_v4 return",
+        "meta l4proto tcp ip6 daddr . th dport @allowed_ports_v6 return",
+        "ip daddr @resolved_v4 tcp dport 443 redirect to :15443",
+        "ip daddr @resolved_v4 tcp dport 80 redirect to :15080",
+        "ip6 daddr @resolved_v6 tcp dport 443 redirect to :15443",
+        "ip6 daddr @resolved_v6 tcp dport 80 redirect to :15080",
     ]
 
 
@@ -282,6 +338,22 @@ def test_loaded_accepts_nameservers_of_one_family():
     firewall.check_loaded(listing(*pandora_table(dns=(["10.2.0.1"], []))), NS[:1])
 
 
+NAT = {"chain": {"family": "inet", "table": "pandora", "name": "nat_output", "handle": 2,
+                 "type": "nat", "hook": "output", "prio": -100, "policy": "accept"}}  # fmt: skip
+
+
+def test_loaded_with_the_hostname_check_needs_its_nat_chain():
+    firewall.check_loaded(listing(*pandora_table(), NAT), NS, check_hostnames=True)
+    with pytest.raises(Error, match="missing chain nat_output"):
+        firewall.check_loaded(listing(*pandora_table()), NS, check_hostnames=True)
+
+
+def test_loaded_refuses_a_nat_chain_that_is_not_nat():
+    chain = {"chain": NAT["chain"] | {"type": "filter"}}
+    with pytest.raises(Error, match="chain nat_output: type filter, hook output"):
+        firewall.check_loaded(listing(*pandora_table(), chain), NS, check_hostnames=True)
+
+
 def test_loaded_refuses_other_tables():
     with pytest.raises(Error, match="other tables"):
         firewall.check_loaded(listing(*OTHER, *pandora_table()), NS)
@@ -328,8 +400,10 @@ def test_dnsmasq_conf_forwards_and_adds_only_allowlisted_domains():
         "group",
         "pid-file",
         "log-facility=-",
-        "nftset=/github.com/4#inet#pandora#allowed_v4,6#inet#pandora#allowed_v6",
-        "nftset=/pypi.org/4#inet#pandora#allowed_v4,6#inet#pandora#allowed_v6",
+        # no HTTPS/SVCB answers: clients get no ECH config and send a cleartext SNI
+        "filter-rr=HTTPS,SVCB",
+        "nftset=/github.com/4#inet#pandora#resolved_v4,6#inet#pandora#resolved_v6",
+        "nftset=/pypi.org/4#inet#pandora#resolved_v4,6#inet#pandora#resolved_v6",
     ]
 
 
@@ -337,7 +411,7 @@ def test_dnsmasq_conf_gives_carve_outs_no_answer():
     # local= beats the allowed parent's server= line: the more specific domain wins
     conf = firewall.dnsmasq_conf(["github.com"], ["docs.github.com"])
     assert conf.endswith(
-        "nftset=/github.com/4#inet#pandora#allowed_v4,6#inet#pandora#allowed_v6\n"
+        "nftset=/github.com/4#inet#pandora#resolved_v4,6#inet#pandora#resolved_v6\n"
         "local=/docs.github.com/\n"
     )
 
@@ -345,6 +419,78 @@ def test_dnsmasq_conf_gives_carve_outs_no_answer():
 def test_dnsmasq_conf_without_domains_answers_nothing():
     conf = firewall.dnsmasq_conf([])
     assert "no-resolv\n" in conf and "nftset=" not in conf
+
+
+# the relay: HAProxy checks each 80/443 connection's name and dials it itself
+
+
+def test_relay_conf_allows_each_domain_and_its_subdomains():
+    conf = firewall.relay_conf(["github.com", "pypi.org"])
+    for fetch in ("req.ssl_sni,lower", "hdr(host),host_only,lower"):
+        assert f"  acl allowed {fetch} -m str github.com pypi.org\n" in conf
+        # .github.com: a suffix after a dot, so github.com.evil.org does not match
+        assert f"  acl allowed {fetch} -m end .github.com .pypi.org\n" in conf
+
+
+def test_relay_conf_without_domains_allows_nothing():
+    conf = firewall.relay_conf([])
+    assert conf.count("  acl allowed always_false\n") == 2
+    assert "-m str" not in conf and "-m end" not in conf
+
+
+def test_relay_conf_refuses_tls_without_a_name_and_names_not_allowed():
+    conf = firewall.relay_conf(["github.com"])
+    tls = conf.split("frontend tls\n", 1)[1].split("\nbackend", 1)[0]
+    assert "  tcp-request content reject unless { req.ssl_hello_type 1 }\n" in tls
+    assert "  tcp-request content reject unless allowed\n" in tls
+    http = conf.split("frontend http\n", 1)[1].split("\nbackend", 1)[0]
+    assert "  http-request deny deny_status 403 unless allowed\n" in http
+
+
+def test_relay_conf_dials_the_name_through_dnsmasq_not_the_agents_address():
+    conf = firewall.relay_conf(["github.com"])
+    assert "  nameserver dnsmasq 127.0.0.1:53\n" in conf
+    assert "  tcp-request content do-resolve(txn.dst,dnsmasq,ipv4) req.ssl_sni,lower\n" in conf
+    assert "  tcp-request content set-dst var(txn.dst)\n" in conf
+    assert "  http-request do-resolve(txn.dst,dnsmasq,ipv4) hdr(host),host_only,lower\n" in conf
+    assert "  http-request set-dst var(txn.dst)\n" in conf
+    # no answer (a name dnsmasq refuses, such as a carved-out one): refused
+    assert "  tcp-request content reject unless { var(txn.dst) -m found }\n" in conf
+    assert "  http-request deny deny_status 502 unless { var(txn.dst) -m found }\n" in conf
+    # 0.0.0.0: the address set-dst gave
+    assert "  server out 0.0.0.0:443\n" in conf and "  server out 0.0.0.0:80\n" in conf
+
+
+def test_relay_conf_listens_on_v6_loopback_only_when_the_netns_has_one():
+    conf = firewall.relay_conf(["github.com"])
+    for port in (firewall.RELAY_TLS_PORT, firewall.RELAY_HTTP_PORT):
+        assert (
+            f"  bind 127.0.0.1:{port}\n"
+            f".if defined({firewall.RELAY_V6_VAR})\n"
+            f"  bind [::1]:{port}\n"
+            ".endif\n"
+        ) in conf
+
+
+def test_relay_conf_logs_only_what_it_refuses_or_fails():
+    assert "  option dontlog-normal\n" in firewall.relay_conf([])
+
+
+def test_relay_conf_logs_the_name_it_refuses():
+    conf = firewall.relay_conf(["github.com"])
+    tls = conf.split("frontend tls\n", 1)[1].split("\nbackend", 1)[0]
+    # saved before any refusal, then at the end of tcplog's own format
+    name = "  tcp-request content set-var(sess.name) req.ssl_sni,lower\n"
+    assert tls.index(name) < tls.index("reject unless allowed")
+    assert ' %sq/%bq {%[var(sess.name)]}"\n' in tls and "option tcplog" not in tls
+    http = conf.split("frontend http\n", 1)[1].split("\nbackend", 1)[0]
+    assert "  capture request header Host len 255\n" in http  # httplog shows it in {}
+
+
+@pytest.mark.parametrize("domain", ["a/b.com", "a.com\n  acl x always_true", "#", ""])
+def test_relay_conf_refuses_what_is_not_a_domain(domain):
+    with pytest.raises(Error, match="not a domain name"):
+        firewall.relay_conf([domain])
 
 
 @pytest.mark.parametrize("domain", ["a/b.com", "a.com\nserver=/#/1.1.1.1", "#", ""])
@@ -424,13 +570,18 @@ def test_entrypoint_loads_the_copied_ruleset_then_logs_its_log_group():
     assert firewall.SERVERS in script
     assert f"nflog:{firewall.LOG_GROUP}" in script
     assert firewall.BLOCKED_LOG in script
+    assert "haproxy" in (d / "Dockerfile").read_text()
+    assert firewall.RELAY_CONF in script and firewall.RELAY_V6_VAR in script
+    for port in (firewall.RELAY_TLS_PORT, firewall.RELAY_HTTP_PORT):
+        assert f"tcp {port} 0A" in script  # waits for the relay's listeners
 
 
 class FakeDocker:
     """Stands in for pandora.docker: records calls; once started, nft lists our table."""
 
-    def __init__(self, monkeypatch, exits: bool = False):
+    def __init__(self, monkeypatch, exits: bool = False, nat: bool = False):
         self.calls: list[str] = []
+        self.nat = nat  # the loaded table has the hostname check's nat chain
         self.started = False
         self.exits = exits  # the entrypoint fails: the container is not running
         for name in ("run", "exec_in", "remove", "inspect_container", "logs"):
@@ -454,7 +605,8 @@ class FakeDocker:
         assert user == "root" and self.started
         self.calls.append("exec " + " ".join(argv))
         if argv == ["nft", "-j", "list", "ruleset"]:
-            return json.dumps(listing(*pandora_table(dns=(["10.2.0.1"], []))))
+            table = pandora_table(dns=(["10.2.0.1"], []))
+            return json.dumps(listing(*table, *([NAT] if self.nat else [])))
         if argv == ["cat", firewall.UPSTREAM]:
             return "nameserver 10.2.0.1\n"
         if argv == ["cat", "/etc/resolv.conf"]:
@@ -479,18 +631,35 @@ def test_start_creates_copies_the_rules_and_resolver_config_in_starts_and_checks
     firewall.start(p, allowlist, "pandora-fw:1", "sha256:1")
     rules = p.state_dir / "firewall.nft"
     conf = p.state_dir / "dnsmasq.conf"
+    relay = p.state_dir / "haproxy.cfg"
     # no lookups on the host: the address entries go in the ruleset, domains to dnsmasq
     assert rules.read_text() == firewall.ruleset(["1.2.3.4", "10.0.0.0/8"], ["5.6.7.8"])
     assert conf.read_text() == firewall.dnsmasq_conf(
         ["api.github.com"], ["x.api.github.com"]
     )
+    # the relay runs with the check off too: only the ruleset's redirects differ
+    assert relay.read_text() == firewall.relay_conf(["api.github.com"])
     assert fake.calls == [
         " ".join(firewall.create_argv(p, "pandora-fw:1", "sha256:1", allowlist)),
         f"docker cp {rules} {p.firewall}:{firewall.RULES}",
         f"docker cp {conf} {p.firewall}:{firewall.DNSMASQ_CONF}",
+        f"docker cp {relay} {p.firewall}:{firewall.RELAY_CONF}",
         f"docker start {p.firewall}",
         *CHECKS,
     ]
+
+
+def test_start_with_the_hostname_check_loads_and_checks_the_redirects(
+    monkeypatch, tmp_path
+):
+    p = project_in(tmp_path)
+    FakeDocker(monkeypatch, nat=True)
+    firewall.start(p, ["github.com"], "pandora-fw:1", "sha256:1", check_hostnames=True)
+    rules = (p.state_dir / "firewall.nft").read_text()
+    assert rules == firewall.ruleset([], [], check_hostnames=True)
+    FakeDocker(monkeypatch)  # loads without the nat chain: refused, removed
+    with pytest.raises(Error, match="missing chain nat_output"):
+        firewall.start(p, ["github.com"], "pandora-fw:1", "sha256:1", check_hostnames=True)
 
 
 def test_start_checks_the_domains_before_creating_the_container(monkeypatch, tmp_path):
