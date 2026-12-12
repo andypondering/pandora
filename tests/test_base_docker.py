@@ -4,6 +4,7 @@ Docker tests are slow: `uv run pytest -m docker` to run these.
 """
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -74,14 +75,20 @@ def with_claude(base):
 
 
 @pytest.fixture(scope="session")
-def with_codex(base):
+def with_codex(base, tmp_path_factory):
     """The base image plus codex: `latest` (bare), then pinned to CODEX_PINNED (the last
-    install wins); removed after."""
+    install wins; its release metadata from FAKE_CURL); removed after."""
     tag = f"pandora-test-{base.replace(':', '-')}-codex"
+    ctx = tmp_path_factory.mktemp("codex")
+    (ctx / "fake.sh").write_text(FAKE_CURL)
+    (ctx / "Dockerfile").write_text(
+        f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
+        "RUN pandora-install-agent codex && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{CODEX_PINNED}' "
+        "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
+    )
     subprocess.run(
-        ["docker", "build", "-q", "-t", tag, "-"],
-        input=f"FROM {base}\n"
-        f"RUN pandora-install-agent codex && pandora-install-agent codex:{CODEX_PINNED}\n",
+        ["docker", "build", "-q", "-t", tag, str(ctx)],
         check=True, capture_output=True, text=True,
     )  # fmt: skip
     yield tag
@@ -99,14 +106,33 @@ def stable() -> str:
 
 
 CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
-# A curl ahead of the real one: TAMPER=manifest edits claude's downloaded manifest (its
-# signature no longer matches), TAMPER=binary serves a fake claude binary (not its checksum);
-# for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake package,
+# codex's release metadata from GitHub's API, trimmed to what install.sh reads: tests other
+# than the `latest` install spare the API's rate limit (60 calls an hour per IP)
+CODEX_RELEASES = Path(__file__).parent / "data" / "codex-releases"
+
+
+def releases_script() -> str:
+    """Shell writing the CODEX_RELEASES files to /tmp/releases, for the fake curl."""
+    files = [
+        f"cat > /tmp/releases/{p.name} <<'JSON'\n{p.read_text()}JSON\n"
+        for p in sorted(CODEX_RELEASES.glob("*.json"))
+    ]
+    return "mkdir -p /tmp/releases\n" + "".join(files)
+
+
+# A curl ahead of the real one: codex's API calls for a tagged release get /tmp/releases'
+# copy (404 when none), and TAMPER=ratelimit a refusal. TAMPER=manifest edits claude's
+# downloaded manifest (its signature no longer matches), TAMPER=binary serves a fake claude
+# binary (not its checksum); for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake package,
 # TAMPER=signature serves the signature of another release's package (another signer tag too).
-FAKE_CURL = r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
+FAKE_CURL = releases_script() + r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
 #!/bin/bash
 out=$3 url=$4
 case "$TAMPER:$url" in
+ratelimit:https://api.github.com/*) echo '{"message":"API rate limit exceeded"}' > "$out"; printf 403 ;;
+*:https://api.github.com/repos/openai/codex/releases/tags/rust-v*)
+  f=/tmp/releases/${url##*/rust-v}.json
+  if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
 manifest:*/manifest.json) /usr/bin/curl "$@" && sed -i 's/"buildDate"/"buildDatE"/' "$out" ;;
 binary:*/claude) echo fake > "$out" ;;
 sums:*/codex-package_SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
@@ -347,7 +373,7 @@ chmod +x /tmp/bin/cosign
 
 
 def test_codex_checks_the_exact_signer_and_keeps_a_cosign_on_path(base):
-    script = FAKE_COSIGN + (
+    script = FAKE_CURL + FAKE_COSIGN + (
         f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{CODEX_PINNED} >&2\n"
         "cat /tmp/cosign.args; PATH=/tmp/bin:$PATH command -v cosign\n"
     )
@@ -363,16 +389,29 @@ def test_codex_checks_the_exact_signer_and_keeps_a_cosign_on_path(base):
     assert path == "/tmp/bin/cosign"
 
 
+def codex_with_fake_curl(
+    base: str, spec: str, tamper: str = ""
+) -> subprocess.CompletedProcess:
+    script = FAKE_CURL + f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}\n"
+    return run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
+
+
 def test_codex_refuses_a_release_with_no_signature(base):
-    r = run(base, "pandora-install-agent", "codex:0.154.0")
+    r = codex_with_fake_curl(base, "codex:0.154.0")
     assert r.returncode != 0
     assert "codex: no signature for 0.154.0 (signed from 0.155.0)" in r.stderr
 
 
 def test_codex_refuses_a_missing_release(base):
-    r = run(base, "pandora-install-agent", "codex:0.0.1")
+    r = codex_with_fake_curl(base, "codex:0.0.1")
     assert r.returncode != 0
     assert "codex: no release 0.0.1" in r.stderr
+
+
+def test_codex_tells_a_refusal_from_a_missing_release(base):
+    r = codex_with_fake_curl(base, f"codex:{CODEX_PINNED}", tamper="ratelimit")
+    assert r.returncode != 0
+    assert "codex: GitHub's API refused (HTTP 403), likely its rate limit" in r.stderr
 
 
 @pytest.mark.parametrize(

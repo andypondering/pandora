@@ -1,0 +1,25 @@
+{
+  "tag_name": "rust-v0.176.1",
+  "assets": [
+    {
+      "name": "codex-package-aarch64-unknown-linux-musl.tar.gz",
+      "digest": "sha256:9ba832cf32ebe8145b8371b65bd36cc318bcffba3dd1bdf478dc3759e7cd3620"
+    },
+    {
+      "name": "codex-package-aarch64-unknown-linux-musl.tar.gz.sigstore",
+      "digest": "sha256:04fd5ec87165ca764aea84c75576eec7b53b8cf73cc05d1cf47a4f8b84db420f"
+    },
+    {
+      "name": "codex-package-x86_64-unknown-linux-musl.tar.gz",
+      "digest": "sha256:d21bb9b84f0a9b2ce189002c5b7290b9539141b8932c62ed0a5ff13b8a064989"
+    },
+    {
+      "name": "codex-package-x86_64-unknown-linux-musl.tar.gz.sigstore",
+      "digest": "sha256:002f8a11e57d47d9c6d0d7d59b008e82f1b25d057cd242c1de18468f0b5b337a"
+    },
+    {
+      "name": "codex-package_SHA256SUMS",
+      "digest": "sha256:18571098f0fb707d32d54b7d3abb04aa9c567581dd251f39707fc80b129a9399"
+    }
+  ]
+}
