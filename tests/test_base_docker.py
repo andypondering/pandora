@@ -101,7 +101,8 @@ def stable() -> str:
 CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
 # A curl ahead of the real one: TAMPER=manifest edits claude's downloaded manifest (its
 # signature no longer matches), TAMPER=binary serves a fake claude binary (not its checksum);
-# for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake package.
+# for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake package,
+# TAMPER=signature serves the signature of another release's package (another signer tag too).
 FAKE_CURL = r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
 #!/bin/bash
 out=$3 url=$4
@@ -109,7 +110,8 @@ case "$TAMPER:$url" in
 manifest:*/manifest.json) /usr/bin/curl "$@" && sed -i 's/"buildDate"/"buildDatE"/' "$out" ;;
 binary:*/claude) echo fake > "$out" ;;
 sums:*/codex-package_SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
-package:*/codex-package-*) echo fake > "$out" ;;
+package:*/codex-package-*.tar.gz) echo fake > "$out" ;;
+signature:*.sigstore) exec /usr/bin/curl -fsSL -o "$out" "$(sed 's#/rust-v[^/]*/#/rust-v0.175.0/#' <<< "$url")" ;;
 *) exec /usr/bin/curl "$@" ;;
 esac
 EOF
@@ -330,6 +332,41 @@ def test_codex_installed(with_codex):
     assert out(with_codex, "ls", "-A", "/etc/codex") == ""
     assert out(with_codex, "cat", "/etc/pandora/agents") == "codex"
     assert out(with_codex, "stat", "-c", "%U", "/home/agent/.codex") == "agent"
+    # cosign checked the signature at build and left nothing behind
+    gone = "! command -v cosign && [ ! -e /root/.sigstore ] && echo gone"
+    assert out(with_codex, "bash", "-c", gone) == "gone"
+
+
+# A cosign already on PATH, which install.sh uses and keeps: it records its args.
+FAKE_COSIGN = r"""mkdir -p /tmp/bin && cat > /tmp/bin/cosign <<'EOF'
+#!/bin/bash
+printf '%s\n' "$@" > /tmp/cosign.args
+EOF
+chmod +x /tmp/bin/cosign
+"""
+
+
+def test_codex_checks_the_exact_signer_and_keeps_a_cosign_on_path(base):
+    script = FAKE_COSIGN + (
+        f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{CODEX_PINNED} >&2\n"
+        "cat /tmp/cosign.args; PATH=/tmp/bin:$PATH command -v cosign\n"
+    )
+    *args, path = out(base, "bash", "-c", script).splitlines()
+    workflow = "https://github.com/openai/codex/.github/workflows/rust-release.yml"
+    assert args[:2] == ["verify-blob", "--bundle"]
+    assert args[2].endswith("/codex-package.tar.gz.sigstore")
+    assert args[3:] == [
+        "--certificate-identity", f"{workflow}@refs/tags/rust-v{CODEX_PINNED}",
+        "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
+        args[2].removesuffix(".sigstore"),
+    ]  # fmt: skip
+    assert path == "/tmp/bin/cosign"
+
+
+def test_codex_refuses_a_release_with_no_signature(base):
+    r = run(base, "pandora-install-agent", "codex:0.154.0")
+    assert r.returncode != 0
+    assert "codex: no signature for 0.154.0 (signed from 0.155.0)" in r.stderr
 
 
 def test_codex_refuses_a_missing_release(base):
@@ -343,6 +380,7 @@ def test_codex_refuses_a_missing_release(base):
     [
         ("sums", "checksum mismatch for the 0.176.1 checksum list"),
         ("package", "checksum mismatch for 0.176.1"),
+        ("signature", "signature check failed for 0.176.1"),
     ],
 )
 def test_codex_refuses_a_tampered_download(base, tamper, message):

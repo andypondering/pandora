@@ -15,7 +15,7 @@ RUN pandora-install-agent codex:latest
 | Line | Installs |
 |---|---|
 | `pandora-install-agent codex:latest` | the latest release |
-| `pandora-install-agent codex:0.177.3` | that release; older releases stay available |
+| `pandora-install-agent codex:0.177.3` | that release, from 0.155.0 (the first signed one) |
 | `pandora-install-agent codex` | the latest release |
 
 The install takes the release's package from GitHub, as OpenAI's installer does, and checks
@@ -25,8 +25,12 @@ per-user install: the package goes to `/usr/local/lib/codex`, linked as
 `/usr/local/bin/codex`, root-owned and outside `$HOME`, so neither the agent nor a home
 volume can replace it. The builds are static (musl), so any base image runs them.
 
-The release packages also carry a cosign signature, which Pandora does not check yet: it
-would need `cosign` in the image. OpenAI's installer doesn't check it either.
+The install also checks the package's cosign signature, which OpenAI's installer doesn't: it
+must come from codex's release workflow (`.github/workflows/rust-release.yml`) for that
+release's tag. Releases before 0.155.0 carry no signature, so the build refuses them. `cosign`
+is needed only for the check: if the image has none, the install adds the distro's package
+(apt or pacman) and removes it in the same step, so the image gains nothing. On another
+distro, install `cosign` in `.pandora/Dockerfile` before the install line.
 
 ## Signing in
 
