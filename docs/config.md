@@ -204,6 +204,19 @@ git.email = "you@example.com"
 Pandora writes only these two values to a gitconfig in its state dir, mounted read-only at
 `/home/agent/.gitconfig`. Nothing else of your git config reaches the container.
 
+For more git config in the container (`merge.conflictstyle`, signing, a credential helper),
+keep a file of your own and link it to `~/.config/git/config`, which git reads besides
+`~/.gitconfig`:
+
+```toml
+mounts = ["type=bind,src=~/.config/pandora/agent-git,dst=/opt/agent-git,readonly"]
+links = ["/opt/agent-git/config:~/.config/git/config"]
+```
+
+Mount the directory, not the file: a single-file mount keeps the file it saw at create, and
+editors that save by replacing the file never reach the running container. Signing and push recipes:
+[git.md](git.md#signing-and-pushing).
+
 ### Agent settings
 
 Keys in the agent's table, after every top-level key:

@@ -16,6 +16,13 @@ git merge pandora/main               # or cherry-pick, rebase, ...
 git pull pandora feature-x           # fetch and merge one branch
 ```
 
+**Sign the agent's work**, after review, on your host: the agent holds no key by default.
+
+```sh
+git rebase -S main                   # on your branch of the agent's work: signs each commit
+git merge -S pandora/main            # or sign only the merge commit
+```
+
 **Send updates.**
 
 ```sh
@@ -192,6 +199,92 @@ Set it per repo, not globally: with it on, any repo's `.gitmodules` can name a `
 URL, and a submodule update fetches from one of your Pandora clones. The helper's key check
 keeps it to the current repo's own clone.
 
+## Signing and pushing
+
+By default the container holds no signing key and no credentials for your git hosts: the
+agent's commits arrive unsigned, and its pushes reach only your repo. Sign after review
+(quick ref above). Each setup below hands the agent more, and only you can weigh it against
+the convenience ([security.md](security.md#choose-what-you-hand-the-agent)). The git keys go
+in your own git config file ([config.md](config.md#gitname-gitemail)).
+
+**A key only for the agent.** Create a key without a passphrase (nothing in the container can
+ask for one), register it on your git host as a signing key, yours or a bot account's, and
+mount its directory read-only:
+
+```toml
+mounts = ["type=bind,src=~/.config/pandora/agent-key,dst=/opt/agent-key,readonly"]
+```
+
+```ini
+[gpg]
+	format = ssh
+[user]
+	signingkey = /opt/agent-key/id_ed25519
+[commit]
+	gpgSign = true
+```
+
+The agent can sign anything with this key, and nothing with yours.
+
+**Your SSH agent.**
+
+```toml
+mounts = ["type=bind,src=$SSH_AUTH_SOCK,dst=/run/ssh-agent.sock"]
+env = ["SSH_AUTH_SOCK=/run/ssh-agent.sock"]
+```
+
+```ini
+[gpg]
+	format = ssh
+[user]
+	signingkey = key::ssh-ed25519 AAAA... you@example.com
+[commit]
+	gpgSign = true
+```
+
+`user.signingkey` is your public key, as `ssh-add -L` prints it. The agent can sign anything
+as you, and log in as you to any SSH server its firewall allows: with `github.com` on the
+allowlist, that is a push to every repo your key can push to. Your socket's path changes with
+each login; `up` then sees a changed mount and asks to recreate the agent.
+
+**Your gpg-agent.** Mount its extra socket (`gpgconf --list-dirs agent-extra-socket` on your
+host), which gpg-agent restricts for forwarding, and link it where the container's gpg looks:
+
+```toml
+mounts = ["type=bind,src=/run/user/1000/gnupg/S.gpg-agent.extra,dst=/run/gpg-agent.sock"]
+links = ["/run/gpg-agent.sock:~/.gnupg/S.gpg-agent"]
+```
+
+```ini
+[user]
+	signingkey = <your key ID>
+[commit]
+	gpgSign = true
+```
+
+The container's keyring also needs your public key: `gpg --import` it in the container, again
+after each recreate. gpg then warns about `~/.gnupg`'s permissions (`links` makes it 755),
+the extra socket's refused commands and the key's trust: harmless, the commit is signed. The
+agent can sign anything as any key in your gpg-agent.
+
+**A token for your git host** (push to GitHub, `gh pr create`). Hand it over in `env` or
+`env_file`, and tell git to use it for HTTPS:
+
+```toml
+env = ["GH_TOKEN"]
+```
+
+```ini
+[credential "https://github.com"]
+	helper = "!f() { echo username=x-access-token; echo \"password=$GH_TOKEN\"; }; f"
+```
+
+Or run `gh auth setup-git` in the container when your project's image has `gh`. Use a
+fine-grained token for this one repo, with only the permissions the agent needs (contents
+and pull requests): the agent can do whatever the token allows, from anywhere its firewall
+allows. The agent's own `origin` stays your repo; it pushes to GitHub through a remote it
+adds.
+
 ## Alternatives' solutions
 
 Full comparison of the projects surveyed: [alternatives.md](alternatives.md).
@@ -201,4 +294,6 @@ Full comparison of the projects surveyed: [alternatives.md](alternatives.md).
 | Docker Sandboxes (`sbx`), direct mode | Read-write mount of the working tree, `.git/` included. The docs advise checking `.git/hooks` by hand. |
 | Docker Sandboxes (`sbx`), clone mode | The host repo mounted read-only; the agent works in its own clone in the VM. The host gets a `sandbox-<name>` remote whose `uploadpack` runs inside the VM. |
 | Anthropic `sandbox-runtime` | Write denies on `.git/hooks` and `.git/config`. On Linux, `config.worktree` and `info/attributes` stay writable. |
+| VS Code Dev Containers | Forwards your SSH agent, gpg-agent and git credential helper by default: signing and pushing work as on the host. |
+| GitHub Codespaces | Off by default: GitHub signs commits on its servers for repositories you trust; a scoped token for the repo. |
 | nax, AI-Wrapper, squads-cli | Read-only mounts or write denies on more git paths, checks of redirect files before host git runs, hardened host git calls. Each documents residual gaps. |
