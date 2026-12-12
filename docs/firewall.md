@@ -200,8 +200,11 @@ redirects and the QUIC reject; the relay still runs, unused.
    relay's nat chain when the label says so, and `resolv.conf` naming only dnsmasq. Any
    mismatch stops the firewall, and no agent starts.
 
-Rules added later in other tables can only restrict traffic (a drop is final across base
-chains). Only the firewall holds `NET_ADMIN`.
+Pandora checks the ruleset only when the firewall starts. A table added later can loosen
+the rules, not only tighten them: a nat chain that runs before Pandora's, for one, can
+keep connections from reaching the relay, which skips the hostname check. Only the firewall holds
+`NET_ADMIN`, so only the firewall, or a root shell from `pandora exec --privileged`
+([dev-env.md](dev-env.md)), can add one.
 
 ### Failing closed
 
