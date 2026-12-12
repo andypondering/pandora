@@ -15,13 +15,42 @@ Three TOML files, merged in this order:
 - The machine config's dir is `$PANDORA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/pandora`, else
   `~/.config/pandora`.
 - Pandora reads `.pandora/` from your **main worktree**, whichever worktree you run it in,
-  never from the agent's clone.
+  never from the agent's clone. With `-W`, it reads the current worktree's instead
+  ([below](#try-a-config-change-in-a-worktree)).
 - Unknown keys are refused, naming the file.
 - Top-level keys are written in full, as TOML dotted keys: `firewall.allowlist = [...]`.
   Each agent's settings go in its own table, `[claude]`, after them: a key below a header
   belongs to that table. The files `pandora init` writes end with every agent's header,
   uncommented, its keys commented out under it. One file can't use both `[claude]` and
   `claude.args = ...`.
+
+## Try a config change in a worktree
+
+```sh
+cd ../myproject-fw-test              # a linked worktree, on the branch with the change
+pandora -W up                        # containers from this worktree's .pandora/
+pandora -W claude                    # -W on each command that reads config
+cd ../myproject && pandora up        # back: the main worktree's config
+```
+
+`-W` (`--worktree`) reads every `.pandora/` file from the worktree you run Pandora in, and
+resolves relative paths in them from it, `log.dir` included. The project stays the same:
+one set of containers, one clone, the same sign-ins. Its local file is that worktree's:
+copy yours there if you need it. `init -W` writes missing files into its `.pandora/`; a
+missing clone is seeded from its checked-out branch. On the main worktree `-W` changes
+nothing.
+
+Containers created with `-W` carry the label `pandora.worktree=<path>`, shown by `up`,
+`ls` and `config`. A command whose config differs from the containers' says so and
+suggests the other form:
+
+- `pandora AGENT` and `fw reload` ask whether to go on (`--force` before the command
+  answers yes: `pandora -W --force claude`);
+- `up` adds the hint to its change question: the label is part of the change;
+- `build` and `config` say it in a line.
+
+Use it to test a change to the allowlist or the `Dockerfile` on a branch, yours or the
+agent's, before merging it: [security.md](security.md#review-pandora-changes).
 
 ## Team and local files
 

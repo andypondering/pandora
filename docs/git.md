@@ -43,7 +43,9 @@ answers that you must `git push pandora`.
 `pandora cp` ([dev-env.md](dev-env.md)). A file copied out is agent-written: review it.
 
 **Worktrees.** Your worktrees can live anywhere: Pandora finds the main worktree from any of
-them, and all share one clone and one `pandora` remote.
+them, and all share one clone and one `pandora` remote. Config comes from the main
+worktree; `pandora -W` takes the current worktree's
+([config.md](config.md#try-a-config-change-in-a-worktree)).
 
 ## Why the agent gets its own clone
 

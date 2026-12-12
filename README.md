@@ -196,9 +196,10 @@ step. Review changes to it before you trust it to cage your agent:
   secrets;
 - `Dockerfile` changes what runs in the container, and its `RUN` steps run at build time
   **without the firewall**;
-- changes arrive through the agent's commits you merge, your other worktrees, teammates, or
-  a repo you clone: read a cloned repo's `.pandora/` before your first `up` there. If you
-  have the agent edit Pandora's config, review its commits before merging.
+- changes arrive through the agent's commits you merge, your other worktrees, a worktree
+  you run `pandora -W` in, teammates, or a repo you clone: read a cloned repo's
+  `.pandora/` before your first `up` there. If you have the agent edit Pandora's config,
+  review its commits before merging.
 
 **Review the agent's commits** as a pull request from an untrusted contributor: build
 scripts, test config, `.gitattributes`, CI files are code you will run.

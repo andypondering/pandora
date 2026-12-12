@@ -1,13 +1,21 @@
 # Commands
 
 ```
-pandora [-e KEY[=VAL]] [--env-file FILE] AGENT [ARGS...]
-pandora COMMAND [OPTIONS]
+pandora [-W] [--force] [-e KEY[=VAL]] [--env-file FILE] AGENT [ARGS...]
+pandora [-W] [--force] COMMAND [OPTIONS]
 ```
 
 Every command works on the project of the current directory: the git repo it is in, from
 any of its worktrees. Pandora follows docker compose's commands and their meanings where it
 can.
+
+Global options, before the command:
+
+- `-W`, `--worktree`: read `.pandora/` from the current worktree instead of the main one
+  ([config.md](config.md#try-a-config-change-in-a-worktree)). Commands that read no
+  config ignore it.
+- `--force`: answer yes to Pandora's questions (below). For `up` and `down` it is the same
+  as their own `--force`.
 
 | Command | Does |
 |---|---|
@@ -119,8 +127,12 @@ command brings them back.
 ### Questions and `--force`
 
 Pandora asks before it recreates changed containers (`up`) or removes volumes (`down -v`).
-Questions are `[y/N]` on the terminal. Without a terminal, Pandora refuses and names the
-fix, `--force`.
+`pandora AGENT` and `fw reload` ask before running with config from another worktree than
+the containers' (with `-W` while they came from the main worktree, or the reverse); they
+name the form that matches, such as `pandora -W claude`. Questions are `[y/N]` on the
+terminal. Without a terminal, Pandora refuses and names the fix, `--force`: before the
+command for those two (`pandora --force claude`), since words after an agent's name are
+the agent's.
 
 Like `docker stop` and `compose down`, Pandora doesn't ask before it stops the agent
 container: running agent sessions end with it. Agents keep their session history in their
@@ -166,7 +178,10 @@ old                  volumes(3)          /home/me/code/old
 - `-a` adds stopped projects, and projects taken `down` without `-v`: their volumes, the
   clone's included, are still there (`volumes(N)`). Remove those from the project's dir
   with `pandora down -v`.
-- `--format json` prints one JSON array of `Name`, `Status`, `Directory`.
+- A project whose containers were created with `-W` shows `(config from <worktree>)` after
+  its DIRECTORY.
+- `--format json` prints one JSON array of `Name`, `Status`, `Directory`, `Worktree` (the
+  `-W` worktree, or empty).
 - A moved or deleted repo still shows its old path, and `down` can't find it there; its
   objects carry the label `pandora.project=<path>` for `docker ... --filter label=...`.
 

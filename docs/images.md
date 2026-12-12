@@ -67,7 +67,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 nodejs 
   && rm -rf /var/lib/apt/lists/*
 ```
 
-- The build context is `.pandora/`, read from your main worktree.
+- The build context is `.pandora/`, read from your main worktree (with `-W`, the current
+  one).
 - Pandora passes no build args: the Dockerfile says everything.
 - **Build steps run without the firewall**, with the build's network. Review changes to this
   file ([security.md](security.md#review-pandora-changes)).
