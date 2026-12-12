@@ -325,8 +325,9 @@ def test_codex_installed(with_codex):
                  "-not", "-type", "l", "-printf", "%u %m\\n")  # fmt: skip
     assert {line.split()[0] for line in owners.splitlines()} == {"root"}
     assert all(not int(line.split()[1][-1]) & 2 for line in owners.splitlines())
-    # left for the user's own mount
-    assert run(with_codex, "test", "-e", "/etc/codex").returncode == 1
+    # empty, agent-owned: a user's link to their config.toml goes there
+    assert out(with_codex, "stat", "-c", "%U", "/etc/codex") == "agent"
+    assert out(with_codex, "ls", "-A", "/etc/codex") == ""
     assert out(with_codex, "cat", "/etc/pandora/agents") == "codex"
     assert out(with_codex, "stat", "-c", "%U", "/home/agent/.codex") == "agent"
 

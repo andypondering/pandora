@@ -90,24 +90,25 @@ table; the config files `pandora init` writes hold this example, commented out u
 
 ```toml
 [codex]
-mounts = ["type=bind,src=/path/to/codex,dst=/etc/codex,readonly"]
-links = ["/etc/codex/AGENTS.md:~/.codex/AGENTS.md"]
+mounts = ["type=bind,src=/path/to/codex,dst=/mnt/codex,readonly"]
+links = [
+  "/mnt/codex/config.toml:/etc/codex/config.toml",
+  "/mnt/codex/AGENTS.md:~/.codex/AGENTS.md",
+]
 ```
 
-Then `pandora up`. It creates the container with the mount and makes the link: your
+Then `pandora up`. It creates the container with the mount and makes the links: your
 `config.toml` is codex's system config, `/etc/codex/config.toml`, and `~/.codex/AGENTS.md`
-points at your `AGENTS.md`. Pandora's image leaves `/etc/codex` to this mount. The
+points at your `AGENTS.md`. Pandora's image leaves `/etc/codex` empty for this link. The
 general rules (mount the folder, link single files, adding later):
 [agents.md](../agents.md#your-agent-settings).
 
-- **Why `/etc/codex`, not a link to `~/.codex/config.toml`**: codex saves to its user config
-  (`codex features`, some choices in the TUI), and saves through a link: a `readonly` mount
-  makes the save fail, a writable one has codex rewrite your host file. It never writes its
-  system config, so your file stays as you wrote it.
+- **Why the system config, not a link at `~/.codex/config.toml`**: codex saves to its user
+  config (`codex features`, some choices in the TUI), and saves through a link: a `readonly`
+  mount makes the save fail, a writable one has codex rewrite your host file. It never
+  writes its system config, so your file stays as you wrote it.
 - **codex's saves still work**: they go to `~/.codex/config.toml` in the project's volume,
   which overrides your file key by key. Clear a key there to get yours back.
-- **The whole folder is codex's**: codex also reads `requirements.toml` there (settings it
-  enforces, for admins); keep other files out of it.
 - `args` in `[codex]` adds flags before your own on every `pandora codex`:
   `args = ["-c", "model_reasoning_effort=high"]`.
 

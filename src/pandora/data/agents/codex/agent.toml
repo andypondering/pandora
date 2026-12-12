@@ -5,6 +5,6 @@ skip_permissions = ["--dangerously-bypass-approvals-and-sandbox"]
 
 # Per-project volume `pandora-<key>-codex-config`; install.sh creates the mount point.
 # NOTE: no [env]: codex has no env switch for its update check or analytics; the docs
-# recommend turning both off in the user's config.toml, mounted at /etc/codex.
+# recommend turning both off in the user's config.toml, linked at /etc/codex.
 [volumes]
 config = "/home/agent/.codex" # config.toml, auth.json, sessions, AGENTS.md
