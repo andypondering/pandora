@@ -5,8 +5,9 @@
 # (firewall.py's UPSTREAM) and point it at dnsmasq: the agent's container reads this file too.
 # Start dnsmasq (its upstream per allowlisted domain in SERVERS), then the hostname relay
 # (HAProxy, RELAY_CONF; its refusals go to the log), then load the ruleset (RULES)
-# with the upstream nameservers in its DNS sets, in one transaction: the loaded table tells
-# Pandora the firewall is ready. Then log rejected packets (nflog group 1, LOG_GROUP).
+# with the upstream nameservers in its DNS sets and the Docker host's addresses (/etc/hosts)
+# in its host sets, in one transaction: the loaded table tells Pandora the firewall is
+# ready. Then log rejected packets (nflog group 1, LOG_GROUP).
 # The log is the container's output: Docker's log driver keeps and rotates it, and Pandora
 # saves it to the host before it removes the firewall.
 # `pandora-firewall reload` (docker exec): the running entrypoint checks the *.new files
@@ -60,6 +61,23 @@ while read -r key value _; do
   esac
 done <"$upstream"
 [ -n "$v4$v6" ] || fail "no nameserver in $upstream"
+# the Docker host: the addresses --add-host host.docker.internal:host-gateway wrote
+h4='' h6=''
+while read -r addr names; do
+  case " ${names//$'\t'/ } " in *" host.docker.internal "*) ;; *) continue ;; esac
+  case $addr in
+  \#*) ;;
+  *:*) h6="$h6${h6:+, }$addr" ;;
+  *) h4="$h4${h4:+, }$addr" ;;
+  esac
+done </etc/hosts
+
+# a ruleset that allows the host (its rules use the host sets) needs its address
+need_host() { # FILE
+  if grep -q 'daddr @host_v' "$1" && [ -z "$h4$h6" ]; then
+    fail "host-gateway is allowlisted, but /etc/hosts has no host.docker.internal"
+  fi
+}
 
 # each allowlisted domain (its nftset line in dnsmasq's config) to every upstream nameserver
 write_servers() {
@@ -75,6 +93,8 @@ ruleset() { # FILE [replace]
   cat "$1"
   [ -z "$v4" ] || echo "add element inet pandora dns_v4 { $v4 }"
   [ -z "$v6" ] || echo "add element inet pandora dns_v6 { $v6 }"
+  [ -z "$h4" ] || echo "add element inet pandora host_v4 { $h4 }"
+  [ -z "$h6" ] || echo "add element inet pandora host_v6 { $h6 }"
 }
 
 # whether PID holds the socket listening on 127.0.0.1:PORT: /proc/net/udp state 07, tcp 0A
@@ -143,6 +163,7 @@ check_new() {
   for f in "$rules" "$conf" "$relay"; do
     [ -f "$f.new" ] || fail "no $f.new"
   done
+  need_host "$rules.new"
   ruleset "$rules.new" replace | nft -c -f - || fail "$rules.new does not load"
   dnsmasq --test --conf-file="$conf.new" || fail "$conf.new is not valid"
   haproxy -c -q -f "$relay.new" || fail "$relay.new is not valid"
@@ -164,6 +185,7 @@ if grep -q '^00000000000000000000000000000001 ' /proc/net/if_inet6 2>/dev/null; 
   export PANDORA_V6=1
 fi
 start_relay
+need_host "$rules"
 ruleset "$rules" | nft -f - || fail "loading $rules failed"
 
 # -Z root: Debian's tcpdump drops to its own user by default, which needs SETUID/SETGID

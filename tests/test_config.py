@@ -253,6 +253,29 @@ def test_allowlist_bad_port(tmp_path, entry, error):
         load_text(tmp_path, f'[firewall]\nallowlist = ["{entry}"]')
 
 
+def test_allowlist_host_gateway_with_or_without_a_port(tmp_path):
+    c = load_text(
+        tmp_path, '[firewall]\nallowlist = ["HOST-GATEWAY", "host-gateway:11434"]'
+    )
+    assert c.allowlist == ("host-gateway", "host-gateway:11434")
+
+
+@pytest.mark.parametrize("entry", ["host.docker.internal", "host.docker.internal:11434"])
+def test_allowlist_names_host_gateway_for_the_hosts_name(tmp_path, entry):
+    with pytest.raises(Error, match=f"entry '{entry}': the host's entry is host-gateway"):
+        load_text(tmp_path, f'[firewall]\nallowlist = ["{entry}"]')
+
+
+def test_allowlist_host_gateway_port_checked(tmp_path):
+    with pytest.raises(Error, match="port 0 is not 1-65535"):
+        load_text(tmp_path, '[firewall]\nallowlist = ["host-gateway:0"]')
+
+
+def test_denylist_host_gateway(tmp_path):
+    c = load_text(tmp_path, '[firewall]\ndenylist = ["host-gateway"]')
+    assert c.denylist == ("host-gateway",)
+
+
 def test_denylist_takes_no_port(tmp_path):
     with pytest.raises(
         Error, match="denylist entry '1.2.3.4:22': a denied entry takes no port"

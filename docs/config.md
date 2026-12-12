@@ -91,9 +91,12 @@ a model server on your host) are allowed like any other
 ([firewall.md](firewall.md#the-allowlist)); to keep a wide range off your LAN, deny its
 private part (`firewall.denylist = ["192.168.0.0/16"]`).
 
-An address or range may name a port, so only that port (TCP and UDP) opens:
-`192.168.1.50:11434`, `10.0.0.0/8:22`. An IPv6 one goes in brackets: `[fd00::1]:443`,
-`[2001:db8::/32]:443`. Domains take no port.
+`host-gateway` is your Docker host; the agent reaches it as `host.docker.internal`
+([firewall.md](firewall.md#the-host-host-gateway)).
+
+An address, range or `host-gateway` may name a port, so only that port (TCP and UDP) opens:
+`192.168.1.50:11434`, `10.0.0.0/8:22`, `host-gateway:11434`. An IPv6 one goes in brackets:
+`[fd00::1]:443`, `[2001:db8::/32]:443`. Domains take no port.
 
 ```toml
 firewall.allowlist = [

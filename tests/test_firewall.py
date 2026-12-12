@@ -88,6 +88,13 @@ def test_compose_carves_out_every_denied_address():
     assert composed == ("203.0.113.0/24", "github.com", "!203.0.113.5", "!198.51.100.7")
 
 
+def test_compose_denied_host_gateway_takes_out_its_port_entries():
+    composed = firewall.compose(
+        ("host-gateway", "host-gateway:11434", "1.2.3.4"), [], denylist=("host-gateway",)
+    )
+    assert composed == ("1.2.3.4",)
+
+
 def test_split_leaves_out_carve_outs():
     assert firewall.split(
         ["github.com", "!docs.github.com", "1.2.3.4", "!5.6.7.8"]
@@ -111,6 +118,13 @@ def test_split_domains_and_addresses():
         ("github.com", "x.example.com"),
         ("1.2.3.4", "2001:db8::1", "10.0.0.0/8", "1.2.3.4:443", "[2001:db8::1]:80"),
     )  # fmt: skip
+
+
+def test_split_puts_host_gateway_with_the_addresses():
+    assert firewall.split(("github.com", "host-gateway", "host-gateway:11434")) == (
+        ("github.com",),
+        ("host-gateway", "host-gateway:11434"),
+    )
 
 
 def ruleset() -> str:
@@ -199,6 +213,17 @@ def test_ruleset_leaves_the_dns_sets_to_the_entrypoint():
     assert "\tset dns_v6 {\n\t\ttype ipv6_addr\n\t}\n" in text
 
 
+def test_ruleset_leaves_the_host_sets_to_the_entrypoint():
+    # the entrypoint adds host.docker.internal's addresses (from /etc/hosts) at every start
+    text = firewall.ruleset(["host-gateway:11434", "host-gateway:8000"])
+    assert "\tset host_v4 {\n\t\ttype ipv4_addr\n\t}\n" in text
+    assert "\tset host_v6 {\n\t\ttype ipv6_addr\n\t}\n" in text
+    assert (
+        "\tset host_ports {\n\t\ttype inet_service\n\t\telements = { 8000, 11434 }\n\t}\n"
+    ) in text
+    assert "\tset host_v4 {" in ruleset()  # always: the entrypoint fills it
+
+
 def output_rules(text: str) -> list[str]:
     body = text.split("chain output {\n", 1)[1].split("\t}\n", 1)[0]
     return [line.strip() for line in body.splitlines()]
@@ -232,6 +257,46 @@ def test_ruleset_output_chain_order():
         "ip daddr @resolved_v4 accept",
         "ip6 daddr @resolved_v6 accept",
         *LOG_AND_REJECT,
+    ]
+
+
+HOST_PORTS = [
+    "meta l4proto { tcp, udp } ip daddr @host_v4 th dport @host_ports accept",
+    "meta l4proto { tcp, udp } ip6 daddr @host_v6 th dport @host_ports accept",
+]
+HOST_ALL = ["ip daddr @host_v4 accept", "ip6 daddr @host_v6 accept"]
+
+
+@pytest.mark.parametrize(
+    ("entries", "rules"),
+    [
+        (["host-gateway:11434"], HOST_PORTS),
+        (["host-gateway"], HOST_ALL),
+        (["host-gateway", "host-gateway:11434"], HOST_ALL + HOST_PORTS),
+    ],
+)
+def test_ruleset_host_gateway_after_the_listed_entries(entries, rules):
+    assert output_rules(firewall.ruleset(entries)) == [
+        "type filter hook output priority filter; policy drop;",
+        'oif "lo" accept',
+        *DNS_AND_DENIED,
+        *rules,
+        "ip daddr @resolved_v4 accept",
+        "ip6 daddr @resolved_v6 accept",
+        *LOG_AND_REJECT,
+    ]
+
+
+def test_ruleset_hostname_check_leaves_the_host_to_its_address_rules():
+    text = firewall.ruleset(["host-gateway", "host-gateway:80"], check_hostnames=True)
+    body = text.split("chain nat_output {\n", 1)[1].split("\t}\n", 1)[0]
+    rules = [line.strip() for line in body.splitlines()]
+    i = rules.index("meta l4proto tcp ip6 daddr . th dport @allowed_ports_v6 return")
+    assert rules[i + 1 : i + 5] == [
+        "ip daddr @host_v4 return",
+        "ip6 daddr @host_v6 return",
+        "meta l4proto tcp ip daddr @host_v4 th dport @host_ports return",
+        "meta l4proto tcp ip6 daddr @host_v6 th dport @host_ports return",
     ]
 
 
@@ -570,6 +635,8 @@ def test_create_argv():
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_BIND_SERVICE",
         "--security-opt", "no-new-privileges", "--init",
         "--label", "pandora.check_hostnames=true",
+        # the agent shares the firewall's /etc/hosts: it reaches the host by this name
+        "--add-host", "host.docker.internal:host-gateway",
     ]  # fmt: skip
     # the allowlist as composed, not its addresses: a CDN's rotation forces no recreate
     hashed = docker.config_hash([*argv, "pandora-fw:1"], "sha256:1", "github.com")
@@ -934,6 +1001,15 @@ def test_start_checked_takes_the_check_from_the_last_reload_over_the_label(monke
         firewall.start_checked(p)  # label false; the reload turned the check on
     fake.nat = True
     firewall.start_checked(p)
+
+
+def test_entrypoint_fills_the_host_sets_from_etc_hosts():
+    script = (
+        images.data_dir() / "images" / "firewall" / "pandora-firewall"
+    ).read_text()
+    assert firewall.HOST_NAME in script and "/etc/hosts" in script
+    assert "add element inet pandora host_v4" in script
+    assert "add element inet pandora host_v6" in script
 
 
 def test_entrypoint_has_a_reload_the_running_entrypoint_applies():

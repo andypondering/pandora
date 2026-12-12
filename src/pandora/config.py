@@ -380,10 +380,15 @@ def _agent(name: str) -> str:
 
 def _firewall_entry(value: str, key: str) -> str:
     """A domain name, IP address or range, normalized (lowercase, canonical IP form; a
-    full-length prefix is its address); an allowed address or range may carry a port."""
+    full-length prefix is its address), or host-gateway; an allowed address, range or
+    host-gateway may carry a port."""
     host, port = firewall.split_port(value)
     if port is not None:
         return _firewall_ported(value, host, port, key)
+    if value.lower() == firewall.HOST_GATEWAY:
+        return firewall.HOST_GATEWAY
+    if value.lower() == firewall.HOST_NAME:
+        raise _host_name_entry(value, key)
     if "/" in value:
         return _firewall_range(value, key)
     try:
@@ -405,6 +410,10 @@ def _firewall_ported(value: str, host: str, port: int, key: str) -> str:
         raise Error(f"{key} entry {value!r}: a denied entry takes no port")
     if not 1 <= port <= 65535:
         raise Error(f"{key} entry {value!r}: port {port} is not 1-65535")
+    if host.lower() == firewall.HOST_NAME:
+        raise _host_name_entry(value, key)
+    if host.lower() == firewall.HOST_GATEWAY:
+        return f"{firewall.HOST_GATEWAY}:{port}"
     entry = _firewall_entry(host, key)
     if not firewall.is_net(entry):
         raise Error(
@@ -413,6 +422,13 @@ def _firewall_ported(value: str, host: str, port: int, key: str) -> str:
     if value.startswith("[") != (":" in entry):  # brackets for IPv6 only
         raise Error(f"{key} entry {value!r} is {_NOT_AN_ENTRY}")
     return firewall.with_port(entry, port)
+
+
+def _host_name_entry(value: str, key: str) -> Error:
+    return Error(
+        f"{key} entry {value!r}: the host's entry is {firewall.HOST_GATEWAY} "
+        f"(the agent dials it as {firewall.HOST_NAME})"
+    )
 
 
 def _firewall_range(value: str, key: str) -> str:

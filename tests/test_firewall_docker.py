@@ -204,6 +204,42 @@ def test_allowlisted_port_only(fw_port, listener):
     assert not reaches(fw_port.container, listener, 8081)
 
 
+HOST_PORTS = (18480, 18481)  # the host listener's; unlikely to be in use on the host
+
+
+@pytest.fixture
+def host_listener(tmp_path, fw_image):
+    """A listener on the Docker host's network (all addresses), on HOST_PORTS."""
+    name = f"pandora-test-host-listener-{tmp_path.name}"
+    a, b = HOST_PORTS
+    sh("docker", "run", "-d", "--name", name, "--network", "host", PROBE_IMAGE,
+       "sh", "-c", f"nc -lk {b} & exec nc -lk {a}")  # fmt: skip
+    yield
+    docker.remove(name)
+
+
+@pytest.fixture
+def fw_host(tmp_path, fw_image, host_listener):
+    """As fw, allowing the host's first listener port only."""
+    yield from started(tmp_path, fw_image, [f"host-gateway:{HOST_PORTS[0]}"], [])
+
+
+def host_address(container: str) -> str:
+    out = sh("docker", "exec", container, "getent", "ahostsv4", firewall.HOST_NAME)
+    return out.stdout.split()[0]
+
+
+def test_host_gateway_port_reachable_by_the_hosts_name(fw_host):
+    assert reaches(fw_host.container, firewall.HOST_NAME, HOST_PORTS[0])
+    assert not reaches(fw_host.container, firewall.HOST_NAME, HOST_PORTS[1])
+
+
+def test_host_name_resolves_though_the_host_is_not_allowlisted(fw, host_listener):
+    # the agent learns the name is blocked (logged), not unknown
+    assert host_address(fw.container)
+    assert not reaches(fw.container, firewall.HOST_NAME, HOST_PORTS[0])
+
+
 def test_blocked_packets_are_logged(fw):
     reaches(fw.container, OTHER_IP, 443)
     for _ in range(50):  # the log reader writes a moment after the reject

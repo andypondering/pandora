@@ -35,14 +35,16 @@ firewall.check_hostnames = false
 Without the check, an allowlisted domain's addresses are open to every site on them
 ([Limits](#limits)).
 
-**Allow a model server on your host or LAN.** List its address and port. Your
-Docker host is the default bridge's gateway, `172.17.0.1` unless your Docker config changes
-it (`docker network inspect bridge`). The server must listen on that address, not only on
-`127.0.0.1` (Ollama: `OLLAMA_HOST=0.0.0.0`):
+**Allow a model server on your host or LAN.** On your Docker host, list `host-gateway`
+and its port; the agent reaches it as `host.docker.internal`. On your LAN, list its address
+and port. The server must listen on all addresses, not only on `127.0.0.1` (Ollama:
+`OLLAMA_HOST=0.0.0.0`):
 
 ```toml
-firewall.allowlist = ["172.17.0.1:11434", "192.168.1.50:8000"]
+firewall.allowlist = ["host-gateway:11434", "192.168.1.50:8000"]
 ```
+
+The agent's settings then name `http://host.docker.internal:11434`.
 
 **See what was blocked.**
 
@@ -112,6 +114,8 @@ Pandora builds one `table inet pandora` (IPv4 and IPv6 together):
     any port;
   - accept TCP and UDP to the allowlist's entries with a port, on that port only
     (`allowed_ports_v4`, `allowed_ports_v6`: address or range, then port);
+  - accept the host's addresses (`host_v4`, `host_v6`) with `host-gateway`: on any port,
+    or on the ports in `host_ports`;
   - with the hostname check, reject UDP port 443 (QUIC) to dnsmasq's answers: the relay
     can't read its server name, and clients fall back to TCP;
   - accept dnsmasq's answers (`resolved_v4`, `resolved_v6`), on any port;
@@ -122,8 +126,8 @@ Pandora builds one `table inet pandora` (IPv4 and IPv6 together):
 - **nat_output**, with the hostname check only: the agent's TCP to dnsmasq's answers on
   port 443 goes to the relay at `127.0.0.1:15443`, on port 80 to `127.0.0.1:15080`
   (`[::1]` for IPv6). Root's traffic (dnsmasq, the relay), denied addresses, and the
-  allowlist's own addresses, ranges and ports return first: a listed address keeps its
-  address rules.
+  allowlist's own addresses, ranges, ports and host return first: a listed address keeps
+  its address rules.
 
 ### The allowlist
 
@@ -139,9 +143,10 @@ The firewall's allowlist is the union of:
 less every `firewall.denylist` entry from any of the config files. A denied entry wins
 over every allowlist, whatever the file; nothing allows it again.
 
-Entries are domain names, IP addresses or ranges (`203.0.113.0/24`, `2001:db8::/32`). An
-allowed address or range may name a port, TCP and UDP: `192.168.1.50:11434`,
-`[fd00::1]:443`, `10.0.0.0/8:22`; without one, every port is open.
+Entries are domain names, IP addresses or ranges (`203.0.113.0/24`, `2001:db8::/32`), or
+`host-gateway`, your Docker host. An allowed address, range or `host-gateway` may name a
+port, TCP and UDP: `192.168.1.50:11434`, `[fd00::1]:443`, `10.0.0.0/8:22`,
+`host-gateway:11434`; without one, every port is open.
 Addresses and ranges go into the ruleset as is, private and local ones too: what you list
 is reachable, whatever its range, and `0.0.0.0/0` includes your host and LAN. Nothing
 unlisted is: your host, LAN and other containers stay out of reach until you allowlist
@@ -154,6 +159,22 @@ and `gist.github.com` denied, `github.com` and `www.github.com` still resolve. A
 range covers the addresses and ranges inside it, and a denied address or range is rejected
 whatever allows it: with `203.0.113.0/24` allowed and `203.0.113.5` denied, the rest of the
 range stays reachable.
+
+### The host: `host-gateway`
+
+Docker's `--add-host host.docker.internal:host-gateway` on the firewall writes the host's
+address to its `/etc/hosts`, which the agent's container shares. Docker picks the address:
+the default bridge's (`172.17.0.1`), or your daemon's `host-gateway-ips` setting
+(Podman: `host_containers_internal_ip`). At every start the entrypoint adds the addresses of
+that line to the ruleset's `host_v4` and `host_v6` sets; `host-gateway` allows them, with
+its ports in `host_ports`. The name is there whether or not the host is allowlisted: a
+connection to it is rejected and logged, not an unknown name. The entrypoint refuses an
+allowlisted `host-gateway` without the line.
+
+Both words are Docker's: `host-gateway` stands for the host's address in `--add-host`, and
+`host.docker.internal` is the name Docker documents for it (Docker Desktop and Podman
+answer it too). `localhost` is the agent's own container. A denied `host-gateway` takes
+out every `host-gateway` entry.
 
 ### Domains: the firewall is the resolver
 
@@ -204,8 +225,8 @@ Why a resolver and a relay, and the designs they were chosen over:
    rules. It saves the nameservers Docker wrote to `/etc/resolv.conf` (the upstream, in
    `/etc/pandora/upstream.conf`), points `/etc/resolv.conf` at dnsmasq, and gives dnsmasq
    one upstream entry per allowlisted domain. It starts dnsmasq and the relay, waits until
-   both listen, then loads the ruleset with the upstream nameservers in one atomic
-   `nft -f`. A stopped container's namespace loses its rules, so a plain `docker start`
+   both listen, then loads the ruleset with the upstream nameservers and the host's
+   addresses (from `/etc/hosts`) in one atomic `nft -f`. A stopped container's namespace loses its rules, so a plain `docker start`
    reloads them too.
 3. Pandora waits for the table, then checks the loaded ruleset: only Pandora's table, each
    chain hooked and dropping by default, DNS sets equal to the upstream nameservers, the
@@ -302,6 +323,11 @@ Full comparison of the projects surveyed: [alternatives.md](alternatives.md).
 
 - **Cilium** (`toFQDNs` policies) and **OpenWrt** (dnsmasq `nftset`) allow the addresses
   their resolver answered for a domain, as Pandora does.
+
+- **The host**: Docker Sandboxes allow it as `localhost:PORT` (their proxy runs on the
+  host) and the agent dials `host.docker.internal`; Cilium's policies name it with the entity
+  `host`; Claude Code's reference devcontainer allows the /24 around the default route's
+  gateway, every port, always.
 
 - **Name checks**: Docker Sandboxes match each connection's TLS server name or HTTP Host,
   as Pandora's relay does, and document the same domain-fronting gap. sandbox-runtime's

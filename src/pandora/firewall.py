@@ -7,6 +7,8 @@ sets before the agent gets it, so a CDN's rotated addresses keep working.
 With the hostname check, the agent's TCP 80/443 to a resolved address goes to a relay
 (HAProxy) that reads the TLS server name or HTTP Host, refuses names not allowlisted, and
 dials the name itself through dnsmasq: a shared CDN address opens no other site.
+The entry host-gateway allows the Docker host, at the address Docker gives
+host.docker.internal in the firewall's /etc/hosts (which the agent shares).
 """
 
 import ipaddress
@@ -47,6 +49,9 @@ RELAY_V6_VAR = "PANDORA_V6"
 LOAD_POLLS, LOAD_POLL_SECONDS = 100, 0.05  # wait for the entrypoint to load the ruleset
 CHAINS = ("output", "input", "forward")  # each hooks the netfilter hook of its name
 REJECT = "reject with icmpx type admin-prohibited"
+# the allowlist entry for the Docker host (Docker's --add-host keyword), and the name the
+# agent dials it by; the entrypoint fills the host sets from this name's /etc/hosts lines
+HOST_GATEWAY, HOST_NAME = "host-gateway", "host.docker.internal"
 
 
 def base_allowlist() -> tuple[str, ...]:
@@ -85,6 +90,8 @@ def _covers(entry: str, name: str) -> bool:
     an address or range inside a range; an entry with no port covers name's every port."""
     if entry == name:
         return True
+    if entry == HOST_GATEWAY:
+        return split_port(name)[0] == HOST_GATEWAY
     entry, name = split_port(entry)[0], split_port(name)[0]
     if is_net(entry) and is_net(name):
         inner, outer = ipaddress.ip_network(name), ipaddress.ip_network(entry)
@@ -114,8 +121,8 @@ _PORTED = re.compile(r"(?:\[(?P<v6>[^]]+)\]|(?P<v4>[^:[\]]+)):(?P<port>\d+)")
 
 
 def split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """(domains, addresses and ranges) of the firewall's entries, each in order; no
-    carve-outs."""
+    """(domains, addresses and ranges) of the firewall's entries, each in order, the
+    host-gateway entries with the addresses; no carve-outs."""
     return _split(e for e in entries if not e.startswith(CARVE_OUT))
 
 
@@ -128,7 +135,7 @@ def _split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     domains: list[str] = []
     nets: list[str] = []
     for e in entries:
-        (nets if is_net(e) else domains).append(e)
+        (nets if is_net(e) or is_host(e) else domains).append(e)
     return tuple(domains), tuple(nets)
 
 
@@ -277,10 +284,17 @@ def ruleset(
     dnsmasq adds its answers to the resolved sets) less denied (addresses and ranges);
     upstream DNS, for dnsmasq only, goes to the sets dns_v4/dns_v6, which the entrypoint
     fills from UPSTREAM in the same transaction. check_hostnames sends the agent's TCP
-    80/443 to resolved addresses through the relay and rejects QUIC to them."""
-    plain, ported = [], []
+    80/443 to resolved addresses through the relay and rejects QUIC to them. The host's
+    sets host_v4/host_v6 are the entrypoint's to fill, as the DNS sets."""
+    plain, ported, host_ports = [], [], []
+    host_all = False
     for a in addresses:
-        (plain if split_port(a)[1] is None else ported).append(a)
+        port = split_port(a)[1]
+        if is_host(a):
+            host_all |= port is None
+            host_ports += [] if port is None else [port]
+            continue
+        (plain if port is None else ported).append(a)
     nets_v4, nets_v6 = _nets_by_version(plain)
     ports_v4, ports_v6 = _ported_by_version(ported)
     denied_v4, denied_v6 = _nets_by_version(denied)
@@ -314,6 +328,7 @@ def ruleset(
         # th: the transport header's port, for either protocol
         "meta l4proto { tcp, udp } ip daddr . th dport @allowed_ports_v4 accept",
         "meta l4proto { tcp, udp } ip6 daddr . th dport @allowed_ports_v6 accept",
+        *_host_rules(host_all, bool(host_ports), "meta l4proto { tcp, udp }", "accept"),
         *(
             [  # QUIC: its server name can't be checked; clients fall back to TCP
                 f"ip daddr @resolved_v4 udp dport 443 {REJECT}",
@@ -345,16 +360,37 @@ def ruleset(
             _set("denied_v6", "ipv6_addr", denied_v6, interval=True),
             _set("dns_v4", "ipv4_addr", []),
             _set("dns_v6", "ipv6_addr", []),
+            _set("host_v4", "ipv4_addr", []),
+            _set("host_v6", "ipv6_addr", []),
+            _set("host_ports", "inet_service", [str(p) for p in sorted(set(host_ports))]),
             _chain("output", output),
             _chain("input", input_),
             _chain("forward", [_base("forward")]),  # nothing in the netns should route
-            *([_chain("nat_output", _nat_output())] if check_hostnames else []),
+            *(
+                [_chain("nat_output", _nat_output(host_all, bool(host_ports)))]
+                if check_hostnames
+                else []
+            ),
             "}\n",
         ]
     )
 
 
-def _nat_output() -> list[str]:
+def _host_rules(every_port: bool, ports: bool, l4: str, verdict: str) -> list[str]:
+    """The host's rules: every port, or the ports in host_ports."""
+    rules = []
+    for family, version in (("ip", "v4"), ("ip6", "v6")):
+        if every_port:
+            rules.append(f"{family} daddr @host_{version} {verdict}")
+    for family, version in (("ip", "v4"), ("ip6", "v6")):
+        if ports:
+            rules.append(
+                f"{l4} {family} daddr @host_{version} th dport @host_ports {verdict}"
+            )
+    return rules
+
+
+def _nat_output(host_all: bool = False, host_ports: bool = False) -> list[str]:
     """The hostname check's redirects: the agent's TCP 80/443 to a resolved address goes to
     the relay; denied and listed entries keep their address rules."""
     rules = [
@@ -369,6 +405,7 @@ def _nat_output() -> list[str]:
         rules.append(
             f"meta l4proto tcp {family} daddr . th dport @allowed_ports_{version} return"
         )
+    rules += _host_rules(host_all, host_ports, "meta l4proto tcp", "return")
     for family, version in (("ip", "v4"), ("ip6", "v6")):
         rules += [
             f"{family} daddr @resolved_{version} tcp dport 443 redirect to :{RELAY_TLS_PORT}",
@@ -396,6 +433,9 @@ def create_argv(
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_BIND_SERVICE",
         "--security-opt", "no-new-privileges", "--init",
         "--label", f"{CHECK_LABEL}={str(check_hostnames).lower()}",
+        # the agent shares the firewall's /etc/hosts; added whether or not the host is
+        # allowlisted, so a blocked connection is logged, not an unknown name
+        "--add-host", f"{HOST_NAME}:host-gateway",
     ]  # fmt: skip
     # the entries: they give the ruleset and dnsmasq's config
     hashed = docker.hash_label([*argv, image], image_id, *allowlist)
@@ -619,6 +659,11 @@ def _is_ip(entry: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def is_host(entry: str) -> bool:
+    """Whether entry is host-gateway, with or without a port."""
+    return split_port(entry)[0] == HOST_GATEWAY
 
 
 def is_net(entry: str) -> bool:
