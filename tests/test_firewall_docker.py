@@ -335,8 +335,8 @@ def https_as(container: str, name: str, ip: str) -> subprocess.CompletedProcess:
 
 
 @pytest.mark.parametrize(
-    "url, want", [("https://github.com", "200"), ("https://api.github.com", "200"),
-                  ("http://github.com", "301")]
+    "url, want", [("https://github.com", "200"), ("http://github.com", "301"),
+                  ("https://raw.githubusercontent.com", "301")]
 )  # fmt: skip
 def test_relay_passes_allowlisted_names(fw_relay, url, want):
     assert curl(fw_relay.container, url).stdout == want
