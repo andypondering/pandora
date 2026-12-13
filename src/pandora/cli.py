@@ -82,6 +82,10 @@ def build_parser() -> argparse.ArgumentParser:
         *FORCE, action="store_true", default=argparse.SUPPRESS,
         help="recreate changed containers without asking",
     )  # fmt: skip
+    up.add_argument(
+        "-d", "--detach", action="store_true",
+        help="no effect, as compose habit: the containers always run detached",
+    )  # fmt: skip
     up.set_defaults(run=_up)
 
     down = sub.add_parser("down", help="remove the containers (with -v, the volumes)")

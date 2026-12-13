@@ -160,6 +160,12 @@ def test_up_flag_aliases(calls, no_tty, recreate, force):
     assert calls == [("up", PROJECT, "CONFIG", True, True)]
 
 
+@pytest.mark.parametrize("detach", ["-d", "--detach"])
+def test_up_detach_is_accepted_and_changes_nothing(calls, no_tty, detach):
+    assert main(["up", detach, "--force"]) == 0
+    assert calls == [("up", PROJECT, "CONFIG", False, True)]
+
+
 @pytest.mark.parametrize("force", ["--force", "-f", "--yes", "-y"])
 def test_down_force_aliases(calls, no_tty, force):
     assert main(["down", "-v", force]) == 0

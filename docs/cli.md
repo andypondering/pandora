@@ -101,6 +101,7 @@ On failure, `up` removes the containers it created in that run; volumes always s
   learned addresses.
 - `--force` (or `-f`, `--yes`, `-y`): answer yes to the question: recreate changed
   containers.
+- `-d` (or `--detach`): no effect, for compose habits: the containers always run detached.
 
 ### `down`
 
@@ -206,8 +207,9 @@ allowlist the firewall gets. Each setting names the file it came from, as `git c
 --show-origin` does: `(user)`, `(project)`; `(default)` when no file sets it. A list entry
 names every file that lists it; one with no name comes from Pandora or an agent's
 definition. Before the first build it can't know the installed agents, so it shows every
-agent's settings, mounts, links and allowlist entries, including those of agents the image
-won't install.
+agent's settings, mounts, symlinks and allowlist entries, including those of agents the
+image won't install. The output is for reading, not a stable format: scripts should not
+parse it.
 
 ```
 claude: skip_permissions = true (default)
