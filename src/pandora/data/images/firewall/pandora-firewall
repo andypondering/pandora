@@ -159,14 +159,15 @@ reload() {
 }
 
 check_new() {
-  local f
+  local f out
   for f in "$rules" "$conf" "$relay"; do
     [ -f "$f.new" ] || fail "no $f.new"
   done
   need_host "$rules.new"
   ruleset "$rules.new" replace | nft -c -f - || fail "$rules.new does not load"
-  dnsmasq --test --conf-file="$conf.new" || fail "$conf.new is not valid"
-  haproxy -c -q -f "$relay.new" || fail "$relay.new is not valid"
+  # their output only on failure: it says why (dnsmasq prints "syntax check OK" otherwise)
+  out=$(dnsmasq --test --conf-file="$conf.new" 2>&1) || fail "$conf.new is not valid: $out"
+  out=$(haproxy -c -f "$relay.new" 2>&1) || fail "$relay.new is not valid: $out"
 }
 
 report() {

@@ -90,7 +90,9 @@ def test_compose_carves_out_every_denied_address():
 
 def test_compose_denied_host_gateway_takes_out_its_port_entries():
     composed = firewall.compose(
-        ("host-gateway", "host-gateway:11434", "1.2.3.4"), [], denylist=("host-gateway",)
+        ("host-gateway", "host-gateway:11434", "1.2.3.4"),
+        [],
+        denylist=("host-gateway",),
     )
     assert composed == ("1.2.3.4",)
 
@@ -508,6 +510,17 @@ def test_relay_conf_allows_each_domain_and_its_subdomains():
         assert f"  acl allowed {fetch} -m str github.com pypi.org\n" in conf
         # .github.com: a suffix after a dot, so github.com.evil.org does not match
         assert f"  acl allowed {fetch} -m end .github.com .pypi.org\n" in conf
+
+
+def test_relay_conf_splits_a_long_allowlist_under_haproxys_word_limit():
+    domains = [f"d{i}.example.com" for i in range(150)]
+    conf = firewall.relay_conf(domains)
+    acls = [line.split() for line in conf.splitlines() if "acl allowed" in line]
+    assert all(len(words) <= 64 for words in acls)  # HAProxy's MAX_LINE_ARGS
+    for fetch in ("req.ssl_sni,lower", "hdr(host),host_only,lower"):
+        for match, patterns in (("str", domains), ("end", ["." + d for d in domains])):
+            lines = [w for w in acls if w[2] == fetch and w[4] == match]
+            assert [p for w in lines for p in w[5:]] == patterns
 
 
 def test_relay_conf_without_domains_allows_nothing():

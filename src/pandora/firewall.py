@@ -189,10 +189,13 @@ def relay_conf(domains: Iterable[str]) -> str:
     def acls(fetch: str) -> list[str]:
         if not domains:
             return ["acl allowed always_false"]  # an acl with no pattern is refused
+        # after a dot: github.com.evil.org does not end with .github.com
+        matches = {"str": domains, "end": ["." + d for d in domains]}
+        # HAProxy refuses a line of over 64 words; lines of one acl name OR together
         return [
-            f"acl allowed {fetch} -m str {' '.join(domains)}",
-            # after a dot: github.com.evil.org does not end with .github.com
-            f"acl allowed {fetch} -m end {' '.join('.' + d for d in domains)}",
+            f"acl allowed {fetch} -m {match} {' '.join(patterns[i : i + 50])}"
+            for match, patterns in matches.items()
+            for i in range(0, len(patterns), 50)
         ]
 
     def binds(port: int) -> list[str]:
@@ -362,7 +365,9 @@ def ruleset(
             _set("dns_v6", "ipv6_addr", []),
             _set("host_v4", "ipv4_addr", []),
             _set("host_v6", "ipv6_addr", []),
-            _set("host_ports", "inet_service", [str(p) for p in sorted(set(host_ports))]),
+            _set(
+                "host_ports", "inet_service", [str(p) for p in sorted(set(host_ports))]
+            ),
             _chain("output", output),
             _chain("input", input_),
             _chain("forward", [_base("forward")]),  # nothing in the netns should route
