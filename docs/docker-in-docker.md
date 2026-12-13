@@ -119,6 +119,12 @@ cost is the kernel:
 - **The seccomp profile is narrower than none**: `io_uring`, `keyctl`, `bpf` and
   `perf_event_open` stay blocked, as in Docker's default.
 
+Nested containers' users are host UIDs. Docker doesn't remap the agent container's users, so
+the agent's sub-IDs, 100000 to 165535, are the same numbers on the host. Most distributions
+give that range to the first user they create (`/etc/subuid`), often you. Files a nested
+container writes to an `rw` bind mount (`mounts`) get those owners: your own rootless
+containers see them as theirs, and removing them may take `podman unshare` or root.
+
 Turn it on for projects whose work needs containers, on hosts you keep patched.
 
 ## A separate daemon's socket
