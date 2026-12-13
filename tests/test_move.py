@@ -73,7 +73,7 @@ def run_script(tmp_path: Path, before, after) -> subprocess.CompletedProcess:
     argv = move.replace_argv(
         project(NEW, tmp_path), "img", before, after, move.dest_moves(before, after)
     )
-    script = argv[-1].replace("/workspaces/", f"{tmp_path}/ws/")
+    script = argv[-1].replace("/workspaces", f"{tmp_path}/ws")
     return subprocess.run(["sh", "-c", script], check=False, capture_output=True, text=True)
 
 
