@@ -165,7 +165,7 @@ def add_remote(project: Project, repo: Repo) -> None:
     settings = remote_settings(project, repo)
     name = repo.remote
     url = dict(settings)[f"remote.{name}.url"]
-    current = _host_git(repo.host, "config", "--get", f"remote.{name}.url", check=False)
+    current = host_git(repo.host, "config", "--get", f"remote.{name}.url", check=False)
     if current == url:
         return
     if current:
@@ -174,19 +174,19 @@ def add_remote(project: Project, repo: Repo) -> None:
             f"rename or remove it, Pandora needs it for {url}"
         )
     for key, value in settings:
-        _host_git(repo.host, "config", "--add", key, value)
+        host_git(repo.host, "config", "--add", key, value)
 
 
 def seed(project: Project, repo: Repo) -> None:
     """Fill repo's new, empty clone: init, push the host's branches and tags, check out the
     HEAD of the primary's config root, or of another repo's main worktree."""
     root = project.config_root if repo.host == project.main_worktree else repo.host
-    head = _host_git(
+    head = host_git(
         root, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False
     )
     if not head:
         raise Error(f"{root} has no commits; commit first, then start pandora")
-    branch = _host_git(root, "symbolic-ref", "-q", "--short", "HEAD", check=False)
+    branch = host_git(root, "symbolic-ref", "-q", "--short", "HEAD", check=False)
     ws = f"{WORKSPACES}/{repo.dest}"
 
     def in_clone(*args: str) -> None:
@@ -198,7 +198,7 @@ def seed(project: Project, repo: Repo) -> None:
     in_clone("config", "remote.origin.pushurl", outbox(repo.dest))
     in_clone("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
     # via the helper; push refspecs fill origin/*
-    _host_git(repo.host, "push", "-q", repo.remote)
+    host_git(repo.host, "push", "-q", repo.remote)
     if branch:
         in_clone(
             "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{branch}"
@@ -262,7 +262,7 @@ def _check_service(service: str) -> None:
         )
 
 
-def _host_git(cwd: Path, *args: str, check: bool = True) -> str:
+def host_git(cwd: Path, *args: str, check: bool = True) -> str:
     """Run host git in cwd; stdout, or "" on failure when not check."""
     r = subprocess.run(
         [*HOST_GIT, "-C", str(cwd), *args],

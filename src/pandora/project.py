@@ -85,7 +85,7 @@ def resolve_repos(
     worktree, placed; refuses what can't be cloned (missing, not git, the primary, listed
     twice, a DEST taken)."""
     repos = [Repo(project.main_worktree, dest or project.dest, "pandora")]
-    remote = f"pandora-{_key_name(project.main_worktree)}"
+    remote = repos_remote(project)
     for e in entries:
         host = _entry_main_worktree(e)
         if host == project.main_worktree:
@@ -100,6 +100,11 @@ def resolve_repos(
             )
         repos.append(Repo(host, dest, remote))
     return tuple(repos)
+
+
+def repos_remote(project: Project) -> str:
+    """The remote that reaches the project's clone of another repo, named for the primary."""
+    return f"pandora-{_key_name(project.main_worktree)}"
 
 
 def _entry_main_worktree(e: RepoEntry) -> Path:

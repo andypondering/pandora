@@ -1,0 +1,248 @@
+"""Carry a project's Pandora side to its repo's new path: `pandora move` and `repair`.
+
+relocate re-keys (the new path's key) and re-places (each clone at the config's dest):
+volumes copied to the new key's names, images re-tagged, state and log dirs renamed, host
+remotes pointed at the new key, and clones whose dest changed moved inside the volume.
+The agents' own files are the user's: Pandora says which clone paths changed.
+"""
+
+import shlex
+from collections.abc import Callable
+from pathlib import Path, PurePosixPath
+
+from pandora import Error, clone, containers, docker, images
+from pandora.config import Config
+from pandora.project import (
+    Project, Repo, project_key, repos_remote, resolve_repos, state_home,
+)  # fmt: skip
+
+Move = tuple[str, str]  # a clone's dir under /workspaces: from, to
+
+
+def project_at(main_worktree: Path) -> Project:
+    """The project of a main worktree path that need not exist (any more, or yet)."""
+    key = project_key(main_worktree)
+    return Project(main_worktree, main_worktree, key, state_home() / key)
+
+
+def check(old: Project, new: Project, *, force: bool) -> None:
+    """Refuse a relocation that can't start: old's containers exist (without force), or
+    new's name is taken."""
+    found = [c for c in (old.container, old.firewall) if docker.inspect_container(c) is not None]
+    if found and not force:
+        raise Error(
+            f"{', '.join(found)} exist: `pandora down` first, or --force removes them "
+            "(the volumes are kept)"
+        )
+    if new.key == old.key:
+        return
+    for c in (new.container, new.firewall):
+        if docker.inspect_container(c) is not None:
+            raise Error(
+                f"container {c} exists: {new.main_worktree} is a Pandora project"
+            )
+    if new.state_dir.exists():
+        raise Error(f"{new.state_dir} exists: {new.main_worktree} is a Pandora project")
+
+
+def relocate(
+    old: Project, new: Project, cfg: Config, *, say: Callable[[str], None]
+) -> None:
+    """Carry old's Pandora side to new (new's config cfg); check comes first. A failure
+    before the old volumes are removed leaves old as it was."""
+    resolved = resolve_repos(new, cfg.repos, cfg.dest)  # refusals before anything
+    containers.down(old, volumes=False, ask=lambda q: True, say=say)
+    before = clone.load_repos(old)
+    after = placed(before, resolved, new)
+    pairs = volume_pairs(_owned_volumes(old), old.key, new.key)
+    moves = dest_moves(before, after)
+    _tag_images(old, new)
+    made: list[str] = []
+    try:
+        for src, dst in pairs:
+            _create_volume(new, dst)
+            made.append(dst)  # before the copy: a failed copy's volume goes too
+            docker.run(copy_argv(images.run_image(new), src, dst))
+        if moves:
+            say(
+                "move "
+                + ", ".join(f"/workspaces/{a} -> /workspaces/{b}" for a, b in moves)
+            )
+            docker.run(replace_argv(new, before, after, moves))
+    except Error:
+        if made:
+            docker.run(["docker", "volume", "rm", *made])
+        raise
+    if pairs:
+        say("remove volumes " + " ".join(src for src, _ in pairs))
+        docker.run(["docker", "volume", "rm", *(src for src, _ in pairs)])
+    _untag_images(old, new)
+    _rename_dirs(old, new, cfg)
+    for b, a in zip(before, after, strict=True):
+        _repoint(old, b, new, a)
+    clone.save_repos(new, after)
+    _remind(before[0].dest, after[0].dest, say)
+
+
+def placed(
+    before: tuple[Repo, ...], resolved: tuple[Repo, ...], new: Project
+) -> tuple[Repo, ...]:
+    """The recorded repos at new: the primary and listed ones as resolved; one no longer
+    listed keeps its place, carried along when it was inside the primary's clone."""
+    by_host = {r.host: r for r in resolved[1:]}
+    primary = resolved[0]
+    moved = [(before[0].dest, primary.dest)]
+    rest = tuple(
+        by_host.get(r.host)
+        or Repo(r.host, _after(r.dest, moved), repos_remote(new))
+        for r in before[1:]
+    )
+    return (primary, *rest)
+
+
+def volume_pairs(names: list[str], old_key: str, new_key: str) -> list[tuple[str, str]]:
+    """Each of old's volumes and its name under new_key; none when the key is the same."""
+    if old_key == new_key:
+        return []
+    prefix = f"pandora-{old_key}-"
+    return [
+        (n, f"pandora-{new_key}-{n.removeprefix(prefix)}")
+        for n in names
+        if n.startswith(prefix)
+    ]
+
+
+def dest_moves(before: tuple[Repo, ...], after: tuple[Repo, ...]) -> list[Move]:
+    """The dir renames, in order, that take each clone from its dest before to after; a
+    move carries the clones inside it."""
+    moves: list[Move] = []
+    for b, a in zip(before, after, strict=True):
+        at = _after(b.dest, moves)
+        if at != a.dest:
+            moves.append((at, a.dest))
+    return moves
+
+
+def _after(dest: str, moves: list[Move]) -> str:
+    """Where dest is after moves."""
+    for src, dst in moves:
+        if dest == src or dest.startswith(f"{src}/"):
+            dest = dst + dest[len(src) :]
+    return dest
+
+
+def replace_argv(
+    new: Project, before: tuple[Repo, ...], after: tuple[Repo, ...], moves: list[Move]
+) -> list[str]:
+    """A throwaway container, as agent, that makes the moves in the clones' volume and
+    points each moved clone's origin at its new dest. Rerun after a failure, it skips a
+    move already made."""
+    ws = clone.WORKSPACES
+    lines = ["set -e"]
+    for src, dst in moves:
+        s, d = shlex.quote(f"{ws}/{src}"), shlex.quote(f"{ws}/{dst}")
+        parent = shlex.quote(str(PurePosixPath(ws, dst).parent))
+        lines.append(
+            f"if [ -e {s} ]; then [ ! -e {d} ] || {{ echo {d} exists >&2; exit 1; }}; "
+            f"mkdir -p {parent}; mv {s} {d}; fi"
+        )
+    for b, a in zip(before, after, strict=True):
+        if b.dest != a.dest:
+            git = f"git -C {shlex.quote(f'{ws}/{a.dest}')} config"
+            lines.append(
+                f"{git} remote.origin.url {shlex.quote(f'{clone.ORIGIN_URL}/{a.dest}')}"
+            )
+            lines.append(
+                f"{git} remote.origin.pushurl {shlex.quote(clone.outbox(a.dest))}"
+            )
+    return [
+        "docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges", "-u", "agent", "--entrypoint", "sh",
+        "-v", f"{new.volume}:{ws}", images.run_image(new), "-c", "\n".join(lines),
+    ]  # fmt: skip
+
+
+def copy_argv(image: str, src: str, dst: str) -> list[str]:
+    """A throwaway container, as root, that copies volume src into dst, owners kept."""
+    return [
+        "docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL",
+        # cp -a as root: chown, read and write anything, keep setgid bits
+        "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
+        "--cap-add", "FSETID", "--security-opt", "no-new-privileges", "-u", "0",
+        "--entrypoint", "cp", "-v", f"{src}:/from:ro", "-v", f"{dst}:/to",
+        image, "-a", "/from/.", "/to/",
+    ]  # fmt: skip
+
+
+def _owned_volumes(old: Project) -> list[str]:
+    label = f"{docker.PROJECT_LABEL}={old.main_worktree}"
+    return docker.run(
+        ["docker", "volume", "ls", "-q", "--filter", f"label={label}"]
+    ).split()
+
+
+def _create_volume(new: Project, dst: str) -> None:
+    if docker.inspect_volume(dst) is not None:
+        raise Error(f"volume {dst} exists: {new.main_worktree} has Pandora volumes")
+    docker.run(["docker", "volume", "create", "--label",
+                f"{docker.PROJECT_LABEL}={new.main_worktree}", dst])  # fmt: skip
+
+
+def _image_pairs(old: Project, new: Project) -> list[tuple[str, str]]:
+    if old.key == new.key:
+        return []
+    return [(old.image, new.image), (old.uid_image, new.uid_image)]
+
+
+def _tag_images(old: Project, new: Project) -> None:
+    """Tag new's images from old's, unless new has its own."""
+    for src, dst in _image_pairs(old, new):
+        if docker.inspect_image(src) is not None and docker.inspect_image(dst) is None:
+            docker.run(["docker", "tag", src, dst])
+
+
+def _untag_images(old: Project, new: Project) -> None:
+    for src, _ in _image_pairs(old, new):
+        if docker.inspect_image(src) is not None:
+            docker.run(["docker", "rmi", src])
+
+
+def _rename_dirs(old: Project, new: Project, cfg: Config) -> None:
+    """The state dir, and the log dir when log.dir puts it elsewhere."""
+    if old.key == new.key:
+        return
+    for src, dst in {
+        (old.state_dir, new.state_dir),
+        (cfg.log_dir_for(old.key), cfg.log_dir_for(new.key)),
+    }:
+        if src.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            src.rename(dst)
+
+
+def _repoint(old: Project, b: Repo, new: Project, a: Repo) -> None:
+    """b's host remote, when it still reaches old, renamed to a's and pointed at new."""
+    url = f"{clone.REMOTE}::{clone.address(old, b)}"
+    if (
+        clone.host_git(a.host, "config", "--get", f"remote.{b.remote}.url", check=False)
+        != url
+    ):
+        return  # removed or changed by the user: up adds or refuses it
+    if a.remote != b.remote:
+        clone.host_git(a.host, "remote", "rename", b.remote, a.remote)
+    clone.host_git(
+        a.host,
+        "config",
+        f"remote.{a.remote}.url",
+        f"{clone.REMOTE}::{clone.address(new, a)}",
+    )
+
+
+def _remind(was: str, now: str, say: Callable[[str], None]) -> None:
+    if was == now:
+        return
+    say(
+        f"the clone moved from /workspaces/{was} to /workspaces/{now}: the agents' files "
+        f"that name the old path are yours to move. To keep the old path instead: "
+        f'dest = "{was}" in the config, then `pandora repair`'
+    )
