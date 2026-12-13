@@ -8,14 +8,14 @@ Moonshot AI's Kimi Code, run by Pandora as `pandora kimi`. What is the same for 
 Uncomment its line in `.pandora/Dockerfile`, then run `pandora up`:
 
 ```dockerfile
-RUN pandora-install-agent kimi:latest
+RUN pandora-install kimi:latest
 ```
 
 | Line | Installs |
 |---|---|
-| `pandora-install-agent kimi:latest` | the latest release |
-| `pandora-install-agent kimi:2.10.0` | that release |
-| `pandora-install-agent kimi` | the latest release |
+| `pandora-install kimi:latest` | the latest release |
+| `pandora-install kimi:2.10.0` | that release |
+| `pandora-install kimi` | the latest release |
 
 The install takes the release's tarball from GitHub, one binary with its own Node built in,
 and checks its sha256 against the digest GitHub's release API gives. Moonshot publishes no

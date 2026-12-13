@@ -60,7 +60,20 @@ def with_agy(base):
     subprocess.run(
         ["docker", "build", "-q", "-t", tag, "-"],
         input=f"FROM {base}\n"
-        "RUN pandora-install-agent agy && pandora-install-agent agy:latest\n",
+        "RUN pandora-install agy && pandora-install agy:latest\n",
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    yield tag
+    subprocess.run(["docker", "rmi", tag], check=False, capture_output=True)
+
+
+@pytest.fixture(scope="session")
+def with_podman(base):
+    """The base image plus the podman extension (the distro's packages); removed after."""
+    tag = f"pandora-test-{base.replace(':', '-')}-podman"
+    subprocess.run(
+        ["docker", "build", "-q", "-t", tag, "-"],
+        input=f"FROM {base}\nRUN pandora-install podman\n",
         check=True, capture_output=True, text=True,
     )  # fmt: skip
     yield tag
@@ -75,7 +88,7 @@ def with_claude(base):
     subprocess.run(
         ["docker", "build", "-q", "-t", tag, "--build-arg", f"STABLE={stable()}", "-"],
         input=f"FROM {base}\nARG STABLE\n"
-        "RUN pandora-install-agent claude && pandora-install-agent claude:$STABLE\n",
+        "RUN pandora-install claude && pandora-install claude:$STABLE\n",
         check=True, capture_output=True, text=True,
     )  # fmt: skip
     yield tag
@@ -91,8 +104,8 @@ def with_codex(base, tmp_path_factory):
     (ctx / "fake.sh").write_text(FAKE_CURL)
     (ctx / "Dockerfile").write_text(
         f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
-        "RUN pandora-install-agent codex && bash -c '. /tmp/fake.sh && "
-        f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{CODEX_PINNED}' "
+        "RUN pandora-install codex && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install codex:{CODEX_PINNED}' "
         "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
     )
     subprocess.run(
@@ -115,8 +128,8 @@ def with_opencode(base, tmp_path_factory):
     (ctx / "fake.sh").write_text(FAKE_CURL)
     (ctx / "Dockerfile").write_text(
         f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
-        "RUN pandora-install-agent opencode && bash -c '. /tmp/fake.sh && "
-        f"PATH=/tmp/bin:$PATH pandora-install-agent opencode:{OPENCODE_PINNED}' "
+        "RUN pandora-install opencode && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install opencode:{OPENCODE_PINNED}' "
         "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
     )
     subprocess.run(
@@ -139,8 +152,8 @@ def with_copilot(base, tmp_path_factory):
     (ctx / "fake.sh").write_text(FAKE_CURL)
     (ctx / "Dockerfile").write_text(
         f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
-        "RUN pandora-install-agent copilot && bash -c '. /tmp/fake.sh && "
-        f"PATH=/tmp/bin:$PATH pandora-install-agent copilot:{COPILOT_PINNED}' "
+        "RUN pandora-install copilot && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install copilot:{COPILOT_PINNED}' "
         "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
     )
     subprocess.run(
@@ -164,8 +177,8 @@ def with_qwen(base, tmp_path_factory):
     (ctx / "fake.sh").write_text(FAKE_CURL)
     (ctx / "Dockerfile").write_text(
         f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
-        "RUN pandora-install-agent qwen && bash -c '. /tmp/fake.sh && "
-        f"PATH=/tmp/bin:$PATH pandora-install-agent qwen:{QWEN_PINNED}' "
+        "RUN pandora-install qwen && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install qwen:{QWEN_PINNED}' "
         "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
     )
     subprocess.run(
@@ -188,8 +201,8 @@ def with_kimi(base, tmp_path_factory):
     (ctx / "fake.sh").write_text(FAKE_CURL)
     (ctx / "Dockerfile").write_text(
         f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
-        "RUN pandora-install-agent kimi && bash -c '. /tmp/fake.sh && "
-        f"PATH=/tmp/bin:$PATH pandora-install-agent kimi:{KIMI_PINNED}' "
+        "RUN pandora-install kimi && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install kimi:{KIMI_PINNED}' "
         "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
     )
     subprocess.run(
@@ -212,8 +225,8 @@ def with_pi(base, tmp_path_factory):
     (ctx / "fake.sh").write_text(FAKE_CURL)
     (ctx / "Dockerfile").write_text(
         f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
-        "RUN pandora-install-agent pi && bash -c '. /tmp/fake.sh && "
-        f"PATH=/tmp/bin:$PATH pandora-install-agent pi:{PI_PINNED}' "
+        "RUN pandora-install pi && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install pi:{PI_PINNED}' "
         "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
     )
     subprocess.run(
@@ -491,25 +504,52 @@ def test_agents_runtime_data_stays_out(base):
         "/opt/pandora/agents/qwen/install.sh",
     ]
     assert out(base, "cat", "/etc/pandora/agents") == ""
+    files = out(base, "find", "/opt/pandora/extensions", "-type", "f").split()
+    assert files == ["/opt/pandora/extensions/podman/install.sh"]
+    assert out(base, "cat", "/etc/pandora/extensions") == ""
 
 
 @pytest.mark.parametrize("spec", ["nope", "nope:1.2.3"])
 def test_install_agent_refuses_unknown(default_base, spec):
-    r = run(default_base, "pandora-install-agent", spec)
+    r = run(default_base, "pandora-install", spec)
     assert r.returncode == 1
-    assert "unknown agent 'nope'" in r.stderr
+    assert "unknown name 'nope'" in r.stderr
 
 
 def test_install_agent_refuses_an_empty_version(default_base):
-    r = run(default_base, "pandora-install-agent", "agy:")
+    r = run(default_base, "pandora-install", "agy:")
     assert r.returncode == 2
     assert "empty version in 'agy:'" in r.stderr
 
 
 def test_install_agent_takes_one_argument(default_base):
-    r = run(default_base, "pandora-install-agent", "agy", "latest")
+    r = run(default_base, "pandora-install", "agy", "latest")
     assert r.returncode == 2
-    assert "usage: pandora-install-agent <name>[:<version>]" in r.stderr
+    assert "usage: pandora-install <name>[:<version>]" in r.stderr
+
+
+def test_podman_installed(with_podman):
+    opts = ("-u", "agent", *SAFE)
+    for cmd in (["podman", "--version"], ["docker", "--version"], ["docker-compose", "version"],
+                ["nft", "--version"]):  # nft: netavark's, for Compose networks
+        out(with_podman, *cmd, opts=opts)
+    assert out(with_podman, "cat", "/etc/pandora/extensions") == "podman"
+    assert out(with_podman, "cat", "/etc/pandora/agents") == ""
+    assert out(with_podman, "grep", "^agent:", "/etc/subuid") == "agent:100000:65536"
+    assert out(with_podman, "grep", "^agent:", "/etc/subgid") == "agent:100000:65536"
+
+
+def test_podman_id_maps_have_file_caps_not_setuid(with_podman):
+    script = "for f in newuidmap newgidmap; do p=$(command -v $f); stat -c %A $p; getcap $p; done"
+    lines = out(with_podman, "bash", "-c", script).splitlines()
+    assert [ln[3] for ln in lines[::2]] == ["x", "x"]  # no s in the owner's execute bit
+    assert "cap_setuid=ep" in lines[1] and "cap_setgid=ep" in lines[3]
+
+
+def test_podman_refuses_a_version(default_base):
+    r = run(default_base, "pandora-install", "podman:5")
+    assert r.returncode == 1
+    assert "takes no version" in r.stderr
 
 
 @pytest.mark.agents
@@ -545,7 +585,7 @@ def test_claude_installed(with_claude):
 
 
 def test_claude_refuses_a_missing_release(default_base):
-    r = run(default_base, "pandora-install-agent", "claude:0.0.1")
+    r = run(default_base, "pandora-install", "claude:0.0.1")
     assert r.returncode != 0
     assert "claude: no release 0.0.1" in r.stderr
 
@@ -556,7 +596,7 @@ def test_claude_refuses_a_missing_release(default_base):
 )
 def test_claude_refuses_a_tampered_download(default_base, tamper, message):
     script = FAKE_CURL + (
-        "PATH=/tmp/bin:$PATH pandora-install-agent claude:stable; s=$?\n"
+        "PATH=/tmp/bin:$PATH pandora-install claude:stable; s=$?\n"
         "[ ! -e /usr/local/bin/claude ] || echo INSTALLED >&2\n"
         "exit $s\n"
     )
@@ -598,7 +638,7 @@ chmod +x /tmp/bin/cosign
 
 def test_codex_checks_the_exact_signer_and_keeps_a_cosign_on_path(default_base):
     script = FAKE_CURL + FAKE_COSIGN + (
-        f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{FAKE_RELEASE} >&2\n"
+        f"PATH=/tmp/bin:$PATH pandora-install codex:{FAKE_RELEASE} >&2\n"
         "cat /tmp/cosign.args; PATH=/tmp/bin:$PATH command -v cosign\n"
     )
     *args, path = out(default_base, "bash", "-c", script).splitlines()
@@ -616,7 +656,7 @@ def test_codex_checks_the_exact_signer_and_keeps_a_cosign_on_path(default_base):
 def codex_with_fake_curl(
     base: str, spec: str, tamper: str = ""
 ) -> subprocess.CompletedProcess:
-    script = FAKE_CURL + f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}\n"
+    script = FAKE_CURL + f"PATH=/tmp/bin:$PATH pandora-install {spec}\n"
     return run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
 
 
@@ -649,7 +689,7 @@ def test_codex_tells_a_refusal_from_a_missing_release(default_base):
 )  # fmt: skip
 def test_codex_refuses_a_tampered_download(default_base, tamper, message):
     script = FAKE_CURL + (
-        f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{CODEX_PINNED}; s=$?\n"
+        f"PATH=/tmp/bin:$PATH pandora-install codex:{CODEX_PINNED}; s=$?\n"
         "[ ! -e /usr/local/bin/codex ] || echo INSTALLED >&2\n"
         "exit $s\n"
     )
@@ -676,7 +716,7 @@ def opencode_with_fake_curl(
     base: str, spec: str, tamper: str = ""
 ) -> subprocess.CompletedProcess:
     script = FAKE_CURL + (
-        f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}; s=$?\n"
+        f"PATH=/tmp/bin:$PATH pandora-install {spec}; s=$?\n"
         "[ ! -e /usr/local/bin/opencode ] || echo INSTALLED >&2\n"
         "exit $s\n"
     )
@@ -729,7 +769,7 @@ def copilot_with_fake_curl(
     base: str, spec: str, tamper: str = ""
 ) -> subprocess.CompletedProcess:
     script = FAKE_CURL + (
-        f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}; s=$?\n"
+        f"PATH=/tmp/bin:$PATH pandora-install {spec}; s=$?\n"
         "[ ! -e /usr/local/bin/copilot ] || echo INSTALLED >&2\n"
         "exit $s\n"
     )
@@ -783,7 +823,7 @@ def test_qwen_installed(with_qwen):
 
 def qwen_with_fake_curl(base: str, spec: str, tamper: str = "") -> subprocess.CompletedProcess:
     script = FAKE_CURL + (
-        f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}; s=$?\n"
+        f"PATH=/tmp/bin:$PATH pandora-install {spec}; s=$?\n"
         "[ ! -e /usr/local/bin/qwen ] || echo INSTALLED >&2\n"
         "exit $s\n"
     )
@@ -832,7 +872,7 @@ def test_pi_installed(with_pi):
 
 def pi_with_fake_curl(base: str, spec: str, tamper: str = "") -> subprocess.CompletedProcess:
     script = FAKE_CURL + (
-        f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}; s=$?\n"
+        f"PATH=/tmp/bin:$PATH pandora-install {spec}; s=$?\n"
         "[ ! -e /usr/local/bin/pi ] || echo INSTALLED >&2\n"
         "exit $s\n"
     )
@@ -887,7 +927,7 @@ def test_kimi_installed(with_kimi):
 
 def kimi_with_fake_curl(base: str, spec: str, tamper: str = "") -> subprocess.CompletedProcess:
     script = FAKE_CURL + (
-        f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}; s=$?\n"
+        f"PATH=/tmp/bin:$PATH pandora-install {spec}; s=$?\n"
         "[ ! -e /usr/local/bin/kimi ] || echo INSTALLED >&2\n"
         "exit $s\n"
     )

@@ -23,14 +23,17 @@ uncommented, the agent is installed; commented, it isn't.
 FROM pandora:1
 
 # Agents: uncomment an agent's line to install it, then run `pandora up`.
-# RUN pandora-install-agent agy:latest
-RUN pandora-install-agent claude:latest
-# RUN pandora-install-agent codex:latest
-# RUN pandora-install-agent copilot:latest
-# RUN pandora-install-agent kimi:latest
-# RUN pandora-install-agent opencode:latest
-# RUN pandora-install-agent pi:latest
-# RUN pandora-install-agent qwen:latest
+# RUN pandora-install agy:latest
+RUN pandora-install claude:latest
+# RUN pandora-install codex:latest
+# RUN pandora-install copilot:latest
+# RUN pandora-install kimi:latest
+# RUN pandora-install opencode:latest
+# RUN pandora-install pi:latest
+# RUN pandora-install qwen:latest
+
+# Extensions: uncomment a line to install it, then run `pandora up`.
+# RUN pandora-install podman
 
 # Project build steps
 ```
@@ -42,15 +45,16 @@ The argument is `<name>[:<version>]`, as Docker's `image:tag`:
 
 | Line | Installs |
 |---|---|
-| `pandora-install-agent claude:latest` | the latest release |
-| `pandora-install-agent claude:2.1.332` | that version, if the agent can pin |
-| `pandora-install-agent claude:stable` | a release channel, if the agent has them |
-| `pandora-install-agent claude` | what the agent's installer picks with no version |
+| `pandora-install claude:latest` | the latest release |
+| `pandora-install claude:2.1.332` | that version, if the agent can pin |
+| `pandora-install claude:stable` | a release channel, if the agent has them |
+| `pandora-install claude` | what the agent's installer picks with no version |
 
-Which versions each agent takes: its page. An unknown agent name, or a `:` with no version
-after it (`claude:`), fails the build.
+Which versions each agent takes: its page. An unknown name, or a `:` with no version
+after it (`claude:`), fails the build. The same command installs extensions
+([images.md](images.md#extensions)).
 
-`pandora-install-agent` records each installed agent in the image; Pandora reads that list
+`pandora-install` records each installed agent in the image; Pandora reads that list
 to know which agent commands to allow, which volumes to mount and which domains to allow.
 
 ## Signing in

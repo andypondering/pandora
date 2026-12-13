@@ -8,14 +8,14 @@ Alibaba's Qwen Code, run by Pandora as `pandora qwen`. What is the same for ever
 Uncomment its line in `.pandora/Dockerfile`, then run `pandora up`:
 
 ```dockerfile
-RUN pandora-install-agent qwen:latest
+RUN pandora-install qwen:latest
 ```
 
 | Line | Installs |
 |---|---|
-| `pandora-install-agent qwen:latest` | the latest release |
-| `pandora-install-agent qwen:0.29.10` | that release |
-| `pandora-install-agent qwen` | the latest release |
+| `pandora-install qwen:latest` | the latest release |
+| `pandora-install qwen:0.29.10` | that release |
+| `pandora-install qwen` | the latest release |
 
 The install takes the release's standalone tarball from GitHub, which bundles its own Node,
 and checks the tarball's sha256 against the release's `SHA256SUMS`, and that list's sha256

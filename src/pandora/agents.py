@@ -69,7 +69,7 @@ def load(name: str) -> Agent:
 
 
 def install_script(name: str) -> Path:
-    """Run as root at image build by `pandora-install-agent`, with the line's version
+    """Run as root at image build by `pandora-install`, with the line's version
     (empty for a bare name)."""
     return _DIR / name / "install.sh"
 

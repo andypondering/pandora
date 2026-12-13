@@ -78,7 +78,7 @@ def _from_image(project: Project) -> str:
 
 
 def installed_agents(image: str) -> tuple[agents.Agent, ...]:
-    """The agents installed in image, from its /etc/pandora/agents (pandora-install-agent)."""
+    """The agents installed in image, from its /etc/pandora/agents (pandora-install)."""
     out = docker.run([
         "docker", "run", "--rm", "--network", "none", "--entrypoint", "cat",
         image, "/etc/pandora/agents",
@@ -93,12 +93,18 @@ def project_dockerfile(base_image: str, enabled: Iterable[str]) -> str:
         agents.load(name)  # refuses an unknown agent
     template = (data_dir() / "project" / "Dockerfile").read_text()
     blocks = "".join(_agent_block(n, n in enabled) for n in agents.names())
-    return template.format(base_image=base_image, agents=blocks)
+    extensions = "".join(f"# RUN pandora-install {n}\n" for n in extension_names())
+    return template.format(base_image=base_image, agents=blocks, extensions=extensions)
+
+
+def extension_names() -> list[str]:
+    """The shipped extensions: data/extensions/<name>/install.sh."""
+    return sorted(d.name for d in (data_dir() / "extensions").iterdir() if d.is_dir())
 
 
 def _agent_block(name: str, enabled: bool) -> str:
     """The agent's install line, at its latest release; commented unless enabled."""
-    return f"{'' if enabled else '# '}RUN pandora-install-agent {name}:latest\n"
+    return f"{'' if enabled else '# '}RUN pandora-install {name}:latest\n"
 
 
 def project_build_argv(project: Project, *, no_cache: bool = False) -> list[str]:

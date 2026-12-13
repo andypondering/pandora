@@ -1,5 +1,7 @@
 # The base images' build context is this dir: agents' runtime data stays on the host.
-# Only each agent's install.sh goes in; anything else in agents/ is host-side.
+# Only each agent's and extension's install.sh goes in; anything else there is host-side.
 agents/*/*
 !agents/*/install.sh
+extensions/*/*
+!extensions/*/install.sh
 project/

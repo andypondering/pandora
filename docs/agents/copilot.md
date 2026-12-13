@@ -9,14 +9,14 @@ for every agent: [agents.md](../agents.md).
 Uncomment its line in `.pandora/Dockerfile`, then run `pandora up`:
 
 ```dockerfile
-RUN pandora-install-agent copilot:latest
+RUN pandora-install copilot:latest
 ```
 
 | Line | Installs |
 |---|---|
-| `pandora-install-agent copilot:latest` | the latest release |
-| `pandora-install-agent copilot:1.0.125` | that release |
-| `pandora-install-agent copilot` | the latest release |
+| `pandora-install copilot:latest` | the latest release |
+| `pandora-install copilot:1.0.125` | that release |
+| `pandora-install copilot` | the latest release |
 
 Prereleases have no channel: `copilot:prerelease` fails the build. Pin a prerelease's
 version (`copilot:1.0.126-3`) to get one.

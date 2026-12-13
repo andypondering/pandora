@@ -9,14 +9,14 @@ same for every agent: [agents.md](../agents.md).
 Uncomment its line in `.pandora/Dockerfile`, then run `pandora up`:
 
 ```dockerfile
-RUN pandora-install-agent opencode:latest
+RUN pandora-install opencode:latest
 ```
 
 | Line | Installs |
 |---|---|
-| `pandora-install-agent opencode:latest` | the latest release |
-| `pandora-install-agent opencode:2.5.1` | that release |
-| `pandora-install-agent opencode` | the latest release |
+| `pandora-install opencode:latest` | the latest release |
+| `pandora-install opencode:2.5.1` | that release |
+| `pandora-install opencode` | the latest release |
 
 The install takes the release's tarball from GitHub and checks the tarball's sha256 against
 the release's `SHA256SUMS`, and that list's sha256 against the digest GitHub's release API

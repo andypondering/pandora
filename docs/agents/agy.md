@@ -8,14 +8,14 @@ agent: [agents.md](../agents.md).
 Uncomment its line in `.pandora/Dockerfile`, then run `pandora up`:
 
 ```dockerfile
-RUN pandora-install-agent agy:latest
+RUN pandora-install agy:latest
 ```
 
 | Line | Installs |
 |---|---|
-| `pandora-install-agent agy:latest` | the latest release |
-| `pandora-install-agent agy` | the latest release |
-| `pandora-install-agent agy:1.5.27` | that release, only while it is the latest |
+| `pandora-install agy:latest` | the latest release |
+| `pandora-install agy` | the latest release |
+| `pandora-install agy:1.5.27` | that release, only while it is the latest |
 
 **No pinning**: agy's manifest names only the latest release. Use `agy:latest`. A version
 works only while it is the latest: it fails to build once agy has released a newer one (at

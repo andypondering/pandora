@@ -34,9 +34,10 @@ RUN pacman -Syu --noconfirm --needed \
 RUN groupadd -g 1000 agent && useradd -m -u 1000 -g agent -s /bin/bash agent \
   && install -d -o agent -g agent /workspaces \
   && install -d -o agent -g agent /var/lib/pandora/outbox \
-  && install -d /etc/pandora && touch /etc/pandora/agents
+  && install -d /etc/pandora && touch /etc/pandora/agents /etc/pandora/extensions
 
 ENV SHELL=/bin/bash EDITOR=vim VISUAL=vim
 
-COPY --chmod=755 bin/pandora-install-agent bin/pandora-origin /usr/local/bin/
+COPY --chmod=755 bin/pandora-install bin/pandora-origin /usr/local/bin/
 COPY agents/ /opt/pandora/agents/
+COPY extensions/ /opt/pandora/extensions/

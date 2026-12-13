@@ -1,0 +1,26 @@
+#!/bin/bash
+# pandora-install <name>[:<version>]: run as root in a project Dockerfile.
+# Installs a shipped agent or extension with its install.sh, given the version (empty for a
+# bare name: the install.sh decides), and records its name in /etc/pandora/agents or
+# /etc/pandora/extensions, where Pandora learns what the built image holds.
+set -euo pipefail
+[ $# -eq 1 ] || { echo "usage: pandora-install <name>[:<version>]" >&2; exit 2; }
+name=${1%%:*}
+version=
+case "$1" in
+    *:) echo "pandora-install: empty version in '$1'; give a version or drop the ':'" >&2; exit 2 ;;
+    *:*) version=${1#*:} ;;
+esac
+case "$name" in
+    ''|*[!a-z0-9-]*) echo "pandora-install: bad name '$name'" >&2; exit 2 ;;
+esac
+for kind in agents extensions; do  # NOTE: a name is in one dir only (a unit test checks)
+    script=/opt/pandora/$kind/$name/install.sh
+    [ -f "$script" ] || continue
+    bash "$script" "$version"
+    grep -qxF "$name" "/etc/pandora/$kind" || echo "$name" >> "/etc/pandora/$kind"
+    exit 0
+done
+known=$(cd /opt/pandora && printf '%s\n' agents/* extensions/* | sed 's#.*/##' | sort | tr '\n' ' ')
+echo "pandora-install: unknown name '$name' (known: $known)" >&2
+exit 1

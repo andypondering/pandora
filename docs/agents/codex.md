@@ -8,14 +8,14 @@ OpenAI's Codex CLI, run by Pandora as `pandora codex`. What is the same for ever
 Uncomment its line in `.pandora/Dockerfile`, then run `pandora up`:
 
 ```dockerfile
-RUN pandora-install-agent codex:latest
+RUN pandora-install codex:latest
 ```
 
 | Line | Installs |
 |---|---|
-| `pandora-install-agent codex:latest` | the latest release |
-| `pandora-install-agent codex:0.177.3` | that release, from 0.155.0 (the first signed one) |
-| `pandora-install-agent codex` | the latest release |
+| `pandora-install codex:latest` | the latest release |
+| `pandora-install codex:0.177.3` | that release, from 0.155.0 (the first signed one) |
+| `pandora-install codex` | the latest release |
 
 The install takes the release's package from GitHub, as OpenAI's installer does, and checks
 it the same way: the package's sha256 against the release's `codex-package_SHA256SUMS`, and

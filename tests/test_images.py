@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from pandora import Error, images
+from pandora import Error, agents, images
 from pandora.images import run_image, uid_build_argv
 from pandora.project import Project, project_key
 
@@ -95,8 +95,18 @@ def test_unknown_base_variant_is_refused():
 
 def test_base_context_keeps_agent_data_out():
     ignored = (images.data_dir() / ".dockerignore").read_text().split()
-    assert "agents/*/*" in ignored
-    assert "!agents/*/install.sh" in ignored  # the only agent file the image gets
+    for kind in ("agents", "extensions"):
+        assert f"{kind}/*/*" in ignored
+        assert f"!{kind}/*/install.sh" in ignored  # the only file of theirs the image gets
+
+
+def test_extensions_have_an_install_script_and_no_agents_name():
+    # pandora-install looks a name up in both dirs, agents first
+    names = images.extension_names()
+    assert "podman" in names
+    for name in names:
+        assert (images.data_dir() / "extensions" / name / "install.sh").is_file()
+    assert not set(names) & set(agents.names())
 
 
 # Project Dockerfile
@@ -107,14 +117,17 @@ def test_project_dockerfile_enables_chosen_agents():
         "FROM pandora:1-arch\n"
         "\n"
         "# Agents: uncomment an agent's line to install it, then run `pandora up`.\n"
-        "RUN pandora-install-agent agy:latest\n"
-        "# RUN pandora-install-agent claude:latest\n"
-        "# RUN pandora-install-agent codex:latest\n"
-        "# RUN pandora-install-agent copilot:latest\n"
-        "# RUN pandora-install-agent kimi:latest\n"
-        "# RUN pandora-install-agent opencode:latest\n"
-        "# RUN pandora-install-agent pi:latest\n"
-        "# RUN pandora-install-agent qwen:latest\n"
+        "RUN pandora-install agy:latest\n"
+        "# RUN pandora-install claude:latest\n"
+        "# RUN pandora-install codex:latest\n"
+        "# RUN pandora-install copilot:latest\n"
+        "# RUN pandora-install kimi:latest\n"
+        "# RUN pandora-install opencode:latest\n"
+        "# RUN pandora-install pi:latest\n"
+        "# RUN pandora-install qwen:latest\n"
+        "\n"
+        "# Extensions: uncomment a line to install it, then run `pandora up`.\n"
+        "# RUN pandora-install podman\n"
         "\n"
         "# Project build steps\n"
     )
@@ -123,7 +136,7 @@ def test_project_dockerfile_enables_chosen_agents():
 def test_project_dockerfile_comments_out_other_agents():
     text = images.project_dockerfile("pandora:1", [])
     assert text.startswith("FROM pandora:1\n")
-    assert "\n# RUN pandora-install-agent agy:latest\n" in text
+    assert "\n# RUN pandora-install agy:latest\n" in text
 
 
 def test_project_dockerfile_refuses_unknown_agent():

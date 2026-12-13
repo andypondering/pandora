@@ -9,14 +9,14 @@ allow its domains. What is the same for every agent: [agents.md](../agents.md).
 Uncomment its line in `.pandora/Dockerfile`, then run `pandora up`:
 
 ```dockerfile
-RUN pandora-install-agent pi:latest
+RUN pandora-install pi:latest
 ```
 
 | Line | Installs |
 |---|---|
-| `pandora-install-agent pi:latest` | the latest release |
-| `pandora-install-agent pi:1.10.0` | that release |
-| `pandora-install-agent pi` | the latest release |
+| `pandora-install pi:latest` | the latest release |
+| `pandora-install pi:1.10.0` | that release |
+| `pandora-install pi` | the latest release |
 
 The install takes the release's tarball from GitHub and checks the tarball's sha256 against
 the release's `SHA256SUMS`, and that list's sha256 against the digest GitHub's release API

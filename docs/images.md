@@ -35,8 +35,9 @@ One Dockerfile per variant, chosen by tag:
 Each holds common tools (bash, git, curl, jq, less, vim, nano, man pages, dnsutils/bind,
 iproute2, unzip, gnupg, openssh-client, poppler for PDFs, socat), user `agent` (UID/GID
 1000, home `/home/agent`), `/workspaces` and `/var/lib/pandora/outbox` (the agent's pushes
-to `origin`) owned by `agent`, `pandora-install-agent`, every shipped agent's `install.sh`,
-and `pandora-origin`, the agent's git transport to your repo during a `pandora` session.
+to `origin`) owned by `agent`, `pandora-install`, every shipped agent's and extension's
+`install.sh`, and `pandora-origin`, the agent's git transport to your repo during a
+`pandora` session.
 There is no `sudo`: the agent container runs with no capabilities and `no-new-privileges`,
 so nothing in it could raise privileges (for `nested_containers`, see
 [docker-in-docker.md](docker-in-docker.md)). The images stay `USER root`, so project build
@@ -55,14 +56,17 @@ your own image built `FROM pandora:1`.
 FROM pandora:1
 
 # Agents: uncomment an agent's line to install it, then run `pandora up`.
-# RUN pandora-install-agent agy:latest
-RUN pandora-install-agent claude:latest
-# RUN pandora-install-agent codex:latest
-# RUN pandora-install-agent copilot:latest
-# RUN pandora-install-agent kimi:latest
-# RUN pandora-install-agent opencode:latest
-# RUN pandora-install-agent pi:latest
-# RUN pandora-install-agent qwen:latest
+# RUN pandora-install agy:latest
+RUN pandora-install claude:latest
+# RUN pandora-install codex:latest
+# RUN pandora-install copilot:latest
+# RUN pandora-install kimi:latest
+# RUN pandora-install opencode:latest
+# RUN pandora-install pi:latest
+# RUN pandora-install qwen:latest
+
+# Extensions: uncomment a line to install it, then run `pandora up`.
+# RUN pandora-install podman
 
 # Project build steps
 RUN apt-get update && apt-get install -y --no-install-recommends python3 nodejs \
@@ -76,6 +80,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 nodejs 
   file ([security.md](security.md#review-pandora-changes)).
 - Put tools the project always needs here, not in a running container: anything installed
   by hand outside the volumes is lost when the container is recreated.
+
+### Extensions
+
+An extension is a shipped install step for something other than an agent, switched on the
+same way: uncomment its line in `.pandora/Dockerfile`, then run `pandora up`.
+`pandora-install` records it in the image, as it does agents.
+
+| Extension | Installs | For |
+|---|---|---|
+| `podman` | rootless Podman, a `docker` command, Compose; the distro's packages, no version | `nested_containers` ([docker-in-docker.md](docker-in-docker.md)) |
 
 ## The `-uid` image
 

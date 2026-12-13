@@ -8,15 +8,15 @@ agent: [agents.md](../agents.md).
 Uncomment its line in `.pandora/Dockerfile`, then run `pandora up`:
 
 ```dockerfile
-RUN pandora-install-agent claude:latest
+RUN pandora-install claude:latest
 ```
 
 | Line | Installs |
 |---|---|
-| `pandora-install-agent claude:latest` | the latest release |
-| `pandora-install-agent claude:stable` | Anthropic's stable channel |
-| `pandora-install-agent claude:2.1.332` | that release; older releases stay available |
-| `pandora-install-agent claude` | the latest release |
+| `pandora-install claude:latest` | the latest release |
+| `pandora-install claude:stable` | Anthropic's stable channel |
+| `pandora-install claude:2.1.332` | that release; older releases stay available |
+| `pandora-install claude` | the latest release |
 
 The install is the native build (no Node), as Anthropic's installer fetches it, without its
 `claude install` step, to `/usr/local/bin/claude`: outside `$HOME`, so neither the agent
