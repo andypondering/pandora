@@ -92,7 +92,22 @@ On the first `pandora up`, Pandora adds a remote to your repo:
 	fetch = +refs/heads/*:refs/remotes/pandora/*
 	push = +refs/heads/*:refs/remotes/origin/*
 	push = +refs/tags/*:refs/tags/*
+	tagOpt = --no-tags
+[fetch]
+	fsckObjects = true
 ```
+
+- `tagOpt = --no-tags`: a fetch takes the agent's branches, never its tags. A tag the agent
+  made would land in your `refs/tags/` and leave with your next `git push --tags`. Fetch one
+  on purpose with `git fetch pandora tag v2.0`; all of them with `git config
+  remote.pandora.tagOpt --tags`.
+- `fetch.fsckObjects = true`: git checks every object a fetch brings, so an object crafted
+  against git's parsers fails the fetch instead of waiting in your repo for a checkout. Git
+  has no per-remote setting: it applies to your other remotes too. Pandora writes it only
+  when you haven't set it; `git config fetch.fsckObjects false` turns it off.
+
+Pandora writes these once, when it adds the remote; change them with `git config` as you
+like.
 
 For a `pandora::` URL, git runs `git-remote-pandora` from your `PATH` (git's remote-helper
 protocol). The helper runs `git-upload-pack` (fetch) or `git-receive-pack` (push) **inside

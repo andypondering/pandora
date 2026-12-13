@@ -128,6 +128,18 @@ def test_add_remote_writes_settings_once(env):
     assert git(host, "config", "remote.pandora.url") == f"pandora::{p.key}"
 
 
+def test_add_remote_turns_on_object_checks_unless_set(env):
+    host, _ = env
+    p = locate(host)
+    add_remote(p, primary(p))
+    assert git(host, "config", "fetch.fsckObjects") == "true"
+    git(host, "config", "--unset", "fetch.fsckObjects")
+    git(host, "remote", "remove", "pandora")
+    git(host, "config", "fetch.fsckObjects", "false")  # the user's own choice stays
+    add_remote(p, primary(p))
+    assert git(host, "config", "fetch.fsckObjects") == "false"
+
+
 def test_add_remote_refuses_another_pandora_remote(env):
     host, _ = env
     git(host, "remote", "add", "pandora", "https://example.com/fork.git")
@@ -333,6 +345,18 @@ def test_fetch_agent_work_through_running_container(env, tmp_path):
     assert git(host, "log", "-1", "--format=%s", "pandora/main") == "agent"
     assert "exec" in docker_log(tmp_path)
     assert last_logged(host) == "git fetch pandora [proj]: started"
+
+
+def test_fetch_leaves_the_agents_tags_out(env):
+    host, _ = env
+    _, clone = seeded(host)
+    git(clone, "commit", "-q", "--allow-empty", "-m", "agent")
+    git(clone, "tag", "v2.0")
+    git(host, "fetch", "-q", "pandora")
+    assert git(host, "log", "-1", "--format=%s", "pandora/main") == "agent"
+    assert git(host, "tag", "--list") == "v1"
+    git(host, "fetch", "-q", "pandora", "tag", "v2.0")  # on purpose: git's own way
+    assert git(host, "tag", "--list").split() == ["v1", "v2.0"]
 
 
 def test_fetch_with_agent_stopped_uses_throwaway_container(env, tmp_path):

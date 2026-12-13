@@ -87,6 +87,7 @@ def test_remote_settings():
         ("remote.pandora.fetch", "+refs/heads/*:refs/remotes/pandora/*"),
         ("remote.pandora.push", "+refs/heads/*:refs/remotes/origin/*"),
         ("remote.pandora.push", "+refs/tags/*:refs/tags/*"),
+        ("remote.pandora.tagOpt", "--no-tags"),
     ]
 
 
@@ -98,6 +99,7 @@ def test_remote_settings_of_another_repo():
         ("remote.pandora-proj.fetch", "+refs/heads/*:refs/remotes/pandora-proj/*"),
         ("remote.pandora-proj.push", "+refs/heads/*:refs/remotes/origin/*"),
         ("remote.pandora-proj.push", "+refs/tags/*:refs/tags/*"),
+        ("remote.pandora-proj.tagOpt", "--no-tags"),
     ]
 
 

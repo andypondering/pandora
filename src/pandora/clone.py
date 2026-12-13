@@ -21,6 +21,7 @@ from pandora.project import (
 
 SERVICES = ("git-upload-pack", "git-receive-pack")  # fetch, push
 HELPER = "git-remote-pandora"
+FSCK = "fetch.fsckObjects"  # set in the host repo with the remote, unless already set
 WORKSPACES = "/workspaces"  # the clones' volume
 # The clone's origin, the host repo: fetched through the image's pandora-origin and a
 # session's socket (git appends the URL's path, /pandora/origin/<DEST>, to uploadpack).
@@ -156,13 +157,15 @@ def address(project: Project, repo: Repo) -> str:
 
 
 def remote_settings(project: Project, repo: Repo) -> list[tuple[str, str]]:
-    """repo's remote to its clone: fetch the agent's branches; push seeds `origin/*` and tags."""
+    """repo's remote to its clone: fetch the agent's branches, not its tags (one could leave
+    with your `git push --tags`); push seeds `origin/*` and tags."""
     r = f"remote.{repo.remote}"
     return [
         (f"{r}.url", f"{REMOTE}::{address(project, repo)}"),
         (f"{r}.fetch", f"+refs/heads/*:refs/remotes/{repo.remote}/*"),
         (f"{r}.push", "+refs/heads/*:refs/remotes/origin/*"),
         (f"{r}.push", "+refs/tags/*:refs/tags/*"),
+        (f"{r}.tagOpt", "--no-tags"),
     ]
 
 
@@ -198,6 +201,9 @@ def add_remote(project: Project, repo: Repo) -> None:
         )
     for key, value in settings:
         host_git(repo.host, "config", "--add", key, value)
+    # no per-remote fsck in git: repo-wide, for the user's own fetches of the agent's objects
+    if not host_git(repo.host, "config", "--get", FSCK, check=False):
+        host_git(repo.host, "config", FSCK, "true")
 
 
 def seed(project: Project, repo: Repo) -> None:
