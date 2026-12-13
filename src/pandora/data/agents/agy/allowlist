@@ -1,6 +1,7 @@
 # agy's runtime domains. Its updater and storage.googleapis.com are needed only at build.
 # Telemetry shares cloudcode-pa, so it cannot be blocked on its own.
 cloudcode-pa.googleapis.com
+daily-cloudcode-pa.googleapis.com
 # Google sign-in: token exchange and refresh, account info
 oauth2.googleapis.com
 www.googleapis.com

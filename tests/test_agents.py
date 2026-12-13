@@ -27,6 +27,7 @@ def test_agy():
     }
     assert a.allowlist == (
         "cloudcode-pa.googleapis.com",
+        "daily-cloudcode-pa.googleapis.com",
         "oauth2.googleapis.com",
         "www.googleapis.com",
     )
