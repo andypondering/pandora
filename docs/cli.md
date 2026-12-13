@@ -162,8 +162,20 @@ pandora ls                           # every project with running containers, fr
 pandora ls -a                        # also stopped ones, and those down with volumes kept
 ```
 
-`config` prints the merged config of the three files ([config.md](config.md)) and the
-allowlist the firewall gets. Before the first build it can't know the installed agents.
+`config` prints the merged config of the four files ([config.md](config.md)) and the
+allowlist the firewall gets. Each setting names the file it came from, as `git config
+--show-origin` does: `(user)`, `(project)`; `(default)` when no file sets it. A list entry
+names every file that lists it; one with no name comes from Pandora or an agent's
+definition. Before the first build it can't know the installed agents.
+
+```
+fake: skip_permissions = true (default)
+git.name: Me (agent) (local)
+git.email: from host git
+allowlist (base, agents', config's):
+  api.anthropic.com
+  github.com (project)
+```
 
 `ls` lists projects as `docker compose ls` does, by the labels on their containers:
 

@@ -16,6 +16,7 @@ from pandora.config import (
     config_dir,
     load,
     load_file,
+    load_layers,
     merge,
     system_config_dir,
     write_gitconfig,
@@ -618,6 +619,20 @@ def test_load_merges_the_four_files_in_order(project):
     (main / PROJECT_FILE).write_text('env = ["A=p"]')
     (main / LOCAL_FILE).write_text('env = ["A=l"]')
     assert load(main, env).env == ("A=s", "A=u", "A=p", "A=l")
+
+
+def test_load_layers_names_each_file(project):
+    main, env = project
+    (main / LOCAL_FILE).write_text('env = ["A=l"]')
+    layers = load_layers(main, env)
+    assert [(name, path) for name, path, _ in layers] == [
+        ("system", Path(env["PANDORA_SYSTEM_CONFIG_DIR"]) / "config.toml"),
+        ("user", Path(env["PANDORA_CONFIG_DIR"]) / "config.toml"),
+        ("project", main / PROJECT_FILE),
+        ("local", main / LOCAL_FILE),
+    ]
+    assert layers[3][2] == Config(env=("A=l",))
+    assert merge(c for _, _, c in layers) == load(main, env)
 
 
 def test_relative_paths_resolve_from_the_system_and_user_dirs(project):

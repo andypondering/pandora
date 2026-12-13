@@ -25,6 +25,7 @@ from pandora import (
 from pandora.agents import Agent
 from pandora.cli import main
 from pandora.config import AgentSettings
+from pandora.project import RepoEntry
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -409,59 +410,73 @@ def test_a_failed_build_is_logged(replaced, logged, monkeypatch):
 
 
 def test_config_text():
-    cfg = config.Config(
-        allowlist=("github.com",), denylist=("x.example",),
+    user = config.Config(
+        allowlist=("github.com",),
         mounts=("type=bind,src=/a,dst=/a",),
-        env=("A=1", "HOST"), git_name="Me",
+        env=("A=1", "HOST"),
         links=(("/a/rc", "/home/agent/.rc"),),
         agents_settings={"fake": AgentSettings(
             args=("--settings", "/a b.json"), mounts=("type=bind,src=/f,dst=/f",),
         )},
     )  # fmt: skip
+    backend = RepoEntry(Path("../backend"), None, Path("/p/.pandora/config.toml"))
+    project_cfg = config.Config(
+        allowlist=("github.com",), denylist=("x.example",), repos=(backend,)
+    )
+    local = config.Config(git_name="Me", log_max_file=3)
+    layers: list[tuple[config.Layer, Path, config.Config]] = [
+        ("user", Path("/u/config.toml"), user),
+        ("project", Path("/p/.pandora/config.toml"), project_cfg),
+        ("local", Path("/p/.pandora/config.local.toml"), local),
+    ]
     composed = ("base.example", "github.com", "!docs.github.com")
     repos = (
         project.Repo(PROJECT.main_worktree, PROJECT.dest, "pandora"),
         project.Repo(Path("/home/u/backend"), "backend", "pandora-proj"),
     )
-    text = cli.config_text(PROJECT, cfg, (AGENT,), composed, repos)
+    text = cli.config_text(PROJECT, layers, (AGENT,), composed, repos)
     lines = text.splitlines()
     assert f"project: {PROJECT.main_worktree}" in lines
     assert f"agent container: {PROJECT.container}" in lines
     assert f"firewall container: {PROJECT.firewall}" in lines
     assert "installed agents: fake" in lines
     assert not any(line.startswith("init") for line in lines)
-    assert "fake: skip_permissions = true" in lines
-    assert "fake: args = --settings '/a b.json'" in lines
-    assert "git: Me <from host git>" in lines
-    assert "log: max_size = 20m, max_file = 5" in lines  # the defaults
-    assert f"log dir: {cfg.log_dir_for(PROJECT.key)}" in lines
+    # each setting names the file it came from, the last that sets it
+    assert "fake: skip_permissions = true (default)" in lines
+    assert "fake: args = --settings '/a b.json' (user)" in lines
+    assert "firewall.check_hostnames: true (default)" in lines
+    assert "git.name: Me (local)" in lines
+    assert "git.email: from host git" in lines
+    assert "log.max_size: 20m (default)" in lines
+    assert "log.max_file: 3 (local)" in lines
+    assert f"log dir: {config.Config().log_dir_for(PROJECT.key)} (default)" in lines
     i = lines.index("allowlist (base, agents', config's):")
     assert lines[i + 1 : i + 4] == [
-        "  base.example",
-        "  github.com",
+        "  base.example",  # not from a file
+        "  github.com (user, project)",
         "denylist (taken out of the allowlist):",  # the carve-out isn't listed
     ]
     i = lines.index("denylist (taken out of the allowlist):")
-    assert lines[i + 1] == "  x.example"
+    assert lines[i + 1] == "  x.example (project)"
     i = lines.index("env:")
-    assert lines[i + 1 : i + 3] == ["  A=1", "  HOST"]
+    assert lines[i + 1 : i + 3] == ["  A=1 (user)", "  HOST (user)"]
     assert "env_file: -" in lines
     i = lines.index("mounts (config's, installed agents'):")
     assert lines[i + 1 : i + 3] == [
-        "  type=bind,src=/a,dst=/a",
-        "  type=bind,src=/f,dst=/f",
+        "  type=bind,src=/a,dst=/a (user)",
+        "  type=bind,src=/f,dst=/f (user)",  # [fake]'s
     ]
     i = lines.index("links (config's, installed agents'):")
-    assert lines[i + 1] == "  /home/agent/.rc -> /a/rc"
+    assert lines[i + 1] == "  /home/agent/.rc -> /a/rc (user)"
     i = lines.index(f"clones (volume {PROJECT.volume}):")
     assert lines[i + 1 : i + 3] == [
         f"  {PROJECT.workspace}: {PROJECT.main_worktree}",
-        "  /workspaces/backend: /home/u/backend",
+        "  /workspaces/backend: /home/u/backend (project)",
     ]
 
 
 def test_config_text_before_a_build():
-    text = cli.config_text(PROJECT, config.Config(), None, (), ())
+    text = cli.config_text(PROJECT, (), None, (), ())
     assert (
         "installed agents: unknown (the project image is not built)"
         in text.splitlines()
@@ -471,8 +486,8 @@ def test_config_text_before_a_build():
 
 def test_config_text_log_unlimited():
     cfg = config.Config(log_max_size="-1", log_max_file=2)
-    text = cli.config_text(PROJECT, cfg, None, (), ())
-    assert "log: max_size = -1 (unlimited), max_file = 2" in text.splitlines()
+    text = cli.config_text(PROJECT, [("user", Path("/u"), cfg)], None, (), ())
+    assert "log.max_size: -1, unlimited (user)" in text.splitlines()
 
 
 # init
@@ -726,7 +741,7 @@ def test_build_notes_the_containers_worktree(
 def test_config_text_says_where_the_config_comes_from():
     wt = project.Project(main_worktree=Path("/p"), here=Path("/wt"), key="p-1",
                          state_dir=Path("/s"), worktree=True)  # fmt: skip
-    lines = cli.config_text(wt, config.Config(), (), (), ()).splitlines()
+    lines = cli.config_text(wt, (), (), (), ()).splitlines()
     assert lines[:2] == ["project: /p", "config from: /wt"]
-    lines = cli.config_text(PROJECT, config.Config(), (), (), ()).splitlines()
+    lines = cli.config_text(PROJECT, (), (), (), ()).splitlines()
     assert lines[1] == "config from: /p"

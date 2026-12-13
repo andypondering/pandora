@@ -145,9 +145,16 @@ def config_files(root: Path, env: Mapping[str, str]) -> list[tuple[Layer, Path, 
     ]
 
 
+def load_layers(
+    root: Path, env: Mapping[str, str]
+) -> list[tuple[Layer, Path, Config]]:
+    """Each layer's file and its config, in merge order; a missing file's is empty."""
+    return [(name, f, load_file(f, env, base)) for name, f, base in config_files(root, env)]
+
+
 def load(root: Path, env: Mapping[str, str]) -> Config:
     """The merged config for the worktree root; env expands paths."""
-    return merge(load_file(f, env, base) for _, f, base in config_files(root, env))
+    return merge(c for _, _, c in load_layers(root, env))
 
 
 def load_file(path: Path, env: Mapping[str, str], base: Path) -> Config:

@@ -11,7 +11,7 @@ import json
 import os
 import shlex
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
@@ -414,7 +414,8 @@ def _build(args: argparse.Namespace) -> None:
 
 def _config(args: argparse.Namespace) -> None:
     p = _locate(args)
-    cfg = config.load(p.config_root, os.environ)
+    layers = config.load_layers(p.config_root, os.environ)
+    cfg = config.merge(c for _, _, c in layers)
     _note_worktree(p)
     image = images.run_image(p)
     built = docker.inspect_image(image) is not None
@@ -423,7 +424,7 @@ def _config(args: argparse.Namespace) -> None:
     config_allowlist = cfg.allowlist_for(a.name for a in agents_in)
     allowlist = firewall.compose(config_allowlist, agents_in, cfg.denylist)
     repos = project.resolve_repos(p, cfg.repos)
-    print(config_text(p, cfg, installed, allowlist, repos))
+    print(config_text(p, layers, installed, allowlist, repos))
 
 
 def _note_worktree(p: project.Project) -> None:
@@ -431,14 +432,19 @@ def _note_worktree(p: project.Project) -> None:
         _say(note)
 
 
+Layers = Sequence[tuple[config.Layer, Path, config.Config]]
+
+
 def config_text(
     p: project.Project,
-    cfg: config.Config,
+    layers: Layers,
     installed: tuple[Agent, ...] | None,
     allowlist: Iterable[str],
     repos: Iterable[project.Repo],
 ) -> str:
-    """The effective config, for `pandora config`; installed is None before a build."""
+    """The effective config, for `pandora config`, each setting with the file it came
+    from; installed is None before a build."""
+    cfg = config.merge(c for _, _, c in layers)
     names = [a.name for a in installed] if installed is not None else agents.names()
     lines = [
         f"project: {p.main_worktree}",
@@ -446,37 +452,80 @@ def config_text(
         f"agent container: {p.container}",
         f"firewall container: {p.firewall}",
         f"image: {p.image}",
-        *_listed(f"clones (volume {p.volume})",
-                 (f"/workspaces/{r.dest}: {r.host}" for r in repos)),
+        *_listed(f"clones (volume {p.volume})", _clone_lines(repos, cfg, layers)),
         "installed agents: "
         + (" ".join(names) if installed is not None
            else "unknown (the project image is not built)"),
-        *(line for n in names for line in _agent_lines(n, cfg)),
-        f"git: {cfg.git_name or 'from host git'} <{cfg.git_email or 'from host git'}>",
-        _log_line(cfg),
-        f"log dir: {cfg.log_dir_for(p.key)}",
+        *(line for n in names for line in _agent_lines(n, cfg, layers)),
+        "firewall.check_hostnames: " + str(cfg.check_hostnames is not False).lower()
+        + _set_in(layers, lambda c: c.check_hostnames),
+        _git_line("name", cfg.git_name, layers),
+        _git_line("email", cfg.git_email, layers),
+        f"log.max_size: {cfg.log_max_size or config.LOG_MAX_SIZE}"
+        + (", unlimited" if cfg.log_size() is None else "")
+        + _set_in(layers, lambda c: c.log_max_size),
+        f"log.max_file: {cfg.log_files()}{_set_in(layers, lambda c: c.log_max_file)}",
+        f"log dir: {cfg.log_dir_for(p.key)}{_set_in(layers, lambda c: c.log_dir)}",
         *_listed("allowlist (base, agents', config's)",
-                 (e for e in allowlist if not e.startswith(firewall.CARVE_OUT))),
-        *_listed("denylist (taken out of the allowlist)", cfg.denylist),
-        *_listed("mounts (config's, installed agents')", cfg.mounts_for(names)),
+                 (e + _from(layers, e, lambda c: c.allowlist_for(names))
+                  for e in allowlist if not e.startswith(firewall.CARVE_OUT))),
+        *_listed("denylist (taken out of the allowlist)",
+                 (e + _from(layers, e, lambda c: c.denylist) for e in cfg.denylist)),
+        *_listed("mounts (config's, installed agents')",
+                 (m + _from(layers, m, lambda c: c.mounts_for(names))
+                  for m in cfg.mounts_for(names))),
         *_listed("links (config's, installed agents')",
-                 (f"{link} -> {target}" for target, link in cfg.links_for(names))),
-        *_listed("env", cfg.env),
-        *_listed("env_file", (str(f) for f in cfg.env_file)),
+                 (f"{lk[1]} -> {lk[0]}" + _from(layers, lk, lambda c: c.links_for(names))
+                  for lk in cfg.links_for(names))),
+        *_listed("env", (e + _from(layers, e, lambda c: c.env) for e in cfg.env)),
+        *_listed("env_file", (f"{f}" + _from(layers, f, lambda c: c.env_file)
+                              for f in cfg.env_file)),
     ]  # fmt: skip
     return "\n".join(lines)
 
 
-def _log_line(cfg: config.Config) -> str:
-    size = cfg.log_max_size or config.LOG_MAX_SIZE
-    unlimited = " (unlimited)" if cfg.log_size() is None else ""
-    return f"log: max_size = {size}{unlimited}, max_file = {cfg.log_files()}"
+def _set_in(layers: Layers, get: Callable[[config.Config], object]) -> str:
+    """ " (<layer>)": the last file that sets get; " (default)" when none does."""
+    found = [name for name, _, c in layers if get(c) is not None]
+    return f" ({found[-1]})" if found else " (default)"
 
 
-def _agent_lines(name: str, cfg: config.Config) -> list[str]:
+def _from(
+    layers: Layers, entry: object, get: Callable[[config.Config], Iterable]
+) -> str:
+    """ " (<layer>, ...)": the files that list entry; "" when none does (not a file's)."""
+    found = [name for name, _, c in layers if entry in tuple(get(c))]
+    return f" ({', '.join(found)})" if found else ""
+
+
+def _git_line(key: str, value: str | None, layers: Layers) -> str:
+    if value is None:
+        return f"git.{key}: from host git"
+    return f"git.{key}: {value}{_set_in(layers, lambda c: getattr(c, f'git_{key}'))}"
+
+
+def _clone_lines(
+    repos: Iterable[project.Repo], cfg: config.Config, layers: Layers
+) -> list[str]:
+    """The primary clone, then each repos entry's with the file that lists it."""
+    files = {path: name for name, path, _ in layers}
+    lines = [f"/workspaces/{r.dest}: {r.host}" for r in repos]
+    entries = [files.get(e.file, str(e.file)) for e in cfg.repos]  # same order
+    tagged = [f"{ln} ({f})" for ln, f in zip(lines[1:], entries, strict=True)]
+    return lines[:1] + tagged
+
+
+def _agent_lines(name: str, cfg: config.Config, layers: Layers) -> list[str]:
+    def table(c: config.Config) -> config.AgentSettings:
+        return c.agents_settings.get(name, config.AgentSettings())
+
     s = cfg.agent_settings(name)
-    lines = [f"{name}: skip_permissions = {str(s.skip_permissions).lower()}"]
-    return lines + ([f"{name}: args = {shlex.join(s.args)}"] if s.args else [])
+    skip = _set_in(layers, lambda c: table(c).skip_permissions)
+    lines = [f"{name}: skip_permissions = {str(s.skip_permissions).lower()}{skip}"]
+    if not s.args:
+        return lines
+    found = ", ".join(n for n, _, c in layers if table(c).args)
+    return [*lines, f"{name}: args = {shlex.join(s.args)} ({found})"]
 
 
 def _listed(title: str, entries: Iterable[str]) -> list[str]:
