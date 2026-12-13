@@ -41,12 +41,12 @@ Gotchas:
 ## Files: mount outside the clone, link from inside
 
 Mount a host dir **outside** the clone, then point the path your project expects at it with
-a symlink in the clone, which `up` makes ([`links`](config.md#links)):
+a symlink in the clone, which `up` makes ([`symlinks`](config.md#symlinks)):
 
 ```toml
 # .pandora/config.local.toml
 mounts = ["type=bind,src=~/.config/myproject,dst=/opt/config,readonly"]
-links = ["/opt/config/local.yml:/workspaces/myproject/config/local.yml"]
+symlinks = ["/opt/config/local.yml:/workspaces/myproject/config/local.yml"]
 ```
 
 The symlink is an ordinary file in the clone: it lives in the volume, survives restarts and

@@ -93,7 +93,7 @@ table; replace `/path/to/codex`.
 ```toml
 [codex]
 mounts = ["type=bind,src=/path/to/codex,dst=/mnt/codex,readonly"]
-links = [
+symlinks = [
   "/mnt/codex/config.toml:/etc/codex/config.toml",
   "/mnt/codex/AGENTS.md:~/.codex/AGENTS.md",
 ]

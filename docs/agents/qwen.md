@@ -97,7 +97,7 @@ replace `/path/to/qwen`.
 ```toml
 [qwen]
 mounts = ["type=bind,src=/path/to/qwen,dst=/mnt/qwen,readonly"]
-links = [
+symlinks = [
   "/mnt/qwen/settings.json:/etc/qwen-code/system-defaults.json",
   "/mnt/qwen/QWEN.md:~/.qwen/QWEN.md",
 ]

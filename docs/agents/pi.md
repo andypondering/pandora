@@ -99,7 +99,7 @@ replace `/path/to/pi`.
 ```toml
 [pi]
 mounts = ["type=bind,src=/path/to/pi,dst=/mnt/pi"]
-links = [
+symlinks = [
   "/mnt/pi/settings.json:~/.pi/agent/settings.json",
   "/mnt/pi/AGENTS.md:~/.pi/agent/AGENTS.md",
 ]

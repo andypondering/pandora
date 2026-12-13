@@ -426,13 +426,13 @@ def test_up_removes_a_failed_seed_so_the_next_up_reseeds(fake, p):
     ]  # fmt: skip
 
 
-# links: made by up, after the containers run and the clone is seeded
+# symlinks: made by up, after the containers run and the clone is seeded
 
-LINKS = Config(allowlist=("github.com",), links=(("/mnt/a", "/home/agent/a"),))
+LINKS = Config(allowlist=("github.com",), symlinks=(("/mnt/a", "/home/agent/a"),))
 
 
 def link_event() -> str:
-    return " ".join(["exec", *containers.link_argv(LINKS.links)])
+    return " ".join(["exec", *containers.link_argv(LINKS.symlinks)])
 
 
 def test_up_makes_links_after_seeding_and_names_each(fake, p):
@@ -455,13 +455,13 @@ def test_up_makes_installed_agents_links_after_the_config_ones(fake, p):
     cfg = dataclasses.replace(
         LINKS,
         agents_settings={
-            "agy": config.AgentSettings(links=(("/mnt/g", "/home/agent/g"),)),
-            "other": config.AgentSettings(links=(("/mnt/o", "/home/agent/o"),)),
+            "agy": config.AgentSettings(symlinks=(("/mnt/g", "/home/agent/g"),)),
+            "other": config.AgentSettings(symlinks=(("/mnt/o", "/home/agent/o"),)),
         },
     )
     up(p, cfg=cfg)
-    links = (("/mnt/a", "/home/agent/a"), ("/mnt/g", "/home/agent/g"))
-    assert fake.events[-1] == " ".join(["exec", *containers.link_argv(links)])
+    symlinks = (("/mnt/a", "/home/agent/a"), ("/mnt/g", "/home/agent/g"))
+    assert fake.events[-1] == " ".join(["exec", *containers.link_argv(symlinks)])
 
 
 def test_up_keeps_the_containers_when_a_link_fails(fake, p):

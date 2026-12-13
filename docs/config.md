@@ -21,7 +21,7 @@ and lists from every file are combined ([Merging](#merging)):
 | `firewall.denylist` | string[] | `[]` | unioned; final |
 | `firewall.check_hostnames` | bool | `true` | last file wins |
 | `mounts` | string[] | `[]` | appended |
-| `links` | string[] | `[]` | appended; a link path's last entry wins |
+| `symlinks` | string[] | `[]` | appended; a link path's last entry wins |
 | `repos` | string[] | `[]` | appended |
 | `dest` | string | the repo's dir name | last file wins |
 | `env` | string[] | `[]` | appended; a name's last value wins |
@@ -35,7 +35,7 @@ and lists from every file are combined ([Merging](#merging)):
 | `<agent>.skip_permissions` | bool | `true` | last file wins |
 | `<agent>.args` | string[] | `[]` | appended |
 | `<agent>.mounts` | string[] | `[]` | appended, after the same file's `mounts` |
-| `<agent>.links` | string[] | `[]` | appended, after the same file's `links` |
+| `<agent>.symlinks` | string[] | `[]` | appended, after the same file's `symlinks` |
 | `<agent>.firewall.allowlist` | string[] | `[]` | unioned with `firewall.allowlist` |
 
 Types:
@@ -103,12 +103,12 @@ allowlist entry. Any user's files override it: it is not a policy the user can't
 - **`mounts`, `env`, `env_file`** are passed to Docker in file order (system, user,
   project, local). For env, Docker keeps a name's last value, so local wins. A mount target
   given twice is Docker's error.
-- **`links`** are made in file order: for a link path given twice, the last one wins.
+- **`symlinks`** are made in file order: for a link path given twice, the last one wins.
 - **`repos`** from every file apply, in file order; two entries for one clone are refused.
 - **`git.*`, `log.*`, `firewall.check_hostnames`, `nested_containers` and
   `<agent>.skip_permissions`**: the last file that sets one wins.
-- **`<agent>.args`, `<agent>.mounts`, `<agent>.links`** from every file apply, in file
-  order. Within a file, an installed agent's `mounts` and `links` come after the file's
+- **`<agent>.args`, `<agent>.mounts`, `<agent>.symlinks`** from every file apply, in file
+  order. Within a file, an installed agent's `mounts` and `symlinks` come after the file's
   top-level ones: a later file's link wins over an earlier file's, table or not.
 
 ## Keys
@@ -229,7 +229,7 @@ mounts = [
 Docker's default is read-write: write `readonly` unless the agent must write the host path.
 Mount outside the clone (`/opt/...`, not `/workspaces/...`): see [dev-env.md](dev-env.md).
 
-### `links`
+### `symlinks`
 
 `string[]`, default `[]`; appended across files, a link path's last entry wins.
 
@@ -240,10 +240,10 @@ the agent or your project looks for it. Both paths are in the container, absolut
 
 ```toml
 mounts = ["type=bind,src=~/.config/tool,dst=/mnt/tool,readonly"]
-links = ["/mnt/tool/config.toml:~/.config/tool/config.toml"]
+symlinks = ["/mnt/tool/config.toml:~/.config/tool/config.toml"]
 ```
 
-`links` is syntactic sugar. At every `up`, after the containers run, Pandora runs this as
+`symlinks` is syntactic sugar. At every `up`, after the containers run, Pandora runs this as
 `agent` in the agent container, with each entry's target and link as arguments, in file
 order:
 
@@ -268,7 +268,7 @@ done
   lasts until the container is recreated, and the same `up` remakes it.
 - A link removed from the config stays in the container: `pandora exec rm <link>`.
 
-A `:` inside a path is not supported. You may skip `links` for custom behaviour.
+A `:` inside a path is not supported. You may skip `symlinks` for custom behaviour.
 
 ### `repos`
 
@@ -291,7 +291,7 @@ repos = [
 - `DEST`, the clone's path under `/workspaces`, defaults to: the repo's path inside this
   repo when it is inside it, else its dir name. An absolute `DEST`, `.`, or one leaving
   `/workspaces` (`..`), is refused: for a fixed path, add a link
-  (`links = ["/workspaces/backend:/opt/app"]`).
+  (`symlinks = ["/workspaces/backend:/opt/app"]`).
 - Refused before anything is created: a path that isn't in a git repo, this repo itself,
   one repo listed twice, and two repos with the same `DEST`.
 
@@ -345,7 +345,7 @@ keep a file of your own and link it to `~/.config/git/config`, which git reads b
 
 ```toml
 mounts = ["type=bind,src=~/.config/pandora/agent-git,dst=/opt/agent-git,readonly"]
-links = ["/opt/agent-git/config:~/.config/git/config"]
+symlinks = ["/opt/agent-git/config:~/.config/git/config"]
 ```
 
 Mount the directory, not the file: a single-file mount keeps the file it saw at create, and
@@ -389,7 +389,7 @@ Keys in the agent's table, `[claude]`, after every top-level key:
 | `skip_permissions` | bool, `true` | run with the agent's skip-permissions flag; the last file that sets it wins |
 | `args` | string[], `[]` | flags put before each run's own |
 | `mounts` | string[], `[]` | as [`mounts`](#mounts) |
-| `links` | string[], `[]` | as [`links`](#links) |
+| `symlinks` | string[], `[]` | as [`symlinks`](#symlinks) |
 | `firewall.allowlist` | string[], `[]` | as [`firewall.allowlist`](#firewallallowlist) |
 
 ```toml
@@ -397,11 +397,11 @@ Keys in the agent's table, `[claude]`, after every top-level key:
 skip_permissions = false
 args = ["--model", "opus"]
 mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
-links = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
+symlinks = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
 firewall.allowlist = ["example.com"]
 ```
 
-An agent's `mounts`, `links` and `firewall.allowlist` are merged into the top-level keys
+An agent's `mounts`, `symlinks` and `firewall.allowlist` are merged into the top-level keys
 (after the same file's) while the agent is installed in the project's image: a user config can hold
 every agent's files and domains without applying them where the agent isn't installed. One
 firewall serves the agent container, so an agent's allowlist opens its entries to every
@@ -417,7 +417,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 |---|---|
 | allowlist (an agent's too), denylist, `firewall.check_hostnames` | `fw reload`: the running firewall applies them, the agent keeps running; or `up`: asks to recreate the firewall and agent |
 | `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`), `nested_containers` | `up`: asks to recreate the agent |
-| `links` (an agent's too) | `up` makes them, in the running container; no recreate |
+| `symlinks` (an agent's too) | `up` makes them, in the running container; no recreate |
 | `repos` | `up` clones a new entry; no recreate. A removed entry's clone stays until `down -v` |
 | `dest` | `up` refuses until `pandora repair` moves the clone ([cli.md](cli.md#moving-or-renaming-the-repo)) |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |

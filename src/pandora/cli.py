@@ -560,9 +560,10 @@ def config_text(
         *_listed("mounts (config's, installed agents')",
                  (m + _from(layers, m, lambda c: c.mounts_for(names))
                   for m in cfg.mounts_for(names))),
-        *_listed("links (config's, installed agents')",
-                 (f"{lk[1]} -> {lk[0]}" + _from(layers, lk, lambda c: c.links_for(names))
-                  for lk in cfg.links_for(names))),
+        *_listed("symlinks (config's, installed agents')",
+                 (f"{lk[1]} -> {lk[0]}"
+                  + _from(layers, lk, lambda c: c.symlinks_for(names))
+                  for lk in cfg.symlinks_for(names))),
         *_listed("env", (e + _from(layers, e, lambda c: c.env) for e in cfg.env)),
         *_listed("env_file", (f"{f}" + _from(layers, f, lambda c: c.env_file)
                               for f in cfg.env_file)),

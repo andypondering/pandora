@@ -135,7 +135,7 @@ def test_up_links_mounted_files_where_the_agent_looks(project, tmp_path):
     cfg = dataclasses.replace(
         CONFIG,
         mounts=(f"type=bind,src={agy},dst=/mnt/agy,readonly",),
-        links=(
+        symlinks=(
             ("/mnt/agy/AGENTS.md", "/home/agent/.gemini/AGENTS.md"),
             (
                 "/mnt/agy/settings.json",

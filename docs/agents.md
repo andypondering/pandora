@@ -87,13 +87,13 @@ page has a full example. For claude:
 ```toml
 [claude]
 mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
-links = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
+symlinks = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
 ```
 
-An agent's `mounts`, `links` and `firewall.allowlist` are merged into the top-level keys
+An agent's `mounts`, `symlinks` and `firewall.allowlist` are merged into the top-level keys
 while the agent is installed in the project's image, so one config can hold every agent's.
-`links` is shorthand for a short `ln -s` script `up` runs; [config.md](config.md#links)
-shows it. An agent's `args` go before your own on every run.
+`symlinks` is shorthand for a short `ln -s` script `up` runs;
+[config.md](config.md#symlinks) shows it. An agent's `args` go before your own on every run.
 
 - **Mount the folder, not each file.** A single-file mount keeps the file it saw at start: an
   editor that saves by writing a new file and renaming it leaves the container on the old

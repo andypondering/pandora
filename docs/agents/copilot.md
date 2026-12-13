@@ -120,7 +120,7 @@ table; replace `/path/to/copilot`.
 ```toml
 [copilot]
 mounts = ["type=bind,src=/path/to/copilot,dst=/mnt/copilot"]
-links = [
+symlinks = [
   "/mnt/copilot/settings.json:~/.copilot/settings.json",
   "/mnt/copilot/copilot-instructions.md:~/.copilot/copilot-instructions.md",
 ]

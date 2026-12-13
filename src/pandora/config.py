@@ -4,9 +4,10 @@ System: /etc/pandora/config.toml; user: `config.toml` in Pandora's config dir; p
 `.pandora/config.toml` (committed); local: `.pandora/config.local.toml` (gitignored by
 `init`). Every key works in each; relative paths resolve from the system and user files'
 dirs, and from the repo root for the project and local files.
-`links` entries are "target:link" paths in the agent container; `~` is the agent's home.
+`symlinks` entries are "target:link" paths in the agent container; `~` is the agent's
+home.
 `repos` entries are "HOST_PATH[:DEST]": another git repo, cloned at /workspaces/DEST.
-An agent's own `mounts`, `links` and `firewall.allowlist` (`claude.mounts`) join the
+An agent's own `mounts`, `symlinks` and `firewall.allowlist` (`claude.mounts`) join the
 top-level ones when it is installed.
 """
 
@@ -43,8 +44,8 @@ _TABLES = {
     "git": {"name", "email"},
     "log": {"dir", "max_size", "max_file"},
 }
-_PLAIN = {"dest", "mounts", "links", "repos", "env", "env_file", "nested_containers"}
-_AGENT_KEYS = {"skip_permissions", "args", "mounts", "links", "firewall"}
+_PLAIN = {"dest", "mounts", "symlinks", "repos", "env", "env_file", "nested_containers"}
+_AGENT_KEYS = {"skip_permissions", "args", "mounts", "symlinks", "firewall"}
 _AGENT_FIREWALL = {"allowlist"}
 
 
@@ -72,7 +73,7 @@ class AgentSettings:
     skip_permissions: bool | None = None  # None: not set in this file, which means true
     args: tuple[str, ...] = ()  # put before each run's own args
     mounts: tuple[str, ...] = ()  # as Config's; only while the agent is installed
-    links: tuple[tuple[str, str], ...] = ()
+    symlinks: tuple[tuple[str, str], ...] = ()
     allowlist: tuple[str, ...] = ()  # its firewall.allowlist
 
 
@@ -83,7 +84,8 @@ class Config:
     check_hostnames: bool | None = None  # None: not set in this file, which means true
     nested_containers: bool | None = None  # None: not set in this file, which means false
     mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
-    links: tuple[tuple[str, str], ...] = ()  # (target, link), absolute in the container
+    # (target, link), absolute in the container
+    symlinks: tuple[tuple[str, str], ...] = ()
     repos: tuple[RepoEntry, ...] = ()
     dest: str | None = None  # the primary's clone under /workspaces; None: its dir name
     env: tuple[str, ...] = ()  # `docker -e` values: KEY=VAL, or KEY for the host's
@@ -98,7 +100,7 @@ class Config:
     # merge's file order of mounts and links, each owned by an agent or None (top-level);
     # None: one file's, top-level then agents'
     mount_order: Owned[str] | None = field(default=None, compare=False)
-    link_order: Owned[tuple[str, str]] | None = field(default=None, compare=False)
+    symlink_order: Owned[tuple[str, str]] | None = field(default=None, compare=False)
 
     def log_size(self) -> int | None:
         """The activity log's file size in bytes, the default if unset; None: unlimited."""
@@ -131,14 +133,15 @@ class Config:
             e for a in installed for e in self.agent_settings(a).allowlist
         )
 
-    def links_for(self, installed: Iterable[str]) -> tuple[tuple[str, str], ...]:
+    def symlinks_for(self, installed: Iterable[str]) -> tuple[tuple[str, str], ...]:
         """As mounts_for: for a link path given twice, the last one wins."""
         return _owned_by(self.ordered_links(), installed)
 
     def ordered_links(self) -> Owned[tuple[str, str]]:
-        if self.link_order is not None:
-            return self.link_order
-        return _own(self.links, {a: s.links for a, s in self.agents_settings.items()})
+        if self.symlink_order is not None:
+            return self.symlink_order
+        agents = {a: s.symlinks for a, s in self.agents_settings.items()}
+        return _own(self.symlinks, agents)
 
 
 def _own(top: tuple[T, ...], agents: Mapping[str, tuple[T, ...]]) -> Owned[T]:
@@ -216,7 +219,8 @@ def merge(configs: Iterable[Config]) -> Config:
         check_hostnames=_last(c.check_hostnames for c in files),
         nested_containers=_last(c.nested_containers for c in files),
         mounts=tuple(m for c in files for m in c.mounts),
-        links=tuple(lk for c in files for lk in c.links),  # in order: the last one wins
+        # in order: the last one wins
+        symlinks=tuple(lk for c in files for lk in c.symlinks),
         repos=tuple(r for c in files for r in c.repos),
         dest=_last(c.dest for c in files),
         env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
@@ -233,7 +237,7 @@ def merge(configs: Iterable[Config]) -> Config:
         log_max_file=_last(c.log_max_file for c in files),
         log_dir=_last(c.log_dir for c in files),
         mount_order=tuple(e for c in files for e in c.ordered_mounts()),
-        link_order=tuple(e for c in files for e in c.ordered_links()),
+        symlink_order=tuple(e for c in files for e in c.ordered_links()),
     )
 
 
@@ -243,7 +247,7 @@ def _merge_agent(tables: list[AgentSettings]) -> AgentSettings:
         skip_permissions=_last(t.skip_permissions for t in tables),
         args=tuple(x for t in tables for x in t.args),
         mounts=tuple(x for t in tables for x in t.mounts),
-        links=tuple(x for t in tables for x in t.links),
+        symlinks=tuple(x for t in tables for x in t.symlinks),
         allowlist=tuple(dict.fromkeys(x for t in tables for x in t.allowlist)),
     )
 
@@ -307,7 +311,9 @@ def _parse(
         mounts=tuple(
             _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
         ),
-        links=tuple(_link(e) for e in _str_list(data.get("links", []), "links")),
+        symlinks=tuple(
+            _link(e) for e in _str_list(data.get("symlinks", []), "symlinks")
+        ),
         repos=tuple(
             _repo(e, path, file) for e in _str_list(data.get("repos", []), "repos")
         ),
@@ -485,10 +491,10 @@ def _env_entry(entry: str) -> str:
 
 
 def _link(entry: str) -> tuple[str, str]:
-    """A links entry "target:link" as (target, link), `~/` made the agent's home."""
+    """A symlinks entry "target:link" as (target, link), `~/` made the agent's home."""
     parts = entry.split(":")
     if len(parts) != 2:
-        raise Error(f"links entry {entry!r} is not target:link")
+        raise Error(f"symlinks entry {entry!r} is not target:link")
     target, link = (_container_path(p, entry) for p in parts)
     return target, link
 
@@ -519,7 +525,7 @@ def _workspaces_path(dest: str, what: str, name: str) -> str:
     if dest.startswith(("/", "~")):
         raise Error(
             f"{what} must be relative to /workspaces; for a fixed "
-            f'path, link it: links = ["/workspaces/{name}:{dest}"]'
+            f'path, link it: symlinks = ["/workspaces/{name}:{dest}"]'
         )
     norm = PurePosixPath(dest)
     if ".." in norm.parts or str(norm) == ".":
@@ -531,7 +537,7 @@ def _container_path(path: str, entry: str) -> str:
     if path == "~" or path.startswith("~/"):
         return AGENT_HOME + path[1:]
     if not path.startswith("/"):
-        raise Error(f"links entry {entry!r}: {path!r} is not absolute or ~/...")
+        raise Error(f"symlinks entry {entry!r}: {path!r} is not absolute or ~/...")
     return path
 
 
@@ -549,8 +555,8 @@ def _agent_settings(
             _mount(m, path)
             for m in _str_list(table.get("mounts", []), f"{agent}.mounts")
         ),
-        links=tuple(
-            _link(e) for e in _str_list(table.get("links", []), f"{agent}.links")
+        symlinks=tuple(
+            _link(e) for e in _str_list(table.get("symlinks", []), f"{agent}.symlinks")
         ),
         allowlist=tuple(
             _firewall_entry(e, "allowlist")

@@ -272,7 +272,7 @@ host), which gpg-agent restricts for forwarding, and link it where the container
 
 ```toml
 mounts = ["type=bind,src=/run/user/1000/gnupg/S.gpg-agent.extra,dst=/run/gpg-agent.sock"]
-links = ["/run/gpg-agent.sock:~/.gnupg/S.gpg-agent"]
+symlinks = ["/run/gpg-agent.sock:~/.gnupg/S.gpg-agent"]
 ```
 
 ```ini
@@ -282,10 +282,10 @@ links = ["/run/gpg-agent.sock:~/.gnupg/S.gpg-agent"]
 	gpgSign = true
 ```
 
-The container's keyring also needs your public key: `gpg --import` it in the container, again
-after each recreate. gpg then warns about `~/.gnupg`'s permissions (`links` makes it 755),
-the extra socket's refused commands and the key's trust: harmless, the commit is signed. The
-agent can sign anything as any key in your gpg-agent.
+The container's keyring also needs your public key: `gpg --import` it in the container,
+again after each recreate. gpg then warns about `~/.gnupg`'s permissions (`symlinks` makes
+it 755), the extra socket's refused commands and the key's trust: harmless, the commit is
+signed. The agent can sign anything as any key in your gpg-agent.
 
 **A token for your git host** (push to GitHub, `gh pr create`). Hand it over in `env` or
 `env_file`, and tell git to use it for HTTPS:

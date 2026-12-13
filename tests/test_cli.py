@@ -452,7 +452,7 @@ def test_config_text():
         allowlist=("github.com",),
         mounts=("type=bind,src=/a,dst=/a",),
         env=("A=1", "HOST"),
-        links=(("/a/rc", "/home/agent/.rc"),),
+        symlinks=(("/a/rc", "/home/agent/.rc"),),
         agents_settings={"fake": AgentSettings(
             args=("--settings", "/a b.json"), mounts=("type=bind,src=/f,dst=/f",),
         )},
@@ -506,7 +506,7 @@ def test_config_text():
         "  type=bind,src=/a,dst=/a (user)",
         "  type=bind,src=/f,dst=/f (user)",  # [fake]'s
     ]
-    i = lines.index("links (config's, installed agents'):")
+    i = lines.index("symlinks (config's, installed agents'):")
     assert lines[i + 1] == "  /home/agent/.rc -> /a/rc (user)"
     i = lines.index(f"clones (volume {PROJECT.volume}):")
     assert lines[i + 1 : i + 3] == [

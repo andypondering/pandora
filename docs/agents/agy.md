@@ -69,16 +69,16 @@ replace `/path/to/agy`.
 ```toml
 [agy]
 mounts = ["type=bind,src=/path/to/agy,dst=/mnt/agy,readonly"]
-links = ["/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md"]
+symlinks = ["/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md"]
 args = ["--settings", "/mnt/agy/settings.json"]
 ```
 
 Then `pandora up`. It creates the container with the mount and makes the link: in the
 agent container, `~/.gemini/AGENTS.md` points at `/mnt/agy/AGENTS.md`, which is your host's
-`/path/to/agy/AGENTS.md`. `links` is shorthand for a short `ln -s` script `up` runs;
-[config.md](../config.md#links) shows it. agy's `mounts` and `links` are merged into the
-top-level keys while agy is installed in the project's image; its `args` go before your own
-on every `pandora agy`.
+`/path/to/agy/AGENTS.md`. `symlinks` is shorthand for a short `ln -s` script `up` runs;
+[config.md](../config.md#symlinks) shows it. agy's `mounts` and `symlinks` are merged into
+the top-level keys while agy is installed in the project's image; its `args` go before your
+own on every `pandora agy`.
 
 **`settings.json` goes through `--settings`, not a link.** agy saves its settings (`/config`
 changes, the folders you trust) to `~/.gemini/antigravity-cli/settings.json` by writing a

@@ -120,7 +120,7 @@ table; replace `/path/to/opencode`.
 ```toml
 [opencode]
 mounts = ["type=bind,src=/path/to/opencode,dst=/mnt/opencode,readonly"]
-links = [
+symlinks = [
   "/mnt/opencode/opencode.jsonc:~/.config/opencode/opencode.jsonc",
   "/mnt/opencode/AGENTS.md:~/.config/opencode/AGENTS.md",
 ]

@@ -177,7 +177,7 @@ and pushed.** `pandora logs pandora`.
 for the same agent: [multi-repo.md](docs/multi-repo.md).
 
 **Use your own agent settings.** Mount the folder that holds them, and link each file where
-the agent looks with `links`: [agents.md](docs/agents.md#your-agent-settings).
+the agent looks with `symlinks`: [agents.md](docs/agents.md#your-agent-settings).
 
 **Give the agent a secret or an ignored file.** Env, env files, or a read-only mount outside
 the clone plus a symlink: [dev-env.md](docs/dev-env.md).

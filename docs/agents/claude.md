@@ -101,7 +101,7 @@ table; replace `/path/to/claude`.
 ```toml
 [claude]
 mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
-links = [
+symlinks = [
   "/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md",
   "/mnt/claude/settings.json:~/.claude/settings.json",
 ]
@@ -109,9 +109,9 @@ links = [
 
 Then `pandora up`. It creates the container with the mount and makes the links: in the
 agent container, `~/.claude/CLAUDE.md` points at `/mnt/claude/CLAUDE.md`, which is your
-host's `/path/to/claude/CLAUDE.md`. `links` is shorthand for a short `ln -s` script `up`
-runs; [config.md](../config.md#links) shows it. claude's `mounts` and `links` are merged
-into the top-level keys while claude is installed in the project's image.
+host's `/path/to/claude/CLAUDE.md`. `symlinks` is shorthand for a short `ln -s` script `up`
+runs; [config.md](../config.md#symlinks) shows it. claude's `mounts` and `symlinks` are
+merged into the top-level keys while claude is installed in the project's image.
 
 - **Instructions only as `CLAUDE.md`**: claude doesn't read an `AGENTS.md` in `~/.claude`.
   To share one with other agents, link it as `~/.claude/CLAUDE.md`.

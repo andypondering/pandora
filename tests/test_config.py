@@ -119,13 +119,13 @@ def test_agent_mounts_and_links(tmp_path):
     c = load_text(
         tmp_path,
         '[fake]\nmounts = ["type=bind,src=~/f,dst=/mnt/f,readonly"]\n'
-        'links = ["/mnt/f/rc:~/.fakerc"]',
+        'symlinks = ["/mnt/f/rc:~/.fakerc"]',
     )
     assert c.mounts == ()
     assert c.agent_settings("fake") == AgentSettings(
         skip_permissions=True,
         mounts=("type=bind,src=/home/u/f,dst=/mnt/f,readonly",),
-        links=(("/mnt/f/rc", "/home/agent/.fakerc"),),
+        symlinks=(("/mnt/f/rc", "/home/agent/.fakerc"),),
     )
 
 
@@ -159,10 +159,11 @@ def test_allowlist_for_installed_agents_only_after_the_top_level():
 def test_mounts_and_links_for_installed_agents_only_after_the_top_level():
     c = Config(
         mounts=("type=volume,src=top,dst=/top",),
-        links=(("/top", "/home/agent/top"),),
+        symlinks=(("/top", "/home/agent/top"),),
         agents_settings={
             "fake": AgentSettings(
-                mounts=("type=volume,src=f,dst=/f",), links=(("/f", "/home/agent/f"),)
+                mounts=("type=volume,src=f,dst=/f",),
+                symlinks=(("/f", "/home/agent/f"),),
             ),
             "other": AgentSettings(mounts=("type=volume,src=o,dst=/o",)),
         },
@@ -171,7 +172,7 @@ def test_mounts_and_links_for_installed_agents_only_after_the_top_level():
         "type=volume,src=top,dst=/top",
         "type=volume,src=f,dst=/f",
     )
-    assert c.links_for(["fake"]) == (
+    assert c.symlinks_for(["fake"]) == (
         ("/top", "/home/agent/top"),
         ("/f", "/home/agent/f"),
     )
@@ -397,16 +398,16 @@ def test_refused(tmp_path, text, words):
     assert words in refused(tmp_path, text)
 
 
-# links: "target:link", ~ is the agent's home
+# symlinks: "target:link", ~ is the agent's home
 
 
 def test_links(tmp_path):
     c = load_text(
         tmp_path,
-        'links = ["/mnt/agy/settings.json:~/.gemini/antigravity-cli/settings.json",'
+        'symlinks = ["/mnt/agy/settings.json:~/.gemini/antigravity-cli/settings.json",'
         ' "/mnt/tool:/home/agent/.config/tool"]',
     )
-    assert c.links == (
+    assert c.symlinks == (
         ("/mnt/agy/settings.json", "/home/agent/.gemini/antigravity-cli/settings.json"),
         ("/mnt/tool", "/home/agent/.config/tool"),
     )
@@ -416,7 +417,7 @@ def test_links(tmp_path):
     "entry", ["/a", "/a:/b:/c", ":/b", "/a:", "a:/b", "/a:b", "~x:/b", "/a:~x/b"]
 )
 def test_link_entry_refused(tmp_path, entry):
-    assert repr(entry) in refused(tmp_path, f"links = ['{entry}']")
+    assert repr(entry) in refused(tmp_path, f"symlinks = ['{entry}']")
 
 
 # repos: "HOST_PATH[:DEST]", DEST relative to /workspaces
@@ -448,7 +449,7 @@ def test_repos_entry_refused(tmp_path, entry):
 def test_repos_absolute_dest_points_to_links(tmp_path):
     error = refused(tmp_path, "repos = ['../backend:/opt/app']")
     assert "relative to /workspaces" in error
-    assert 'links = ["/workspaces/backend:/opt/app"]' in error
+    assert 'symlinks = ["/workspaces/backend:/opt/app"]' in error
 
 
 # dest: the primary's clone path under /workspaces
@@ -508,7 +509,7 @@ def test_merge_in_order_user_project_local():
     user = Config(
         allowlist=("a.com", "b.com"),
         mounts=("m",),
-        links=(("/u", "/home/agent/f"),),
+        symlinks=(("/u", "/home/agent/f"),),
         repos=(RepoEntry(Path("/u"), None, Path("/mc")),),
         env=("A=m", "B=m"),
         env_file=(Path("/m.env"),),
@@ -521,7 +522,7 @@ def test_merge_in_order_user_project_local():
         allowlist=("d.com",),
         denylist=("x.com", "y.com"),
         mounts=("l",),
-        links=(("/l", "/home/agent/f"),),
+        symlinks=(("/l", "/home/agent/f"),),
         repos=(RepoEntry(Path("/l"), "l", Path("/lc")),),
         env=("B=l",),
         env_file=(Path("/l.env"),),
@@ -533,7 +534,8 @@ def test_merge_in_order_user_project_local():
         allowlist=("a.com", "b.com", "c.com", "d.com"),
         denylist=("x.com", "y.com"),
         mounts=("m", "l"),
-        links=(("/u", "/home/agent/f"), ("/l", "/home/agent/f")),  # the last one wins
+        # the last one wins
+        symlinks=(("/u", "/home/agent/f"), ("/l", "/home/agent/f")),
         repos=(
             RepoEntry(Path("/u"), None, Path("/mc")),
             RepoEntry(Path("/l"), "l", Path("/lc")),
@@ -551,15 +553,16 @@ def test_merge_agent_lists_follow_their_file():
     link beats an earlier file's agent link for the same path."""
     user = Config(
         mounts=("u",),
-        links=(("/u", "/home/agent/a"),),
+        symlinks=(("/u", "/home/agent/a"),),
         agents_settings={"fake": AgentSettings(
-            mounts=("u-fake",), links=(("/u-fake", "/home/agent/f"),),
+            mounts=("u-fake",), symlinks=(("/u-fake", "/home/agent/f"),),
         )},
     )  # fmt: skip
-    local = Config(mounts=("l",), links=(("/l", "/home/agent/f"),))
+    local = Config(mounts=("l",), symlinks=(("/l", "/home/agent/f"),))
     merged = merge([user, Config(), local])
     assert merged.mounts_for(["fake"]) == ("u", "u-fake", "l")
-    assert merged.links_for(["fake"])[-1] == ("/l", "/home/agent/f")  # the last one wins
+    # the last one wins
+    assert merged.symlinks_for(["fake"])[-1] == ("/l", "/home/agent/f")
     assert merged.mounts_for([]) == ("u", "l")
 
 
@@ -624,7 +627,7 @@ def test_merge_agent_settings_per_key():
                 skip_permissions=False,
                 args=("-m",),
                 mounts=("m",),
-                links=(("/u", "/a"),),
+                symlinks=(("/u", "/a"),),
                 allowlist=("m.example",),
             )
         }
@@ -632,7 +635,7 @@ def test_merge_agent_settings_per_key():
     local = Config(
         agents_settings={
             "fake": AgentSettings(
-                args=("-l",), mounts=("l",), links=(("/l", "/a"),),
+                args=("-l",), mounts=("l",), symlinks=(("/l", "/a"),),
                 allowlist=("l.example",),
             )
         }
@@ -642,7 +645,7 @@ def test_merge_agent_settings_per_key():
         skip_permissions=False,
         args=("-m", "-l"),
         mounts=("m", "l"),
-        links=(("/u", "/a"), ("/l", "/a")),  # the last one wins
+        symlinks=(("/u", "/a"), ("/l", "/a")),  # the last one wins
         allowlist=("m.example", "l.example"),
     )
 

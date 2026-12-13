@@ -108,7 +108,7 @@ replace `/path/to/kimi`.
 ```toml
 [kimi]
 mounts = ["type=bind,src=/path/to/kimi,dst=/mnt/kimi"]
-links = [
+symlinks = [
   "/mnt/kimi/tui.toml:~/.kimi-code/tui.toml",
   "/mnt/kimi/AGENTS.md:~/.kimi-code/AGENTS.md",
 ]

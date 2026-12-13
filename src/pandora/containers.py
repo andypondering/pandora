@@ -352,8 +352,8 @@ def up(
     )
     actions = plan(fw_found, agent_found, recreate_fw, recreate_agent)
     _act(project, specs, actions, volumes, fw, repos, say)
-    links = cfg.links_for(a.name for a in installed)
-    _make_links(project, links, say)  # after _act: a failed link keeps the containers
+    symlinks = cfg.symlinks_for(a.name for a in installed)
+    _make_links(project, symlinks, say)  # after _act: a failed one keeps the containers
 
 
 def reload_firewall(
@@ -577,7 +577,7 @@ def _make_links(
         return
     for target, link in links:
         say(f"link {link} -> {target}")
-    docker.exec_in(project.container, link_argv(links), what="links")
+    docker.exec_in(project.container, link_argv(links), what="symlinks")
 
 
 def _clones(

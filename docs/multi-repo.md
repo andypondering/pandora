@@ -53,7 +53,7 @@ The primary is at `/workspaces/<its dir name>`, or at its [`dest`](config.md#des
   `/workspaces/shared`.
 - **`DEST`** puts it elsewhere under `/workspaces`: `"../libs/shared:libs/shared"` ->
   `/workspaces/libs/shared`. For a fixed path outside `/workspaces`, add a link:
-  `links = ["/workspaces/backend:/opt/app"]`.
+  `symlinks = ["/workspaces/backend:/opt/app"]`.
 
 A linked worktree or a subdir names its repo: the clone is of the repo's main worktree, and
 seeded from its `HEAD`. Two repos at one path are refused, naming both: give one a `DEST`.
