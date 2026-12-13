@@ -43,9 +43,9 @@ to `origin`) owned by `agent`, `pandora-install`, every shipped agent's and exte
 `pandora` session.
 There is no `sudo`, and no program keeps a setuid or setgid bit: the agent container runs
 with no capabilities and `no-new-privileges`, so nothing in it could raise privileges. The
-missing setuid bits matter with `nested_containers`, which drops `no-new-privileges`
-([docker-in-docker.md](docker-in-docker.md)); a setuid program your build steps install
-works there again. The images stay `USER root`, so project build
+missing setuid bits matter with `nested_containers`, which drops `no-new-privileges`: there a
+setuid program would make the agent root on the host, so `up` refuses an image with one
+([docker-in-docker.md](docker-in-docker.md#containers-inside-the-agent-container)). The images stay `USER root`, so project build
 steps install as root; containers run as `agent`. For system packages, see
 [dev-env.md](dev-env.md#system-packages-and-root).
 

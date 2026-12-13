@@ -208,8 +208,18 @@ def test_up_refuses_nested_containers_without_the_podman_extension(fake, p, monk
     assert not fake.containers
 
 
+def test_up_refuses_nested_containers_with_a_setuid_program(fake, p, monkeypatch):
+    monkeypatch.setattr(images, "installed_extensions", lambda i: ("podman",))
+    monkeypatch.setattr(images, "privileged_files", lambda i: ("/usr/bin/sudo", "/bin/su"))
+    cfg = dataclasses.replace(CONFIG, nested_containers=True)
+    with pytest.raises(Error, match="root on the host.*: /usr/bin/sudo, /bin/su$"):
+        up(p, cfg=cfg)
+    assert not fake.containers
+
+
 def test_up_takes_nested_containers_with_the_podman_extension(fake, p, monkeypatch):
     monkeypatch.setattr(images, "installed_extensions", lambda i: ("podman",))
+    monkeypatch.setattr(images, "privileged_files", lambda i: ())
     runs: list[list[str]] = []
     monkeypatch.setattr(docker, "run", lambda argv: runs.append(argv) or fake.run(argv))
     up(p, cfg=dataclasses.replace(CONFIG, nested_containers=True))

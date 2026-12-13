@@ -265,13 +265,22 @@ def _entry(entry: str) -> str:
 
 
 def _check_nested(cfg: Config, image: str) -> None:
-    """Refuse nested_containers when image lacks the podman extension."""
-    if cfg.nested_containers is not True or "podman" in images.installed_extensions(image):
+    """Refuse nested_containers when image lacks the podman extension, or holds a file that
+    would raise the agent to root (no no-new-privileges there)."""
+    if cfg.nested_containers is not True:
         return
-    raise Error(
-        "nested_containers needs the podman extension: uncomment "
-        "`RUN pandora-install podman` in .pandora/Dockerfile, then run `pandora up`"
-    )
+    if "podman" not in images.installed_extensions(image):
+        raise Error(
+            "nested_containers needs the podman extension: uncomment "
+            "`RUN pandora-install podman` in .pandora/Dockerfile, then run `pandora up`"
+        )
+    if found := images.privileged_files(image):
+        raise Error(
+            "nested_containers refuses setuid and setgid programs (and cap_setuid or "
+            "cap_setgid file caps): there they make the agent root on the host "
+            "(docs/docker-in-docker.md). Remove them in .pandora/Dockerfile, e.g. "
+            f"`RUN chmod ug-s <path>` or `setcap -r <path>`: {', '.join(found)}"
+        )
 
 
 @dataclass(frozen=True)

@@ -313,7 +313,8 @@ them. Refused as a `repos` `DEST` is: absolute, `.`, or leaving `/workspaces`.
 Lets the agent run its own containers with rootless Podman inside the agent container. Its
 containers share the agent's network, so the firewall's allowlist applies to them. It needs
 the podman extension in the project image: uncomment `RUN pandora-install podman` in
-`.pandora/Dockerfile` ([images.md](images.md#extensions)); without it, `up` refuses. This
+`.pandora/Dockerfile` ([images.md](images.md#extensions)); without it, `up` refuses. `up`
+also refuses an image with a setuid or setgid program. This
 hands the agent more of the host's kernel: user namespaces, mounts, and a wider seccomp
 profile. Read [docker-in-docker.md](docker-in-docker.md#containers-inside-the-agent-container)
 for what it costs before you turn it on.

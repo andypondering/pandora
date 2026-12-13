@@ -331,6 +331,31 @@ def test_installed_extensions_reads_the_image_and_takes_none_from_an_older_base(
     ]  # fmt: skip
 
 
+def test_privileged_files_reads_setuid_bits_and_setuid_caps_as_root(monkeypatch):
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        return (
+            "mode /usr/bin/sudo\n"
+            "/usr/bin/newuidmap cap_setuid=ep\n"
+            "/usr/bin/newgidmap cap_setgid=ep\n"
+            "/usr/bin/ping cap_net_raw=ep\n"
+            "/opt/tool cap_net_admin,cap_setgid=ep\n"
+            "/opt/my tool = cap_setuid+ep\n"
+            "/opt/all =ep\n"
+        )
+
+    monkeypatch.setattr(images.docker, "run", run)
+    assert images.privileged_files("img") == (
+        "/usr/bin/sudo", "/opt/tool", "/opt/my tool", "/opt/all",
+    )  # fmt: skip
+    assert calls == [
+        ["docker", "run", "--rm", "--network", "none", "-u", "0", "--entrypoint", "sh",
+         "img", "-c", images.PRIVILEGED_SCRIPT],
+    ]  # fmt: skip
+
+
 def test_installed_agents_reads_the_image(monkeypatch):
     calls = []
 

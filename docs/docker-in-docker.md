@@ -85,12 +85,18 @@ podman compose up              # or: docker compose up
 - **Paths are the agent's**: `-v ./src:/app` mounts the agent's clone.
 - **Images and containers live in a volume**, `pandora-<key>-containers`: they survive a
   recreate of the agent container; `down -v` removes them with the project's other volumes.
-- `up` refuses the key when the project image lacks the extension.
+- `up` refuses the key when the project image lacks the extension, or holds a setuid or
+  setgid program (below).
 
 Know what it hands over. The agent container gets `SETUID` and `SETGID` (for `newuidmap`,
 which maps the agent's 65536 sub-IDs), loses `no-new-privileges`, and runs with a seccomp
 profile that adds namespace and mount calls to Docker's default. The base images keep no
-setuid program, so nothing in the container uses the lost `no-new-privileges`. The firewall's
+setuid program, so nothing in the container uses the lost `no-new-privileges`, and `up`
+keeps it so: it refuses an image with a setuid or setgid program, or a file with the
+`cap_setuid` or `cap_setgid` capability other than `newuidmap` and `newgidmap`, and names
+them. Such a program, `sudo` for one, would run as user ID 0, which is the host's root, and
+the unmasked `/proc/sys` (below) lets that user take over the host. Remove them in `.pandora/Dockerfile`:
+`RUN chmod ug-s <path>`, or `setcap -r <path>`. The firewall's
 rules stay out of reach: what the agent gains, it gains inside namespaces it creates. The
 cost is the kernel:
 

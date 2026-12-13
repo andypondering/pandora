@@ -556,6 +556,22 @@ def test_podman_leaves_no_setuid_or_setgid_programs(with_podman):
     assert out(with_podman, "find", "/", "-xdev", "-type", "f", "-perm", "/6000") == ""
 
 
+def test_privileged_files_finds_what_build_steps_add(with_podman):
+    assert images.privileged_files(with_podman) == ()
+    tag = f"{with_podman}-privileged"
+    subprocess.run(
+        ["docker", "build", "-q", "-t", tag, "-"],
+        input=f"FROM {with_podman}\n"
+        "RUN chmod u+s /usr/bin/env && setcap cap_setgid=ep /usr/bin/id "
+        "&& setcap cap_net_raw=ep /usr/bin/cat\n",  # net_raw: clipped, not reported
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    try:
+        assert images.privileged_files(tag) == ("/usr/bin/env", "/usr/bin/id")
+    finally:
+        subprocess.run(["docker", "rmi", tag], check=False, capture_output=True)
+
+
 def test_podman_refuses_a_version(default_base):
     r = run(default_base, "pandora-install", "podman:5")
     assert r.returncode == 1

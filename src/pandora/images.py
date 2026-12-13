@@ -134,6 +134,38 @@ def installed_extensions(image: str) -> tuple[str, ...]:
     return tuple(out.split())
 
 
+# setuid/setgid files, then every file cap; GNU find (both base images)
+PRIVILEGED_SCRIPT = (
+    "find / -xdev -type f -perm /6000 -printf 'mode %p\\n'"
+    " && find / -xdev -type f -exec getcap {} +"
+)
+# nested_containers' own: the podman extension gives them their file caps
+ID_MAPPERS = ("newuidmap", "newgidmap")
+
+
+def privileged_files(image: str) -> tuple[str, ...]:
+    """Files in image that would raise the agent to uid 0 without no-new-privileges: setuid
+    or setgid bits, cap_setuid/cap_setgid (the bounding set clips any other file cap)."""
+    out = docker.run([
+        "docker", "run", "--rm", "--network", "none", "-u", "0", "--entrypoint", "sh",
+        image, "-c", PRIVILEGED_SCRIPT,
+    ])  # fmt: skip
+    return tuple(path for line in out.splitlines() if (path := _privileged(line)))
+
+
+def _privileged(line: str) -> str | None:
+    """The path of a PRIVILEGED_SCRIPT line that raises privileges, else None."""
+    if line.startswith("mode "):
+        return line.removeprefix("mode ")
+    # getcap: `path caps`; older libcap: `path = caps`; all caps: `path =ep`
+    path, _, caps = line.rpartition(" ")
+    path = path.removesuffix(" =")
+    if not path or path.rsplit("/", 1)[-1] in ID_MAPPERS:
+        return None
+    every = caps.startswith("=")
+    return path if every or "cap_setuid" in caps or "cap_setgid" in caps else None
+
+
 def project_dockerfile(base_image: str, enabled: Iterable[str]) -> str:
     """The project Dockerfile `init` writes: FROM base_image, the enabled agents uncommented."""
     enabled = set(enabled)
