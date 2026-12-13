@@ -472,7 +472,8 @@ def test_config_text():
         project.Repo(PROJECT.main_worktree, PROJECT.dest, "pandora"),
         project.Repo(Path("/home/u/backend"), "backend", "pandora-proj"),
     )
-    text = cli.config_text(PROJECT, layers, (AGENT,), composed, repos)
+    cfg = config.merge(c for _, _, c in layers)
+    text = cli.config_text(PROJECT, layers, cfg, (AGENT,), composed, repos)
     lines = text.splitlines()
     assert f"project: {PROJECT.main_worktree}" in lines
     assert f"agent container: {PROJECT.container}" in lines
@@ -519,13 +520,14 @@ def test_config_text_names_the_file_that_sets_dest():
         ("local", Path("/p/.pandora/config.local.toml"), config.Config(dest="old")),
     ]
     repos = (project.Repo(PROJECT.main_worktree, "old", "pandora"),)
-    lines = cli.config_text(PROJECT, layers, (AGENT,), (), repos).splitlines()
+    cfg = config.Config(dest="old")
+    lines = cli.config_text(PROJECT, layers, cfg, (AGENT,), (), repos).splitlines()
     i = lines.index(f"clones (volume {PROJECT.volume}):")
     assert lines[i + 1] == f"  /workspaces/old: {PROJECT.main_worktree} (local)"
 
 
 def test_config_text_before_a_build():
-    text = cli.config_text(PROJECT, (), None, (), ())
+    text = cli.config_text(PROJECT, (), config.Config(), None, (), ())
     assert (
         "installed agents: unknown (the project image is not built)"
         in text.splitlines()
@@ -535,7 +537,7 @@ def test_config_text_before_a_build():
 
 def test_config_text_log_unlimited():
     cfg = config.Config(log_max_size="-1", log_max_file=2)
-    text = cli.config_text(PROJECT, [("user", Path("/u"), cfg)], None, (), ())
+    text = cli.config_text(PROJECT, [("user", Path("/u"), cfg)], cfg, None, (), ())
     assert "log.max_size: -1, unlimited (user)" in text.splitlines()
 
 
@@ -790,9 +792,9 @@ def test_build_notes_the_containers_worktree(
 def test_config_text_says_where_the_config_comes_from():
     wt = project.Project(main_worktree=Path("/p"), here=Path("/wt"), key="p-1",
                          state_dir=Path("/s"), worktree=True)  # fmt: skip
-    lines = cli.config_text(wt, (), (), (), ()).splitlines()
+    lines = cli.config_text(wt, (), config.Config(), (), (), ()).splitlines()
     assert lines[:2] == ["project: /p", "config from: /wt"]
-    lines = cli.config_text(PROJECT, (), (), (), ()).splitlines()
+    lines = cli.config_text(PROJECT, (), config.Config(), (), (), ()).splitlines()
     assert lines[1] == "config from: /p"
 
 

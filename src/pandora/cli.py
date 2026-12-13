@@ -497,7 +497,7 @@ def _config(args: argparse.Namespace) -> None:
     config_allowlist = cfg.allowlist_for(a.name for a in agents_in)
     allowlist = firewall.compose(config_allowlist, agents_in, cfg.denylist)
     repos = project.resolve_repos(p, cfg.repos, cfg.dest)
-    print(config_text(p, layers, installed, allowlist, repos))
+    print(config_text(p, layers, cfg, installed, allowlist, repos))
 
 
 def _note_worktree(p: project.Project) -> None:
@@ -511,13 +511,13 @@ Layers = Sequence[tuple[config.Layer, Path, config.Config]]
 def config_text(
     p: project.Project,
     layers: Layers,
+    cfg: config.Config,
     installed: tuple[Agent, ...] | None,
     allowlist: Iterable[str],
     repos: Iterable[project.Repo],
 ) -> str:
-    """The effective config, for `pandora config`, each setting with the file it came
-    from; installed is None before a build."""
-    cfg = config.merge(c for _, _, c in layers)
+    """The effective config (cfg, the layers merged), for `pandora config`, each setting
+    with the file it came from; installed is None before a build."""
     names = [a.name for a in installed] if installed is not None else agents.names()
     lines = [
         f"project: {p.main_worktree}",
