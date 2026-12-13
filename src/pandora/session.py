@@ -2,9 +2,10 @@
 socket in <state dir>/origin/, which the agent container sees at /run/pandora/.
 
 One request line per connection, from the image's `pandora-origin`, naming the clone by
-its path under /workspaces (DEST):
+its path under /workspaces (DEST); the project's recorded repos map it to a host repo:
 - `upload-pack DEST`: the agent's fetch from the host repo; branches and tags only, protocol v0.
-- `published DEST`: the agent pushed to its outbox; fetch `pandora` into the host's `pandora/*`.
+- `published DEST`: the agent pushed to its outbox; fetch the clone's remote (`pandora` for
+  the primary) in the host repo, into its `<remote>/*`.
 An unknown DEST is logged and closed; anything else, including pandora-origin's empty
 liveness probe, just closes.
 """
@@ -17,9 +18,8 @@ from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from pandora import HOST_GIT, Error, activity
-from pandora.clone import REMOTE
-from pandora.project import Project
+from pandora import HOST_GIT, Error, activity, clone
+from pandora.project import Project, Repo
 
 SOCKET_DIR = "origin"  # in the state dir; mounted at /run/pandora/
 REQUEST_MAX = 4096  # bytes of the request line
@@ -50,7 +50,7 @@ def serving(project: Project) -> Generator[Path]:
     _remove_stale(d)
     path = d / f"{os.getpid()}.sock"
     listener = _bind(path)
-    server = _Server(project, listener, _git_dir(project))
+    server = _Server(project, listener)
     thread = threading.Thread(target=server.accept_loop, daemon=True)
     thread.start()
     try:
@@ -120,17 +120,12 @@ class Fetcher:
 
 
 class _Server:
-    def __init__(
-        self,
-        project: Project,
-        listener: socket.socket,
-        git_dir: str,
-    ):
+    def __init__(self, project: Project, listener: socket.socket):
         self.project = project
         self.listener = listener
-        self.git_dir = git_dir
         self.stopped = threading.Event()
-        self.fetcher = Fetcher(self.fetch_published)
+        self._fetchers: dict[Repo, Fetcher] = {}  # one per repo: coalesced per repo
+        self._lock = threading.Lock()
 
     def accept_loop(self) -> None:
         self.listener.settimeout(ACCEPT_POLL)
@@ -153,16 +148,41 @@ class _Server:
             event = EVENTS.get(verb)
             if event is None or not dest:
                 return
-            if dest != self.project.dest:
-                activity.write(self.project, event, f"unknown repo {dest!r}")
-            elif verb == "upload-pack":
-                self.upload_pack(conn)
+            repo = self.repo(dest, event)
+            if repo is None:
+                return
+            if verb == "upload-pack":
+                self.upload_pack(conn, repo)
             else:
-                self.fetcher.trigger()
+                self.fetcher(repo).trigger()
 
-    def upload_pack(self, conn: socket.socket) -> None:
+    def repo(self, dest: str, event: str) -> Repo | None:
+        """The recorded repo cloned at dest (read per request: `up` may add one); None,
+        logged, if there is none."""
+        try:
+            repos = clone.load_repos(self.project)
+        except Error as e:
+            activity.write(self.project, event, str(e))
+            return None
+        repo = next((r for r in repos if r.dest == dest), None)
+        if repo is None:
+            activity.write(self.project, event, f"unknown repo {dest!r}")
+        return repo
+
+    def fetcher(self, repo: Repo) -> Fetcher:
+        with self._lock:
+            if repo not in self._fetchers:
+                self._fetchers[repo] = Fetcher(lambda: self.fetch_published(repo))
+            return self._fetchers[repo]
+
+    def upload_pack(self, conn: socket.socket, repo: Repo) -> None:
+        try:
+            git_dir = _git_dir(repo.host)
+        except Error as e:
+            activity.write(self.project, "agent fetch", f"failed: {e}")
+            return
         r = subprocess.run(
-            upload_pack_argv(self.git_dir),
+            upload_pack_argv(git_dir),
             stdin=conn.fileno(), stdout=conn.fileno(), stderr=subprocess.PIPE,
             env=upload_pack_env(os.environ), check=False,
         )  # fmt: skip
@@ -172,11 +192,11 @@ class _Server:
         else:
             activity.write(self.project, "agent fetch", "served")
 
-    def fetch_published(self) -> None:
+    def fetch_published(self, repo: Repo) -> None:
         # --no-write-fetch-head: a `git pull` of the user's may be reading it
-        argv = [*HOST_GIT, "-C", str(self.project.main_worktree)]
+        argv = [*HOST_GIT, "-C", str(repo.host)]
         # not -q: hides it
-        argv += ["fetch", "--porcelain", "--no-write-fetch-head", REMOTE]
+        argv += ["fetch", "--porcelain", "--no-write-fetch-head", repo.remote]
         try:
             r = subprocess.run(
                 argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
@@ -191,7 +211,9 @@ class _Server:
             )
             return
         for update in fetched_updates(r.stdout) or ["nothing new"]:
-            activity.write(self.project, "agent push", f"fetched {REMOTE}: {update}")
+            activity.write(
+                self.project, "agent push", f"fetched {repo.remote}: {update}"
+            )
 
 
 def fetched_updates(porcelain: str) -> list[str]:
@@ -235,14 +257,13 @@ def _bind(path: Path) -> socket.socket:
     return s
 
 
-def _git_dir(project: Project) -> str:
+def _git_dir(host: Path) -> str:
     """The host repo's git dir: upload-pack --strict takes no work tree."""
     r = subprocess.run(
-        [*HOST_GIT, "-C", str(project.main_worktree), "rev-parse",
+        [*HOST_GIT, "-C", str(host), "rev-parse",
          "--path-format=absolute", "--git-common-dir"],
         capture_output=True, text=True, check=False,
     )  # fmt: skip
     if r.returncode:
-        where = project.main_worktree
-        raise Error(f"git rev-parse failed in {where}: {r.stderr.strip()}")
+        raise Error(f"git rev-parse failed in {host}: {r.stderr.strip()}")
     return r.stdout.strip()

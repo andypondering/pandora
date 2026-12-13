@@ -5,7 +5,9 @@ Git starts the helper for a `pandora::<key>` URL, asks its capabilities, then se
 helper's blank-line reply, the same stdin/stdout carry the pack protocol, so the
 helper execs the transport program in a container on them (clone.transport).
 
-Git runs the helper in the repo's top dir: the project comes from there, never the URL.
+Git runs the helper in the repo's top dir: the project comes from there, never the URL
+alone. Another project's `<key>/<dest>` is accepted only where that project's recorded
+repos list this repo at dest.
 """
 
 import os
@@ -14,10 +16,10 @@ from pathlib import Path
 from typing import BinaryIO
 
 from pandora import Error, activity
-from pandora.clone import SERVICES, check_key, transport
+from pandora.clone import SERVICES, resolve_address, transport
 from pandora.project import locate
 
-VERBS = {"git-upload-pack": "git fetch pandora", "git-receive-pack": "git push pandora"}
+VERBS = {"git-upload-pack": "git fetch", "git-receive-pack": "git push"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,15 +28,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if len(args) != 2:
             raise Error("usage: git-remote-pandora <remote> <address> (git runs it)")
-        project = locate(Path.cwd())
-        check_key(args[1], project)
+        project, repo = resolve_address(args[1], locate(Path.cwd()))
         build = transport(project)  # before serving: a refusal then reaches git cleanly
         service = serve(sys.stdin.buffer, sys.stdout.buffer)
         if service is None:
             return 0
-        argv_ = build(project, service)
+        argv_ = build(project, service, repo.dest)
         # the outcome is git's to print: the exec below leaves no one to log it
-        activity.write(project, VERBS[service], "started")
+        activity.write(project, f"{VERBS[service]} {repo.remote}", "started")
     except Error as e:
         print(f"git-remote-pandora: {e}", file=sys.stderr)
         return 1

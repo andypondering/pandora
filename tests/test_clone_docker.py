@@ -13,10 +13,10 @@ from pathlib import Path
 import pytest
 
 from pandora import activity, session
-from pandora.clone import add_remote, ensure_outbox, seed
+from pandora.clone import add_remote, ensure_outbox, primary, save_repos, seed
 from pandora.docker import PROJECT_LABEL
 from pandora.images import DEFAULT_TAG, build_uid_image, project_dockerfile, run_image
-from pandora.project import Project, locate
+from pandora.project import Project, RepoEntry, locate, resolve_repos
 
 pytestmark = pytest.mark.docker
 
@@ -86,9 +86,9 @@ def start(p: Project, label: str) -> None:
 
 
 def seeded(p: Project) -> None:
-    add_remote(p)
-    ensure_outbox(p)
-    seed(p)
+    add_remote(p, primary(p))
+    ensure_outbox(p, p.dest)
+    seed(p, primary(p))
 
 
 def in_clone(p: Project, *args: str) -> str:
@@ -211,3 +211,40 @@ def test_agent_fetches_and_pushes_origin_during_a_session(project):
             time.sleep(0.1)
         log = activity.read(activity.log_dir(p))
         assert r.stdout.strip() == sha, f"push: {push.stderr}\nactivity log: {log}"
+
+
+def test_several_repos_nested_and_beside_push_to_their_hosts(project, tmp_path):
+    """A nested and a sibling repo: each seeded at its dest, each push reaches its host."""
+    p = project
+    hosts = {"proj/frontend": p.main_worktree / "frontend", "backend": tmp_path / "backend"}
+    for host in hosts.values():
+        host.mkdir()
+        git(host, "init", "-q", "-b", "main")
+        git(host, "commit", "-q", "--allow-empty", "-m", host.name)
+    entries = [RepoEntry(h, None, Path("c")) for h in hosts.values()]
+    repos = resolve_repos(p, entries)
+    save_repos(p, repos)
+    for repo in repos:
+        add_remote(p, repo)
+        ensure_outbox(p, repo.dest)
+    for repo in repos:
+        seed(p, repo)
+    with session.serving(p):
+        for dest, host in hosts.items():
+            ws = f"/workspaces/{dest}"
+            assert sh("docker", "exec", "-u", "agent", p.container,
+                      "git", "-C", ws, "log", "-1", "--format=%s") == host.name  # fmt: skip
+            sh("docker", "exec", "-u", "agent", p.container, "git", "-C", ws,
+               "-c", "user.name=a", "-c", "user.email=a@a",
+               "commit", "-q", "--allow-empty", "-m", "agent")  # fmt: skip
+            sh("docker", "exec", "-u", "agent", p.container, "git", "-C", ws,
+               "push", "-q", "origin", "main")  # fmt: skip
+            for _ in range(600):
+                r = subprocess.run(
+                    ["git", "log", "-1", "--format=%s", "pandora-proj/main"],
+                    cwd=host, capture_output=True, text=True, check=False,
+                )  # fmt: skip
+                if r.stdout.strip() == "agent":
+                    break
+                time.sleep(0.1)
+            assert r.stdout.strip() == "agent", activity.read(activity.log_dir(p))

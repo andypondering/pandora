@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from pandora import Error, activity, session
-from pandora.clone import add_remote, ensure_outbox, seed
-from pandora.project import Project, locate
+from pandora.clone import add_remote, ensure_outbox, primary, save_repos, seed
+from pandora.project import Project, RepoEntry, locate, resolve_repos
 
 ROOT = Path(__file__).resolve().parent.parent  # holds the git-remote-pandora wrapper
 
@@ -106,9 +106,9 @@ def docker_log(tmp_path: Path) -> list[str]:
 
 def seeded(host: Path) -> tuple[Project, Path]:
     p = locate(host)
-    add_remote(p)
-    ensure_outbox(p)
-    seed(p)
+    add_remote(p, primary(p))
+    ensure_outbox(p, p.dest)
+    seed(p, primary(p))
     return p, Path(os.environ["FAKE_DOCKER_STATE"]).parent / "volume" / "proj"
 
 
@@ -118,8 +118,8 @@ def seeded(host: Path) -> tuple[Project, Path]:
 def test_add_remote_writes_settings_once(env):
     host, _ = env
     p = locate(host)
-    add_remote(p)
-    add_remote(p)  # already there: no change
+    add_remote(p, primary(p))
+    add_remote(p, primary(p))  # already there: no change
     assert git(host, "config", "--get-all", "remote.pandora.push").splitlines() == [
         "+refs/heads/*:refs/remotes/origin/*",
         "+refs/tags/*:refs/tags/*",
@@ -131,14 +131,14 @@ def test_add_remote_refuses_another_pandora_remote(env):
     host, _ = env
     git(host, "remote", "add", "pandora", "https://example.com/fork.git")
     with pytest.raises(Error, match="already"):
-        add_remote(locate(host))
+        add_remote(locate(host), primary(locate(host)))
 
 
 def test_add_remote_refuses_without_helper_on_path(env, monkeypatch):
     host, _ = env
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     with pytest.raises(Error, match="git-remote-pandora"):
-        add_remote(locate(host))
+        add_remote(locate(host), primary(locate(host)))
 
 
 # --- seeding: the clone looks as if the agent had cloned the host repo ---
@@ -167,8 +167,8 @@ def test_seed_from_linked_worktree_uses_main_worktree_head(env, tmp_path):
     host, _ = env
     git(host, "worktree", "add", "-q", str(tmp_path / "wt"), "feat")
     p = locate(tmp_path / "wt")
-    add_remote(p)
-    seed(p)
+    add_remote(p, primary(p))
+    seed(p, primary(p))
     assert git(tmp_path / "volume" / "proj", "branch", "--show-current") == "main"
 
 
@@ -176,8 +176,8 @@ def test_seed_with_worktree_uses_its_head(env, tmp_path):
     host, _ = env
     git(host, "worktree", "add", "-q", str(tmp_path / "wt"), "feat")
     p = locate(tmp_path / "wt", worktree=True)
-    add_remote(p)
-    seed(p)
+    add_remote(p, primary(p))
+    seed(p, primary(p))
     clone = tmp_path / "volume" / "proj"
     assert git(clone, "branch", "--show-current") == "feat"
     assert git(clone, "rev-parse", "HEAD") == git(host, "rev-parse", "feat")
@@ -199,9 +199,9 @@ def test_seed_refuses_empty_repo(env, tmp_path):
     empty.mkdir()
     git(empty, "init", "-q")
     p = locate(empty)
-    add_remote(p)
+    add_remote(p, primary(p))
     with pytest.raises(Error, match="commit"):
-        seed(p)
+        seed(p, primary(p))
 
 
 def test_seed_points_origin_at_the_session_and_the_outbox(env, tmp_path):
@@ -221,7 +221,7 @@ def test_ensure_outbox_makes_a_bare_repo_with_its_hook_again(env, tmp_path):
     p = locate(host)
     outbox = tmp_path / "lib" / "outbox" / "proj.git"
     for _ in range(2):  # every up: idempotent
-        ensure_outbox(p)
+        ensure_outbox(p, p.dest)
         assert git(outbox, "rev-parse", "--is-bare-repository") == "true"
         hook = outbox / "hooks" / "post-receive"
         assert hook.read_text() == "#!/bin/sh\nexec pandora-origin published\n"
@@ -396,3 +396,114 @@ def test_helper_refuses_another_projects_key(env, tmp_path):
     before = activity.read(activity.log_dir(locate(host)))
     assert "not this project's remote" in helper_fails(host)
     assert activity.read(activity.log_dir(locate(host))) == before
+
+
+# --- several repos: one project, a clone each ---
+
+
+@pytest.fixture
+def multi(env, tmp_path, monkeypatch):
+    """env's `proj` listing a sibling `backend` and a nested `proj/frontend`, cloned as up
+    does: (project, {dest: Repo}, the volume)."""
+    host, ws = env
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    git(host, "commit", "-q", "--allow-empty", "-m", "host")
+    for path in (tmp_path / "backend", host / "frontend"):
+        path.mkdir()
+        git(path, "init", "-q", "-b", "main")
+        git(path, "commit", "-q", "--allow-empty", "-m", path.name)
+    p = locate(host)
+    entries = [RepoEntry(tmp_path / "backend", None, Path("c")),
+               RepoEntry(host / "frontend", None, Path("c"))]  # fmt: skip
+    repos = resolve_repos(p, entries)
+    save_repos(p, repos)
+    for repo in repos:
+        add_remote(p, repo)
+        ensure_outbox(p, repo.dest)
+    for repo in repos:  # parents first, as up orders them
+        seed(p, repo)
+    return p, {r.dest: r for r in repos}, ws
+
+
+def test_each_repo_is_seeded_at_its_dest(multi):
+    p, repos, ws = multi
+    assert set(repos) == {"proj", "backend", "proj/frontend"}
+    for dest, name in (("backend", "backend"), ("proj/frontend", "frontend")):
+        clone = ws / dest
+        assert git(clone, "log", "-1", "--format=%s", "origin/main") == name
+        assert git(clone, "config", "remote.origin.url") == f"/pandora/origin/{dest}"
+    # the nested clone sits in the primary's checkout, untracked there as on the host
+    assert "frontend/" in git(ws / "proj", "status", "--porcelain")
+
+
+def test_other_repos_get_a_remote_named_after_the_primary(multi):
+    p, repos, _ = multi
+    back = repos["backend"].host
+    assert git(back, "config", "remote.pandora-proj.url") == f"pandora::{p.key}/backend"
+    assert "pandora" not in git(back, "remote").split()
+
+
+def test_fetch_and_push_another_repos_clone_through_the_helper(multi):
+    p, repos, ws = multi
+    back = repos["backend"].host
+    git(ws / "backend", "commit", "-q", "--allow-empty", "-m", "agent")
+    git(back, "fetch", "-q", "pandora-proj")
+    assert git(back, "log", "-1", "--format=%s", "pandora-proj/main") == "agent"
+    git(back, "commit", "-q", "--allow-empty", "-m", "host2")
+    git(back, "push", "-q", "pandora-proj")
+    assert git(ws / "backend", "log", "-1", "--format=%s", "origin/main") == "host2"
+    assert last_logged(p.main_worktree) == "git push pandora-proj: started"
+
+
+def fetch_fails(repo: Path, url: str) -> str:
+    git(repo, "config", "remote.pandora-proj.url", url)
+    r = subprocess.run(
+        ["git", "fetch", "pandora-proj"],
+        cwd=repo, check=False, capture_output=True, text=True,
+    )  # fmt: skip
+    assert r.returncode != 0
+    return r.stderr
+
+
+@pytest.mark.parametrize("dest", ["proj/frontend", "nope", "proj"])
+def test_helper_refuses_a_dest_not_listed_for_this_repo(multi, dest):
+    p, repos, _ = multi
+    error = fetch_fails(repos["backend"].host, f"pandora::{p.key}/{dest}")
+    assert "is not a remote of" in error
+
+
+def test_helper_refuses_a_repo_the_project_does_not_list(multi, tmp_path):
+    p, _, _ = multi
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q", "-b", "main")
+    git(other, "remote", "add", "pandora-proj", "x")
+    assert "is not a remote of" in fetch_fails(other, f"pandora::{p.key}/backend")
+
+
+@pytest.mark.parametrize("key", ["..", "proj-" + "0" * 64])
+def test_helper_refuses_another_key(multi, key):
+    _, repos, _ = multi
+    assert "is not a remote of" in fetch_fails(repos["backend"].host, f"pandora::{key}/backend")
+
+
+def test_agent_pushes_another_repo_through_the_session(multi, tmp_path, monkeypatch):
+    p, repos, ws = multi
+    (tmp_path / "agent.gitconfig").touch()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "agent.gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    origin = tmp_path / "bin" / "pandora-origin"
+    origin.write_text(FAKE_ORIGIN)
+    origin.chmod(0o755)
+    monkeypatch.setenv("FAKE_RUN_PANDORA", str(session.socket_dir(p)))
+    monkeypatch.setenv("FAKE_OUTBOX_DIR", str(tmp_path / "lib" / "outbox"))
+    back, clone = repos["backend"].host, ws / "backend"
+    git(back, "commit", "-q", "--allow-empty", "-m", "latest")
+    git(clone, "switch", "-q", "-c", "topic")
+    with session.serving(p):
+        git(clone, "pull", "-q", "origin", "main")
+        assert git(clone, "log", "-1", "--format=%s") == "latest"
+        git(clone, "commit", "-q", "--allow-empty", "-m", "agent work")
+        git(clone, "push", "-q", "-u", "origin", "HEAD")
+        sha = git(clone, "rev-parse", "HEAD")
+        assert wait_for_ref(back, "refs/remotes/pandora-proj/topic", sha)

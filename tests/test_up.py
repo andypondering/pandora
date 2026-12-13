@@ -13,7 +13,7 @@ import pytest
 from pandora import Error, clone, config, containers, docker, firewall, images
 from pandora.agents import Agent
 from pandora.config import Config
-from pandora.project import Project, project_key
+from pandora.project import Project, Repo, project_key
 
 AGENT = Agent(
     name="agy", command="agy", skip_permissions=("--yolo",), env={},
@@ -81,9 +81,9 @@ class Fake:
         monkeypatch.setattr(firewall, "applied", lambda c: self.applied)
         monkeypatch.setattr(firewall, "reload", self.firewall_reload)
         monkeypatch.setattr(docker, "inspect_image", lambda i: {})
-        monkeypatch.setattr(clone, "add_remote", lambda p: self.log("add_remote"))
-        monkeypatch.setattr(clone, "ensure_outbox", lambda p: self.log("outbox"))
-        monkeypatch.setattr(clone, "seed", lambda p: self.log("seed"))
+        monkeypatch.setattr(clone, "add_remote", lambda p, r: self.log("add_remote"))
+        monkeypatch.setattr(clone, "ensure_outbox", lambda p, d: self.log("outbox"))
+        monkeypatch.setattr(clone, "seed", lambda p, r: self.log("seed"))
 
     def log(self, event: str) -> None:
         self.events.append(event)
@@ -343,6 +343,31 @@ def test_up_removes_what_it_created_on_failure_and_keeps_volumes(fake, p):
         f"remove {p.container}", "save firewall log", f"remove {p.firewall}",
     ]  # fmt: skip
     assert not any("volume rm" in e for e in fake.events)
+
+
+def test_up_seeds_every_repo_parents_first_after_recording_them(fake, p, monkeypatch):
+    fake.git = False
+    repos = tuple(
+        Repo(Path(f"/h/{d}"), d, "r") for d in ("proj", "proj/a/b", "x", "proj/a")
+    )
+    monkeypatch.setattr(containers, "resolve_repos", lambda p, entries: repos)
+    monkeypatch.setattr(clone, "seed", lambda p, r: fake.log(f"seed {r.dest}"))
+    up(p)
+    assert fake.events[-12:] == [
+        *["add_remote"] * 4, *["outbox"] * 4,
+        "seed proj", "seed x", "seed proj/a", "seed proj/a/b",
+    ]  # fmt: skip
+    assert clone.load_repos(p) == repos
+
+
+def test_up_refuses_a_bad_repos_entry_before_anything(fake, p, monkeypatch):
+    def refuse(p, entries):
+        raise Error("repos: refused")
+
+    monkeypatch.setattr(containers, "resolve_repos", refuse)
+    with pytest.raises(Error, match="repos: refused"):
+        up(p)
+    assert fake.events == []
 
 
 def test_up_removes_a_failed_seed_so_the_next_up_reseeds(fake, p):

@@ -47,6 +47,16 @@ them, and all share one clone and one `pandora` remote. Config comes from the ma
 worktree; `pandora -W` takes the current worktree's
 ([config.md](config.md#try-a-config-change-in-a-worktree)).
 
+**Other repos** the project lists in `repos` ([config.md](config.md#repos)) get a clone
+each, with the same flow. In each of them, the remote is `pandora-<this repo's dir>`, not
+`pandora`, so a repo can also be a project of its own:
+
+```sh
+cd ../backend
+git fetch pandora-proj               # the agent's backend branches, as pandora-proj/*
+git push pandora-proj                # your backend branches, into that clone's origin/*
+```
+
 ## Why the agent gets its own clone
 
 Git on your host runs whatever a repo's config and hooks tell it to: `core.fsmonitor` (on
@@ -95,9 +105,13 @@ a container**, on the clone, and connects it to your git over stdin and stdout:
 Host git only speaks the pack protocol: it never opens the clone, reads its config or runs
 its hooks. A push's hooks run in the container.
 
+A repo in another project's `repos` gets a remote `pandora-<that project's dir>`, URL
+`pandora::<key>/<dest>` (its clone's path under `/workspaces`), with the same refspecs.
+
 The helper checks the URL: its key must be the key of the repo git runs it in, and the
-container or volume it finds must carry that project's label. A `.gitmodules` file can name
-any URL, so the helper never acts on another project's clone.
+container or volume it finds must carry that project's label. A `<key>/<dest>` URL is
+accepted only when that project's last `up` listed this repo at that `dest`. A
+`.gitmodules` file can name any URL, so the helper never acts on another project's clone.
 
 ### Transports rejected
 

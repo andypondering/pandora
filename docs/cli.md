@@ -21,7 +21,7 @@ Global options, before the command:
 |---|---|
 | `pandora AGENT [ARGS...]` | makes sure the containers run, then runs the agent in the clone |
 | `init` | writes the project's and your config files when missing |
-| `up [--recreate] [--force]` | builds, creates, starts or recreates the firewall and agent; seeds the clone |
+| `up [--recreate] [--force]` | builds, creates, starts or recreates the firewall and agent; seeds new clones |
 | `down [-v] [--force]` | removes both containers; with `-v`, the project's volumes too |
 | `start` | starts the containers as they are |
 | `stop` | stops the containers, keeping them |
@@ -89,8 +89,9 @@ container, its caches, and the addresses the firewall's resolver allowed.
    old config.
 3. Creates what is missing, starts what is stopped, recreates what you approved. A new
    firewall means a new agent container too: it joins the firewall's namespace by ID.
-4. Adds the `pandora` remote to your repo, makes the agent's outbox if missing, and seeds a
-   new clone ([git.md](git.md)).
+4. Adds the `pandora` remote to your repo (and each repo's remote, for `repos`), makes the
+   agent's outboxes if missing, and seeds each new clone, parents before the clones inside
+   them ([git.md](git.md)).
 
 On failure, `up` removes the containers it created in that run; volumes always stay.
 

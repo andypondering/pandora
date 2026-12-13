@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 
 from pandora import Error
-from pandora.clone import check_key, exec_argv, remote_settings, run_argv
+from pandora.clone import check_key, exec_argv, primary, remote_settings, run_argv
 from pandora.images import run_image
-from pandora.project import Project, project_key
+from pandora.project import Project, Repo, project_key
 
 
 def project(main: str = "/home/u/code/proj") -> Project:
@@ -46,7 +46,7 @@ def test_check_key_refuses_anything_else(address):
 
 def test_remote_settings():
     p = project()
-    assert remote_settings(p) == [
+    assert remote_settings(p, primary(p)) == [
         ("remote.pandora.url", f"pandora::{p.key}"),
         ("remote.pandora.fetch", "+refs/heads/*:refs/remotes/pandora/*"),
         ("remote.pandora.push", "+refs/heads/*:refs/remotes/origin/*"),
@@ -54,17 +54,28 @@ def test_remote_settings():
     ]
 
 
+def test_remote_settings_of_another_repo():
+    p = project()
+    back = Repo(Path("/home/u/code/backend"), "backend", "pandora-proj")
+    assert remote_settings(p, back) == [
+        ("remote.pandora-proj.url", f"pandora::{p.key}/backend"),
+        ("remote.pandora-proj.fetch", "+refs/heads/*:refs/remotes/pandora-proj/*"),
+        ("remote.pandora-proj.push", "+refs/heads/*:refs/remotes/origin/*"),
+        ("remote.pandora-proj.push", "+refs/tags/*:refs/tags/*"),
+    ]
+
+
 @pytest.mark.parametrize("service", ["git-upload-pack", "git-receive-pack"])
 def test_exec_argv(service):
     p = project()
-    assert exec_argv(p, service) == [
+    assert exec_argv(p, service, "proj") == [
         "docker", "exec", "-i", "-u", "agent", p.container, service, "/workspaces/proj"
     ]  # fmt: skip
 
 
 def test_run_argv_is_offline_and_unprivileged():
     p = project()
-    assert run_argv(p, "git-upload-pack") == [
+    assert run_argv(p, "git-upload-pack", "proj") == [
         "docker", "run", "--rm", "-i",
         "--network", "none", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges",
@@ -78,10 +89,10 @@ def test_run_argv_is_offline_and_unprivileged():
 def test_run_argv_runs_the_uid_image(monkeypatch):
     monkeypatch.setattr("pandora.images.host_ids", lambda: (1001, 1001))
     p = project()
-    assert p.uid_image in run_argv(p, "git-upload-pack")
+    assert p.uid_image in run_argv(p, "git-upload-pack", "proj")
 
 
 @pytest.mark.parametrize("argv", [exec_argv, run_argv])
 def test_argv_refuses_other_programs(argv):
     with pytest.raises(Error, match="git-upload-pack"):
-        argv(project(), "sh")
+        argv(project(), "sh", "proj")

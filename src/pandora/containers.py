@@ -14,7 +14,7 @@ from pathlib import Path
 from pandora import Error, clone, config, docker, firewall, images, session
 from pandora.agents import Agent
 from pandora.config import AgentSettings, Config
-from pandora.project import Project
+from pandora.project import Project, Repo, resolve_repos
 
 USER = "agent"
 WORKSPACES = "/workspaces"  # the clone's volume; the clone is at project.workspace
@@ -244,10 +244,11 @@ def up(
     check_changes: bool = True,
 ) -> None:
     """Create, start or recreate (on recreate, or a change ask approves) the firewall and
-    agent with cfg (merged), then seed a new clone; a failure removes what this run created.
-    Without check_changes, existing containers count as unchanged."""
+    agent with cfg (merged), then seed each repo's new clone; a failure removes what this run
+    created. Without check_changes, existing containers count as unchanged."""
     if project.worktree:
         say(f"config from {project.config_root}")
+    repos = resolve_repos(project, cfg.repos)  # its refusals come before anything is made
     config.write_gitconfig(project.state_dir / "gitconfig", project.main_worktree, cfg)
     session.make_socket_dir(project)
     images.ensure_base(project)
@@ -275,8 +276,9 @@ def up(
     actions = plan(fw, agent, recreate_fw, recreate_agent)
     fw_log = firewall.log_opts(cfg.log_size(), cfg.log_files())
     _act(
-        project, specs, actions, volumes, allowlist, check, fw_image, fw_id, fw_log, say
-    )
+        project, specs, actions, volumes, allowlist, check, fw_image, fw_id, fw_log,
+        repos, say,
+    )  # fmt: skip
     links = cfg.links_for(a.name for a in installed)
     _make_links(project, links, say)  # after _act: a failed link keeps the containers
 
@@ -444,6 +446,7 @@ def _act(
     fw_image: str,
     fw_id: str,
     fw_log: list[str],
+    repos: tuple[Repo, ...],
     say: Callable[[str], None],
 ) -> None:
     created: list[str] = []
@@ -472,9 +475,7 @@ def _act(
                 save_record(
                     _record(project, spec), split_hash(spec.argv)[0], spec.inputs
                 )
-        clone.add_remote(project)
-        clone.ensure_outbox(project)
-        _seed_if_new(project)
+        _clones(project, repos)
     except Error:  # volumes stay: they may hold the agent's work
         for container in reversed(created):
             _remove(project, container)
@@ -528,16 +529,29 @@ def _make_links(
     docker.exec_in(project.container, link_argv(links), what="links")
 
 
-def _seed_if_new(project: Project) -> None:
-    """Seed the clone when it has no .git; a failed seed is removed, so the next up reseeds."""
-    git_dir = f"{project.workspace}/.git"
+def _clones(project: Project, repos: tuple[Repo, ...]) -> None:
+    """Record the repos, add their remotes, ensure their outboxes, seed their new clones:
+    parents first, so a nested clone goes into its parent's checkout."""
+    clone.save_repos(project, repos)  # the helper accepts the repos' seeding pushes by it
+    for repo in repos:
+        clone.add_remote(project, repo)
+    for repo in repos:
+        clone.ensure_outbox(project, repo.dest)
+    for repo in sorted(repos, key=lambda r: r.dest.count("/")):
+        _seed_if_new(project, repo)
+
+
+def _seed_if_new(project: Project, repo: Repo) -> None:
+    """Seed repo's clone when it has no .git; a failed seed is removed, so the next up
+    reseeds."""
+    git_dir = f"{WORKSPACES}/{repo.dest}/.git"
     try:
         docker.exec_in(project.container, ["test", "-e", git_dir])
         return
     except Error:
         pass
     try:
-        clone.seed(project)
+        clone.seed(project, repo)
     except Error:
         docker.exec_in(project.container, ["rm", "-rf", git_dir])
         raise

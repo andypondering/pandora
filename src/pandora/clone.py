@@ -1,22 +1,26 @@
-"""Clone mode: the agent works in its own clone, in a volume; the host repo is never mounted.
+"""Clone mode: the agent works in its own clones, in a volume; host repos are never mounted.
 
-The host reaches the clone through the git remote `pandora`, URL `pandora::<key>`,
-which goes to `git-remote-pandora`.
+Each repo of the project (project.Repo) has a clone at /workspaces/<dest>. The host repo
+reaches it through a git remote that goes to `git-remote-pandora`: the primary's `pandora`,
+URL `pandora::<key>`; another repo's `pandora-<primary dir>`, URL `pandora::<key>/<dest>`.
+`up` records the repos in the state dir (repos.json): the helper and the session route by it.
 
 Ref behaviour: agent cloning host machine repo ~= human cloning remote repo.
 """
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
 from collections.abc import Callable
 
 from pandora import HOST_GIT, Error, docker, images
-from pandora.project import Project
+from pandora.project import Project, Repo, project_key, state_home
 
 REMOTE = "pandora"
 SERVICES = ("git-upload-pack", "git-receive-pack")  # fetch, push
 HELPER = "git-remote-pandora"
+WORKSPACES = "/workspaces"  # the clones' volume
 # The clone's origin, the host repo: fetched through the image's pandora-origin and a
 # session's socket (git appends the URL's path, /pandora/origin/<DEST>, to uploadpack).
 # Pushes land in the outbox, whose hook signals the session to fetch them into the host's
@@ -25,6 +29,35 @@ ORIGIN_URL = "/pandora/origin"
 ORIGIN_UPLOADPACK = "pandora-origin upload-pack"
 OUTBOX_DIR = "/var/lib/pandora/outbox"  # made by the base images, owned by agent
 OUTBOX_HOOK = "#!/bin/sh\nexec pandora-origin published\n"  # post-receive
+REPOS_FILE = "repos.json"  # in the state dir
+
+
+def primary(project: Project) -> Repo:
+    return Repo(project.main_worktree, project.dest, REMOTE)
+
+
+def save_repos(project: Project, repos: tuple[Repo, ...]) -> None:
+    """Record the repos up clones: what the helper and the session accept."""
+    data = [{"host": str(r.host), "dest": r.dest, "remote": r.remote} for r in repos]
+    path = project.state_dir / REPOS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"repos": data}, indent=2) + "\n")
+
+
+def load_repos(project: Project) -> tuple[Repo, ...]:
+    """The repos up recorded; the primary alone before the first up."""
+    return _read_repos(project.state_dir) or (primary(project),)
+
+
+def _read_repos(state_dir: Path) -> tuple[Repo, ...] | None:
+    path = state_dir / REPOS_FILE
+    try:
+        data = json.loads(path.read_text())
+        return tuple(Repo(Path(r["host"]), r["dest"], r["remote"]) for r in data["repos"])
+    except FileNotFoundError:
+        return None
+    except (ValueError, KeyError, TypeError) as e:
+        raise Error(f"{path}: not a Pandora repo list ({e})") from e
 
 
 def check_key(address: str, project: Project) -> None:
@@ -37,18 +70,66 @@ def check_key(address: str, project: Project) -> None:
         )
 
 
-def remote_settings(project: Project) -> list[tuple[str, str]]:
-    """The host repo's `pandora` remote: fetch the agent's branches; push seeds `origin/*` and tags."""
-    r = f"remote.{REMOTE}"
+def resolve_address(address: str, here: Project) -> tuple[Project, Repo]:
+    """The project and repo a `pandora::<address>` reaches from the repo git runs the helper
+    in (here): `<key>` its own clone; `<key>/<dest>` a clone in another project that lists
+    this repo at dest."""
+    key, _, dest = address.partition("/")
+    if not dest:
+        check_key(address, here)
+        return here, primary(here)
+    found = _listed(key, dest, here.main_worktree)
+    if found is None:
+        raise Error(
+            f"pandora::{address} is not a remote of {here.main_worktree}: no Pandora "
+            f"project lists it at /workspaces/{dest} (run `pandora up` in that project)"
+        )
+    return found
+
+
+def _listed(key: str, dest: str, host: Path) -> tuple[Project, Repo] | None:
+    """The project with key and its repo at dest, if that is host and not the primary."""
+    umbrella = _umbrella(key)
+    if umbrella is None:
+        return None
+    for repo in load_repos(umbrella)[1:]:
+        if repo.dest == dest and repo.host == host:
+            return umbrella, repo
+    return None
+
+
+def _umbrella(key: str) -> Project | None:
+    """The project with key, from its recorded repos; None unless they match the key."""
+    try:
+        repos = _read_repos(state_home() / key)
+    except Error:
+        return None
+    if not repos:
+        return None
+    main = repos[0].host
+    if project_key(main) != key:  # also refuses a key such as `..`, no project's
+        return None
+    return Project(main_worktree=main, here=main, key=key, state_dir=state_home() / key)
+
+
+def address(project: Project, repo: Repo) -> str:
+    if repo.host == project.main_worktree:
+        return project.key
+    return f"{project.key}/{repo.dest}"
+
+
+def remote_settings(project: Project, repo: Repo) -> list[tuple[str, str]]:
+    """repo's remote to its clone: fetch the agent's branches; push seeds `origin/*` and tags."""
+    r = f"remote.{repo.remote}"
     return [
-        (f"{r}.url", f"{REMOTE}::{project.key}"),
-        (f"{r}.fetch", f"+refs/heads/*:refs/remotes/{REMOTE}/*"),
+        (f"{r}.url", f"{REMOTE}::{address(project, repo)}"),
+        (f"{r}.fetch", f"+refs/heads/*:refs/remotes/{repo.remote}/*"),
         (f"{r}.push", "+refs/heads/*:refs/remotes/origin/*"),
         (f"{r}.push", "+refs/tags/*:refs/tags/*"),
     ]
 
 
-def transport(project: Project) -> Callable[[Project, str], list[str]]:
+def transport(project: Project) -> Callable[[Project, str, str], list[str]]:
     """The argv builder for this project's clone: the running agent, else a throwaway container."""
     container = docker.inspect_container(project.container)
     if container is not None:
@@ -70,49 +151,49 @@ def transport(project: Project) -> Callable[[Project, str], list[str]]:
     return run_argv
 
 
-def add_remote(project: Project) -> None:
-    """Add the `pandora` remote to the host repo; refuse one that points elsewhere."""
+def add_remote(project: Project, repo: Repo) -> None:
+    """Add repo's remote to its host repo; refuse one of that name that points elsewhere."""
     if shutil.which(HELPER) is None:
         raise Error(
             f"{HELPER} is not on PATH; install it next to `pandora` (see README)"
         )
-    url = dict(remote_settings(project))[f"remote.{REMOTE}.url"]
-    current = _host_git(project, "config", "--get", f"remote.{REMOTE}.url", check=False)
+    settings = remote_settings(project, repo)
+    name = repo.remote
+    url = dict(settings)[f"remote.{name}.url"]
+    current = _host_git(repo.host, "config", "--get", f"remote.{name}.url", check=False)
     if current == url:
         return
     if current:
         raise Error(
-            f"remote {REMOTE!r} already exists in {project.main_worktree} with URL {current}; "
+            f"remote {name!r} already exists in {repo.host} with URL {current}; "
             f"rename or remove it, Pandora needs it for {url}"
         )
-    for key, value in remote_settings(project):
-        _host_git(project, "config", "--add", key, value)
+    for key, value in settings:
+        _host_git(repo.host, "config", "--add", key, value)
 
 
-def seed(project: Project) -> None:
-    """Fill a new, empty clone: init, push the host's branches and tags, check out the
-    config root's HEAD."""
-    root = project.config_root
+def seed(project: Project, repo: Repo) -> None:
+    """Fill repo's new, empty clone: init, push the host's branches and tags, check out the
+    HEAD of the primary's config root, or of another repo's main worktree."""
+    root = project.config_root if repo.host == project.main_worktree else repo.host
     head = _host_git(
-        project, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False, cwd=root
+        root, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False
     )
     if not head:
         raise Error(f"{root} has no commits; commit first, then start pandora")
-    branch = _host_git(
-        project, "symbolic-ref", "-q", "--short", "HEAD", check=False, cwd=root
-    )
-    ws = project.workspace
+    branch = _host_git(root, "symbolic-ref", "-q", "--short", "HEAD", check=False)
+    ws = f"{WORKSPACES}/{repo.dest}"
 
     def in_clone(*args: str) -> None:
         docker.exec_in(project.container, ["git", "-C", ws, *args])
 
     docker.exec_in(project.container, ["git", "init", "-q", ws])
-    in_clone("config", "remote.origin.url", f"{ORIGIN_URL}/{project.dest}")
+    in_clone("config", "remote.origin.url", f"{ORIGIN_URL}/{repo.dest}")
     in_clone("config", "remote.origin.uploadpack", ORIGIN_UPLOADPACK)
-    in_clone("config", "remote.origin.pushurl", outbox(project))
+    in_clone("config", "remote.origin.pushurl", outbox(repo.dest))
     in_clone("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
     # via the helper; push refspecs fill origin/*
-    _host_git(project, "push", "-q", REMOTE)
+    _host_git(repo.host, "push", "-q", repo.remote)
     if branch:
         in_clone(
             "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{branch}"
@@ -122,15 +203,15 @@ def seed(project: Project) -> None:
         in_clone("checkout", "-q", "--detach", head)
 
 
-def outbox(project: Project) -> str:
+def outbox(dest: str) -> str:
     """The bare repo the agent's pushes to origin land in; its path names the clone."""
-    return f"{OUTBOX_DIR}/{project.dest}.git"
+    return f"{OUTBOX_DIR}/{dest}.git"
 
 
-def ensure_outbox(project: Project) -> None:
-    """Make the outbox and its signalling hook if missing: at every up, as a recreated
-    container has none."""
-    box = outbox(project)
+def ensure_outbox(project: Project, dest: str) -> None:
+    """Make the clone's outbox and its signalling hook if missing: at every up, as a
+    recreated container has none."""
+    box = outbox(dest)
     docker.exec_in(project.container, ["git", "init", "-q", "--bare", box])
     docker.exec_in(
         project.container,
@@ -139,8 +220,8 @@ def ensure_outbox(project: Project) -> None:
     )  # fmt: skip
 
 
-def exec_argv(project: Project, service: str) -> list[str]:
-    """Run service on the clone in the running agent container."""
+def exec_argv(project: Project, service: str, dest: str) -> list[str]:
+    """Run service on the clone at dest in the running agent container."""
     _check_service(service)
     return [
         "docker",
@@ -150,12 +231,13 @@ def exec_argv(project: Project, service: str) -> list[str]:
         "agent",
         project.container,
         service,
-        project.workspace,
+        f"{WORKSPACES}/{dest}",
     ]
 
 
-def run_argv(project: Project, service: str) -> list[str]:
-    """Run service on the clone in a throwaway container from the run image (agent stopped)."""
+def run_argv(project: Project, service: str, dest: str) -> list[str]:
+    """Run service on the clone at dest in a throwaway container from the run image (agent
+    stopped)."""
     _check_service(service)
     return [
         "docker", "run", "--rm", "-i",
@@ -164,7 +246,7 @@ def run_argv(project: Project, service: str) -> list[str]:
         "-u", "agent",
         "--entrypoint", service,
         "-v", f"{project.volume}:/workspaces",
-        images.run_image(project), project.workspace,
+        images.run_image(project), f"{WORKSPACES}/{dest}",
     ]  # fmt: skip
 
 
@@ -175,12 +257,8 @@ def _check_service(service: str) -> None:
         )
 
 
-def _host_git(
-    project: Project, *args: str, check: bool = True, cwd: Path | None = None
-) -> str:
-    """Run host git in cwd (default the main worktree); stdout, or "" on failure when not
-    check."""
-    cwd = cwd or project.main_worktree
+def _host_git(cwd: Path, *args: str, check: bool = True) -> str:
+    """Run host git in cwd; stdout, or "" on failure when not check."""
     r = subprocess.run(
         [*HOST_GIT, "-C", str(cwd), *args],
         check=False,
