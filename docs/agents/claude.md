@@ -44,6 +44,27 @@ serves token refresh, and `platform.claude.com`, the sign-in's token exchange. C
 telemetry hosts stay blocked and show up in `pandora logs`. If a sign-in ever fails, look
 in `pandora logs` first.
 
+### An API key or another endpoint
+
+Instead of signing in, claude can use an API key, or any Anthropic-compatible API: pass its
+env, and allow its host, in your user config or the project's local file:
+
+| API | env | allow |
+|---|---|---|
+| Anthropic | `ANTHROPIC_API_KEY` | nothing more: `api.anthropic.com` is allowed |
+| DeepSeek | `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic`, `ANTHROPIC_AUTH_TOKEN` | `api.deepseek.com` |
+
+```toml
+env = ["ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic", "ANTHROPIC_AUTH_TOKEN"]
+
+[claude]
+firewall.allowlist = ["api.deepseek.com"]
+```
+
+A bare name takes your shell's value ([`env`](../config.md#env)). The env is set for the
+whole agent container, so every agent in it sees it. A provider's docs name its model env
+vars (`ANTHROPIC_MODEL` and others), set the same way.
+
 ## Permission prompts
 
 Pandora runs claude with `--dangerously-skip-permissions`. Before it obeys the flag, claude
