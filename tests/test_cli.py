@@ -152,6 +152,32 @@ def test_up_with_flags_and_progress_on_stderr_and_logged(calls, logged, no_tty, 
     assert logged == [("up", "progress")]
 
 
+@pytest.mark.parametrize("recreate", ["--recreate", "--force-recreate"])
+@pytest.mark.parametrize("force", ["--force", "-f", "--yes", "-y"])
+def test_up_flag_aliases(calls, no_tty, recreate, force):
+    assert main(["up", recreate, force]) == 0
+    assert main(["up", "--recreate"]) == 1  # the question, with no terminal
+    assert calls == [("up", PROJECT, "CONFIG", True, True)]
+
+
+@pytest.mark.parametrize("force", ["--force", "-f", "--yes", "-y"])
+def test_down_force_aliases(calls, no_tty, force):
+    assert main(["down", "-v", force]) == 0
+    assert calls == [("down", PROJECT, True, True)]
+
+
+@pytest.mark.parametrize("force", ["--force", "--yes", "-y"])
+def test_global_force_aliases(calls, no_tty, force):
+    assert main([force, "down", "-v"]) == 0
+    assert calls == [("down", PROJECT, True, True)]
+
+
+def test_no_global_f_since_logs_f_follows(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["-f", "down"])
+    assert exc.value.code == 2
+
+
 def test_down_with_volumes(calls, no_tty):
     assert main(["down", "-v", "--force"]) == 0
     assert main(["down", "--volumes", "--force"]) == 0

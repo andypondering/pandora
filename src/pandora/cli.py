@@ -37,6 +37,9 @@ LOGS_HELP = (
     "Pandora's activity log and the firewall's (blocked packets, refused connections)"
 )
 FW_LOGS_HELP = "the firewall's log: blocked packets, refused connections, reloads"
+FORCE = ("-f", "--force", "-y", "--yes")  # --yes, -y: compose's name for it
+# WARN: no global -f: `logs -f` follows, and compose's global -f names its file
+GLOBAL_FORCE = ("--force", "-y", "--yes")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -58,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="use this worktree's .pandora/ instead of the main worktree's",
     )  # fmt: skip
     parser.add_argument(
-        "--force", action="store_true",
+        *GLOBAL_FORCE, action="store_true",
         help="go on when the containers run another worktree's config (AGENT, "
         "firewall reload); up, down, move, repair: as their --force",
     )  # fmt: skip
@@ -71,9 +74,12 @@ def build_parser() -> argparse.ArgumentParser:
     up = sub.add_parser(
         "up", help="build, create, start or recreate the containers; seed the clone"
     )
-    up.add_argument("--recreate", action="store_true", help="recreate both containers")
     up.add_argument(
-        "--force", action="store_true", default=argparse.SUPPRESS,
+        "--recreate", "--force-recreate", action="store_true",
+        help="recreate both containers",
+    )  # fmt: skip
+    up.add_argument(
+        *FORCE, action="store_true", default=argparse.SUPPRESS,
         help="recreate changed containers without asking",
     )  # fmt: skip
     up.set_defaults(run=_up)
@@ -84,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="also remove the clone's and the agents' volumes",
     )  # fmt: skip
     down.add_argument(
-        "--force", action="store_true", default=argparse.SUPPRESS,
+        *FORCE, action="store_true", default=argparse.SUPPRESS,
         help="with -v, remove the volumes without asking",
     )  # fmt: skip
     down.set_defaults(run=_down)

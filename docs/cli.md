@@ -6,16 +6,15 @@ pandora [-W] [--force] COMMAND [OPTIONS]
 ```
 
 Every command works on the project of the current directory: the git repo it is in, from
-any of its worktrees. Pandora follows docker compose's commands and their meanings where it
-can.
+any of its worktrees.
 
 Global options, before the command:
 
 - `-W`, `--worktree`: read `.pandora/` from the current worktree instead of the main one
   ([config.md](config.md#try-a-config-change-in-a-worktree)). Commands that read no
   config ignore it.
-- `--force`: answer yes to Pandora's questions (below). For `up` and `down` it is the same
-  as their own `--force`.
+- `--force` (or `--yes`, `-y`): answer yes to Pandora's questions (below). For `up` and
+  `down` it is the same as their own `--force`, which also takes `-f`.
 
 | Command | Does |
 |---|---|
@@ -97,16 +96,17 @@ container, its caches, and the addresses the firewall's resolver allowed.
 
 On failure, `up` removes the containers it created in that run; volumes always stay.
 
-- `--recreate`: recreate both containers, changed or not. The new firewall starts with no
+- `--recreate` (or `--force-recreate`): recreate both containers, changed or not. The new firewall starts with no
   learned addresses.
-- `--force`: answer yes to the question: recreate changed containers.
+- `--force` (or `-f`, `--yes`, `-y`): answer yes to the question: recreate changed
+  containers.
 
 ### `down`
 
 Removes the agent and firewall containers. With `-v`, also every volume labelled as this
 project's (the clone and the agents' volumes, also those of agents since removed). Pandora
 lists them and asks first: they hold the clone's unfetched commits and the agents' sign-ins.
-`--force` answers yes.
+`--force` (or `-f`, `--yes`, `-y`) answers yes.
 
 ### `start`, `stop`, `restart`
 

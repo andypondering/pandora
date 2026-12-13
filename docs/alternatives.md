@@ -82,7 +82,7 @@ lists the others, each cloned under `/workspaces`. Table and placement:
 
 - **docker compose**: `up` creates, starts or recreates on a config change (a config-hash
   label); `down` removes containers, volumes only with `-v`; `start`/`stop`/`restart` keep
-  them, and `restart` ignores config changes. Pandora follows compose ([cli.md](cli.md)).
+  them, and `restart` ignores config changes.
 - **devcontainers CLI**: `up` reuses a running container, starts a stopped one, never
   recreates on a config change. VS Code doesn't rebuild on a config change either.
 - **sbx**: `run AGENT` creates the sandbox if needed; `stop` keeps it, `rm` removes it with
