@@ -10,6 +10,7 @@ from pandora import Error, containers, docker, firewall
 from pandora.agents import Agent
 from pandora.config import AgentSettings, Config
 from pandora.project import Project, project_key
+from pandora.clone import workspace
 
 AGENT = Agent(
     name="agy",
@@ -147,7 +148,7 @@ def test_agent_exec_argv():
         p, AGENT, ["-p", "hi"], AgentSettings(skip_permissions=False), tty=True
     )
     assert argv == [
-        "docker", "exec", "-i", "-t", "-u", "agent", "-w", p.workspace, p.container,
+        "docker", "exec", "-i", "-t", "-u", "agent", "-w", workspace(p), p.container,
         "agy", "-p", "hi",
     ]  # fmt: skip
 
@@ -158,7 +159,7 @@ def test_agent_exec_argv_adds_the_skip_args_when_set_and_no_tty_without_one():
         p, AGENT, ["x"], AgentSettings(skip_permissions=True), tty=False
     )
     assert argv == [
-        "docker", "exec", "-i", "-u", "agent", "-w", p.workspace, p.container,
+        "docker", "exec", "-i", "-u", "agent", "-w", workspace(p), p.container,
         "agy", "--yolo", "--no-ask", "x",
     ]  # fmt: skip
 
@@ -216,7 +217,7 @@ def test_agent_exec_argv_takes_per_run_env_before_the_container():
     )  # fmt: skip
     assert argv == [
         "docker", "exec", "-i", "-e", "A=1", "-e", "B", "--env-file", "run.env",
-        "-u", "agent", "-w", p.workspace, p.container, "agy", "x",
+        "-u", "agent", "-w", workspace(p), p.container, "agy", "x",
     ]  # fmt: skip
 
 

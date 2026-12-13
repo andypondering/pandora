@@ -176,6 +176,16 @@ def test_repos_placement_inside_the_primary_and_beside_it(tmp_path):
     )
 
 
+def test_repos_primary_dest_from_config_places_inside_entries_under_it(tmp_path):
+    main = repo(tmp_path / "proj")
+    front = repo(main / "frontend")
+    got = resolve_repos(locate(main), [entry(front)], dest="old")
+    assert got == (
+        Repo(main, "old", "pandora"),
+        Repo(front, "old/frontend", "pandora-proj"),  # the remote names the host dir
+    )
+
+
 def test_repos_dest_given_is_kept(tmp_path):
     main = repo(tmp_path / "proj")
     back = repo(tmp_path / "backend")

@@ -450,6 +450,27 @@ def test_repos_absolute_dest_points_to_links(tmp_path):
     assert 'links = ["/workspaces/backend:/opt/app"]' in error
 
 
+# dest: the primary's clone path under /workspaces
+
+
+def test_dest(tmp_path):
+    assert load_text(tmp_path, 'dest = "old//name/"').dest == "old/name"
+    assert load_text(tmp_path, "").dest is None
+
+
+@pytest.mark.parametrize("dest", ["", "/abs", "~/x", "..", "a/../b", "."])
+def test_dest_refused(tmp_path, dest):
+    assert "dest" in refused(tmp_path, f"dest = '{dest}'")
+
+
+def test_dest_must_be_a_string(tmp_path):
+    assert "dest" in refused(tmp_path, "dest = 1")
+
+
+def test_dest_last_file_wins():
+    assert merge([Config(dest="a"), Config(dest="b"), Config()]).dest == "b"
+
+
 def test_log_keys_last_file_wins():
     user = Config(log_max_size="1g", log_max_file=2, log_dir=Path("/u"))
     project = Config(log_max_size="1k", log_dir=Path("/p"))

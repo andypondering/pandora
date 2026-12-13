@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
-from pandora import Error, activity, docker
+from pandora import Error, activity, clone, docker
 from pandora.containers import USER
 from pandora.project import Project
 
@@ -27,7 +27,7 @@ def exec_argv(project: Project, args: Sequence[str], *, tty: bool) -> list[str]:
         i += 2 if args[i] in _EXEC_VALUED else 1
     return [
         "docker", "exec", "-i", *(["-t"] if tty else []),
-        "-u", USER, "-w", project.workspace,
+        "-u", USER, "-w", clone.workspace(project),
         *args[:i], project.container, *args[i:],
     ]  # fmt: skip
 
@@ -43,7 +43,7 @@ def cp_argv(project: Project, args: Sequence[str]) -> list[str]:
 def _in_container(project: Project, path: str) -> str:
     # docker reads a relative container path from `/`; Pandora's is from the clone, as exec's
     if not path.startswith("/"):
-        path = f"{project.workspace}/{path}"
+        path = f"{clone.workspace(project)}/{path}"
     return f"{project.container}:{path}"
 
 

@@ -23,6 +23,7 @@ and lists from every file are combined ([Merging](#merging)):
 | `mounts` | string[] | `[]` | appended |
 | `links` | string[] | `[]` | appended; a link path's last entry wins |
 | `repos` | string[] | `[]` | appended |
+| `dest` | string | the repo's dir name | last file wins |
 | `env` | string[] | `[]` | appended; a name's last value wins |
 | `env_file` | path[] | `[]` | appended |
 | `git.name` | string | host git's `user.name` | last file wins |
@@ -295,6 +296,15 @@ repos = [
 
 A `:` inside a path is not supported.
 
+### `dest`
+
+`string`, default this repo's dir name; the last file that sets it wins.
+
+Where this repo's clone is, under `/workspaces`: `dest = "app"` clones it at
+`/workspaces/app`. `repos` entries inside this repo are placed under it. Agents keep
+sessions by the path they ran in, so a clone kept at the old path after a rename keeps
+them. Refused as a `repos` `DEST` is: absolute, `.`, or leaving `/workspaces`.
+
 ### `git.name`, `git.email`
 
 `string`, non-empty, default your `user.name` and `user.email` as host git resolves them in
@@ -391,6 +401,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
 | `links` (an agent's too) | `up` makes them, in the running container; no recreate |
 | `repos` | `up` clones a new entry; no recreate. A removed entry's clone stays until `down -v` |
+| `dest` | `up` clones this repo anew at the new path; no recreate. The old clone stays until `down -v` |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions`, `args` | the next agent run |

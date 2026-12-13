@@ -17,6 +17,7 @@ import pytest
 from pandora import Error, activity, containers, docker, images, passthrough
 from pandora.config import Config
 from pandora.project import Project, locate
+from pandora.clone import workspace
 
 pytestmark = pytest.mark.docker
 
@@ -89,7 +90,7 @@ def saying() -> tuple[list[str], dict]:
 
 def in_clone(p: Project, *args: str) -> str:
     return sh("docker", "exec", "-u", "agent", p.container,
-              "git", "-C", p.workspace, *args)  # fmt: skip
+              "git", "-C", workspace(p), *args)  # fmt: skip
 
 
 def agent_commit(p: Project, msg: str) -> None:

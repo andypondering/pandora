@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from pandora import activity, session
-from pandora.clone import add_remote, ensure_outbox, primary, save_repos, seed
+from pandora.clone import add_remote, ensure_outbox, primary, save_repos, seed, workspace
 from pandora.docker import PROJECT_LABEL
 from pandora.images import DEFAULT_TAG, build_uid_image, project_dockerfile, run_image
 from pandora.project import Project, RepoEntry, locate, resolve_repos
@@ -93,7 +93,7 @@ def seeded(p: Project) -> None:
 
 def in_clone(p: Project, *args: str) -> str:
     return sh(
-        "docker", "exec", "-u", "agent", p.container, "git", "-C", p.workspace, *args
+        "docker", "exec", "-u", "agent", p.container, "git", "-C", workspace(p), *args
     )
 
 
@@ -138,7 +138,7 @@ def test_clone_is_owned_by_agent(project):
     seeded(p)
     owners = sh(
         "docker", "exec", p.container, "stat", "-c", "%U",
-        "/workspaces", p.workspace, f"{p.workspace}/.git/HEAD",
+        "/workspaces", workspace(p), f"{workspace(p)}/.git/HEAD",
     )  # fmt: skip
     assert set(owners.split()) == {"agent"}
 
@@ -147,7 +147,7 @@ def test_agent_origin_without_a_session(project):
     """No `pandora AGENT` running: fetch names the way out, push lands with a warning."""
     p = project
     seeded(p)
-    argv = ["docker", "exec", "-u", "agent", p.container, "git", "-C", p.workspace]
+    argv = ["docker", "exec", "-u", "agent", p.container, "git", "-C", workspace(p)]
     fetch = subprocess.run(
         [*argv, "fetch", "origin"], capture_output=True, text=True, check=False
     )
@@ -195,7 +195,7 @@ def test_agent_fetches_and_pushes_origin_during_a_session(project):
         assert in_clone(p, "log", "-1", "--format=%s", "origin/main") == "host"
         in_clone(p, "switch", "-q", "-c", "topic")  # Pandora fetches the clone's branches
         push = subprocess.run(
-            ["docker", "exec", "-u", "agent", p.container, "git", "-C", p.workspace,
+            ["docker", "exec", "-u", "agent", p.container, "git", "-C", workspace(p),
              "push", "-u", "origin", "HEAD"],
             capture_output=True, text=True, check=False,
         )  # fmt: skip

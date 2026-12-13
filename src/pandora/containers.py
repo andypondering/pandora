@@ -17,7 +17,7 @@ from pandora.config import AgentSettings, Config
 from pandora.project import Project, Repo, resolve_repos
 
 USER = "agent"
-WORKSPACES = "/workspaces"  # the clones' volume; the primary's is at project.workspace
+WORKSPACES = "/workspaces"  # the clones' volume; the primary's is clone.workspace
 GITCONFIG = "/home/agent/.gitconfig"
 # Read-only: the agent connects to the sessions' sockets but can't write in a host dir.
 SESSIONS = "/run/pandora"
@@ -96,7 +96,7 @@ def agent_exec_argv(
         "docker", "exec", "-i", *(["-t"] if tty else []),
         *(a for e in env for a in ("-e", e)),
         *(a for f in env_files for a in ("--env-file", f)),
-        "-u", USER, "-w", project.workspace, project.container,
+        "-u", USER, "-w", clone.workspace(project), project.container,
         agent.command, *before, *settings.args, *args[:1], *after, *args[1:],
     ]  # fmt: skip
 
@@ -250,7 +250,7 @@ def up(
     created. Without check_changes, existing containers count as unchanged."""
     if project.worktree:
         say(f"config from {project.config_root}")
-    repos = resolve_repos(project, cfg.repos)  # its refusals come before anything is made
+    repos = resolve_repos(project, cfg.repos, cfg.dest)  # its refusals come before anything is made
     config.write_gitconfig(project.state_dir / "gitconfig", project.main_worktree, cfg)
     session.make_socket_dir(project)
     images.ensure_base(project)

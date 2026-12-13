@@ -55,13 +55,8 @@ class Project:
 
     @property
     def dest(self) -> str:
-        """The clone's path relative to /workspaces; names it in `origin` and its outbox."""
+        """The clone's default path relative to /workspaces (config's `dest` overrides)."""
         return self.main_worktree.name
-
-    @property
-    def workspace(self) -> str:
-        """The clone's path in the container."""
-        return f"/workspaces/{self.dest}"
 
 
 @dataclass(frozen=True)
@@ -83,10 +78,13 @@ class Repo:
     remote: str
 
 
-def resolve_repos(project: Project, entries: Iterable[RepoEntry]) -> tuple[Repo, ...]:
-    """The primary, then each entry: its main worktree, placed; refuses what can't be cloned
-    (missing, not git, the primary, listed twice, a DEST taken)."""
-    repos = [Repo(project.main_worktree, project.dest, "pandora")]
+def resolve_repos(
+    project: Project, entries: Iterable[RepoEntry], dest: str | None = None
+) -> tuple[Repo, ...]:
+    """The primary at dest (config's; None: its dir name), then each entry: its main
+    worktree, placed; refuses what can't be cloned (missing, not git, the primary, listed
+    twice, a DEST taken)."""
+    repos = [Repo(project.main_worktree, dest or project.dest, "pandora")]
     remote = f"pandora-{_key_name(project.main_worktree)}"
     for e in entries:
         host = _entry_main_worktree(e)
@@ -94,7 +92,7 @@ def resolve_repos(project: Project, entries: Iterable[RepoEntry]) -> tuple[Repo,
             raise Error(f"{e.file}: repos entry {str(e.host)!r} is this project's own repo")
         if any(r.host == host for r in repos):
             raise Error(f"{e.file}: repos: {host} is listed twice")
-        dest = e.dest or _placement(host, project)
+        dest = e.dest or _placement(host, project, repos[0].dest)
         if taken := next((r for r in repos if r.dest == dest), None):
             raise Error(
                 f"{e.file}: repos: {taken.host} and {host} would both be cloned at "
@@ -113,10 +111,10 @@ def _entry_main_worktree(e: RepoEntry) -> Path:
         raise Error(f"{e.file}: repos entry {str(e.host)!r} is not in a git repo") from None
 
 
-def _placement(host: Path, project: Project) -> str:
+def _placement(host: Path, project: Project, primary: str) -> str:
     """Inside the config root: the same path inside the primary's clone; else the dir name."""
     if host.is_relative_to(project.config_root):
-        return f"{project.dest}/{host.relative_to(project.config_root).as_posix()}"
+        return f"{primary}/{host.relative_to(project.config_root).as_posix()}"
     return host.name
 
 

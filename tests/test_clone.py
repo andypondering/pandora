@@ -5,7 +5,10 @@ from pathlib import Path
 import pytest
 
 from pandora import Error
-from pandora.clone import check_key, exec_argv, primary, remote_settings, run_argv
+from pandora.clone import (
+    check_key, exec_argv, primary, remote_settings, resolve_address, run_argv, save_repos,
+    workspace,
+)  # fmt: skip
 from pandora.images import run_image
 from pandora.project import Project, Repo, project_key
 
@@ -16,10 +19,27 @@ def project(main: str = "/home/u/code/proj") -> Project:
     return Project(main_worktree=path, here=path, key=key, state_dir=Path("/s") / key)
 
 
-def test_volume_and_workspace_names():
+def test_volume_name():
     p = project()
     assert p.volume == f"pandora-{p.key}-repo"
-    assert p.workspace == "/workspaces/proj"
+
+
+def recorded(tmp_path: Path, dest: str) -> Project:
+    """A project whose up recorded its primary's clone at /workspaces/<dest>."""
+    p = project()
+    p = Project(p.main_worktree, p.here, p.key, tmp_path / p.key)
+    save_repos(p, (Repo(p.main_worktree, dest, "pandora"),))
+    return p
+
+
+def test_workspace_is_the_recorded_clone_else_the_dir_name(tmp_path):
+    assert workspace(project()) == "/workspaces/proj"
+    assert workspace(recorded(tmp_path, "old")) == "/workspaces/old"
+
+
+def test_own_address_reaches_the_recorded_clone(tmp_path):
+    p = recorded(tmp_path, "old")
+    assert resolve_address(p.key, p) == (p, Repo(p.main_worktree, "old", "pandora"))
 
 
 def test_check_key_accepts_own_key():

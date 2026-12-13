@@ -26,6 +26,7 @@ from pandora.agents import Agent
 from pandora.cli import main
 from pandora.config import AgentSettings
 from pandora.project import RepoEntry
+from pandora.clone import workspace
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -297,7 +298,7 @@ def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkey
     ]  # fmt: skip
     assert agent_run == [[
         "docker", "exec", "-i", "-t", "-e", "A=1", "--env-file", "run.env",
-        "-u", "agent", "-w", PROJECT.workspace, PROJECT.container,
+        "-u", "agent", "-w", workspace(PROJECT), PROJECT.container,
         "fake-cli", "--yolo", "--help", "-e", "x", "--", "up",
     ]]  # fmt: skip
 
@@ -352,7 +353,7 @@ def replaced(monkeypatch, no_tty) -> list[list[str]]:
     "argv, expected",
     [
         (["exec", "-u", "root", "id", "-u"], ["docker", "exec", "-i", "-u", "agent", "-w",
-         PROJECT.workspace, "-u", "root", PROJECT.container, "id", "-u"]),
+         workspace(PROJECT), "-u", "root", PROJECT.container, "id", "-u"]),
         (["cp", "a", ":/tmp/a"], ["docker", "cp", "-a", "a", f"{PROJECT.container}:/tmp/a"]),
         (["top"], ["docker", "top", PROJECT.container]),
         (["ps", "-a", "--format", "{{.Names}}"], ["docker", "ps", "--filter",
@@ -470,9 +471,19 @@ def test_config_text():
     assert lines[i + 1] == "  /home/agent/.rc -> /a/rc (user)"
     i = lines.index(f"clones (volume {PROJECT.volume}):")
     assert lines[i + 1 : i + 3] == [
-        f"  {PROJECT.workspace}: {PROJECT.main_worktree}",
+        f"  {workspace(PROJECT)}: {PROJECT.main_worktree}",
         "  /workspaces/backend: /home/u/backend (project)",
     ]
+
+
+def test_config_text_names_the_file_that_sets_dest():
+    layers: list[tuple[config.Layer, Path, config.Config]] = [
+        ("local", Path("/p/.pandora/config.local.toml"), config.Config(dest="old")),
+    ]
+    repos = (project.Repo(PROJECT.main_worktree, "old", "pandora"),)
+    lines = cli.config_text(PROJECT, layers, (AGENT,), (), repos).splitlines()
+    i = lines.index(f"clones (volume {PROJECT.volume}):")
+    assert lines[i + 1] == f"  /workspaces/old: {PROJECT.main_worktree} (local)"
 
 
 def test_config_text_before_a_build():

@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from pandora import passthrough
-from pandora.project import Project, project_key
+from pandora.clone import save_repos, workspace
+from pandora.project import Project, Repo, project_key
 
 
 def project() -> Project:
@@ -15,7 +16,7 @@ def project() -> Project:
 
 
 P = project()
-PREFIX = ["docker", "exec", "-i", "-u", "agent", "-w", P.workspace]
+PREFIX = ["docker", "exec", "-i", "-u", "agent", "-w", workspace(P)]
 
 
 @pytest.mark.parametrize(
@@ -72,7 +73,7 @@ def test_cp_out():
 )
 def test_cp_relative_path_is_in_the_clone(arg, path):
     assert (
-        passthrough.cp_argv(P, [arg, "."])[2] == f"{P.container}:{P.workspace}/{path}"
+        passthrough.cp_argv(P, [arg, "."])[2] == f"{P.container}:{workspace(P)}/{path}"
     )
 
 
@@ -137,3 +138,10 @@ def test_show_firewall_is_the_saved_log_then_the_live_one(logs, capsys):
     world["firewall"] = None  # removed: the saved log only, and following ends there
     passthrough.show(p, p.state_dir, source="firewall", follow=True, lines=None)
     assert capsys.readouterr().out == "2026-12-12 09:00:00.000001 IP old\n"
+
+
+def test_exec_and_cp_go_to_the_recorded_clone(tmp_path):
+    p = Project(P.main_worktree, P.here, P.key, tmp_path)
+    save_repos(p, (Repo(p.main_worktree, "old", "pandora"),))
+    assert passthrough.exec_argv(p, ["sh"], tty=False)[5:7] == ["-w", "/workspaces/old"]
+    assert passthrough.cp_argv(p, [":x", "."])[2] == f"{p.container}:/workspaces/old/x"

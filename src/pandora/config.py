@@ -43,7 +43,7 @@ _TABLES = {
     "git": {"name", "email"},
     "log": {"dir", "max_size", "max_file"},
 }
-_PLAIN = {"mounts", "links", "repos", "env", "env_file"}
+_PLAIN = {"dest", "mounts", "links", "repos", "env", "env_file"}
 _AGENT_KEYS = {"skip_permissions", "args", "mounts", "links", "firewall"}
 _AGENT_FIREWALL = {"allowlist"}
 
@@ -82,6 +82,7 @@ class Config:
     mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
     links: tuple[tuple[str, str], ...] = ()  # (target, link), absolute in the container
     repos: tuple[RepoEntry, ...] = ()
+    dest: str | None = None  # the primary's clone under /workspaces; None: its dir name
     env: tuple[str, ...] = ()  # `docker -e` values: KEY=VAL, or KEY for the host's
     env_file: tuple[Path, ...] = ()
     agents_settings: Mapping[str, AgentSettings] = field(default_factory=dict)
@@ -205,6 +206,7 @@ def merge(configs: Iterable[Config]) -> Config:
         mounts=tuple(m for c in files for m in c.mounts),
         links=tuple(lk for c in files for lk in c.links),  # in order: the last one wins
         repos=tuple(r for c in files for r in c.repos),
+        dest=_last(c.dest for c in files),
         env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
         env_file=tuple(f for c in files for f in c.env_file),
         agents_settings={
@@ -313,6 +315,7 @@ def _parse(
         repos=tuple(
             _repo(e, path, file) for e in _str_list(data.get("repos", []), "repos")
         ),
+        dest=None if "dest" not in data else _primary_dest(data["dest"]),
         env=tuple(_env_entry(e) for e in _str_list(data.get("env", []), "env")),
         env_file=tuple(
             path(f, f"env_file {f!r}")
@@ -506,15 +509,26 @@ def _repo(entry: str, path: Callable[[str, str], Path], file: Path) -> RepoEntry
 
 def _dest(dest: str, entry: str) -> str:
     """DEST normalized; refused if it leaves /workspaces or is /workspaces itself."""
+    name = PurePosixPath(entry.partition(":")[0]).name
+    return _workspaces_path(dest, f"repos entry {entry!r}: DEST", name)
+
+
+def _primary_dest(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise Error(f"dest must be a path inside /workspaces, not {value!r}")
+    return _workspaces_path(value, "dest", "<dir>")
+
+
+def _workspaces_path(dest: str, what: str, name: str) -> str:
+    """dest normalized; refused if it leaves /workspaces or is /workspaces itself."""
     if dest.startswith(("/", "~")):
-        name = PurePosixPath(entry.partition(":")[0]).name
         raise Error(
-            f"repos entry {entry!r}: DEST must be relative to /workspaces; for a fixed "
+            f"{what} must be relative to /workspaces; for a fixed "
             f'path, link it: links = ["/workspaces/{name}:{dest}"]'
         )
     norm = PurePosixPath(dest)
     if ".." in norm.parts or str(norm) == ".":
-        raise Error(f"repos entry {entry!r}: DEST must be a path inside /workspaces")
+        raise Error(f"{what} must be a path inside /workspaces")
     return str(norm)
 
 

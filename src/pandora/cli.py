@@ -423,7 +423,7 @@ def _config(args: argparse.Namespace) -> None:
     agents_in = installed or ()
     config_allowlist = cfg.allowlist_for(a.name for a in agents_in)
     allowlist = firewall.compose(config_allowlist, agents_in, cfg.denylist)
-    repos = project.resolve_repos(p, cfg.repos)
+    repos = project.resolve_repos(p, cfg.repos, cfg.dest)
     print(config_text(p, layers, installed, allowlist, repos))
 
 
@@ -512,7 +512,8 @@ def _clone_lines(
     lines = [f"/workspaces/{r.dest}: {r.host}" for r in repos]
     entries = [files.get(e.file, str(e.file)) for e in cfg.repos]  # same order
     tagged = [f"{ln} ({f})" for ln, f in zip(lines[1:], entries, strict=True)]
-    return lines[:1] + tagged
+    dest = _set_in(layers, lambda c: c.dest) if cfg.dest else ""  # the primary's
+    return [ln + dest for ln in lines[:1]] + tagged
 
 
 def _agent_lines(name: str, cfg: config.Config, layers: Layers) -> list[str]:

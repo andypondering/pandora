@@ -44,7 +44,8 @@ In the primary itself, the remote stays `pandora`.
 
 ## Where clones go
 
-An entry is `"HOST_PATH[:DEST]"`, as Docker's `-v` ([config.md](config.md#repos)):
+An entry is `"HOST_PATH[:DEST]"`, as Docker's `-v` ([config.md](config.md#repos)).
+The primary is at `/workspaces/<its dir name>`, or at its [`dest`](config.md#dest).
 
 - A repo **inside the primary's folder** keeps its path inside the primary's clone:
   `frontend` -> `/workspaces/shop/frontend`.

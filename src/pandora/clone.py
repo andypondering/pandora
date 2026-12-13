@@ -44,6 +44,11 @@ def save_repos(project: Project, repos: tuple[Repo, ...]) -> None:
     path.write_text(json.dumps({"repos": data}, indent=2) + "\n")
 
 
+def workspace(project: Project) -> str:
+    """The primary's clone in the container: where up placed it."""
+    return f"{WORKSPACES}/{load_repos(project)[0].dest}"
+
+
 def load_repos(project: Project) -> tuple[Repo, ...]:
     """The repos up recorded; the primary alone before the first up."""
     return _read_repos(project.state_dir) or (primary(project),)
@@ -77,7 +82,7 @@ def resolve_address(address: str, here: Project) -> tuple[Project, Repo]:
     key, _, dest = address.partition("/")
     if not dest:
         check_key(address, here)
-        return here, primary(here)
+        return here, load_repos(here)[0]
     found = _listed(key, dest, here.main_worktree)
     if found is None:
         raise Error(

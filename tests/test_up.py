@@ -14,6 +14,7 @@ from pandora import Error, clone, config, containers, docker, firewall, images
 from pandora.agents import Agent
 from pandora.config import Config
 from pandora.project import Project, Repo, project_key
+from pandora.clone import workspace
 
 AGENT = Agent(
     name="agy", command="agy", skip_permissions=("--yolo",), env={},
@@ -359,7 +360,7 @@ def test_up_seeds_every_repo_parents_first_after_recording_them(fake, p, monkeyp
     repos = tuple(
         Repo(Path(f"/h/{d}"), d, "r") for d in ("proj", "proj/a/b", "x", "proj/a")
     )
-    monkeypatch.setattr(containers, "resolve_repos", lambda p, entries: repos)
+    monkeypatch.setattr(containers, "resolve_repos", lambda p, entries, dest: repos)
     monkeypatch.setattr(clone, "seed", lambda p, r: fake.log(f"seed {r.dest}"))
     up(p)
     assert fake.events[-12:] == [
@@ -370,7 +371,7 @@ def test_up_seeds_every_repo_parents_first_after_recording_them(fake, p, monkeyp
 
 
 def test_up_refuses_a_bad_repos_entry_before_anything(fake, p, monkeypatch):
-    def refuse(p, entries):
+    def refuse(p, entries, dest):
         raise Error("repos: refused")
 
     monkeypatch.setattr(containers, "resolve_repos", refuse)
@@ -385,7 +386,7 @@ def test_up_removes_a_failed_seed_so_the_next_up_reseeds(fake, p):
     with pytest.raises(Error, match="failed: seed"):
         up(p)
     assert fake.events[-4:] == [
-        f"exec rm -rf {p.workspace}/.git", f"remove {p.container}", "save firewall log",
+        f"exec rm -rf {workspace(p)}/.git", f"remove {p.container}", "save firewall log",
         f"remove {p.firewall}",
     ]  # fmt: skip
 
