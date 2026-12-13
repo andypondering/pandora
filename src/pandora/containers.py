@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from pandora import Error, clone, config, docker, firewall, images, session
+from pandora import Error, clone, config, docker, firewall, images, passthrough, session
 from pandora.agents import Agent
 from pandora.config import AgentSettings, Config
 from pandora.project import Project, Repo, resolve_repos
@@ -113,19 +113,15 @@ def agent_exec_argv(
     settings: AgentSettings,
     *,
     tty: bool,
-    env: Iterable[str] = (),
-    env_files: Iterable[str] = (),
+    options: Iterable[str] = (),
 ) -> list[str]:
-    """`docker exec` of agent with args in the agent container, with this run's env; tty
-    when stdin is a terminal (`docker exec -t` fails without one)."""
+    """`docker exec` of agent with args in the agent container, with the user's exec
+    options; tty when stdin is a terminal (`docker exec -t` fails without one)."""
     args = list(args)
     skip = settings.skip_permissions
     before, after = agent.skip_args(args, settings.args) if skip else ((), ())
     return [
-        "docker", "exec", "-i", *(["-t"] if tty else []),
-        *(a for e in env for a in ("-e", e)),
-        *(a for f in env_files for a in ("--env-file", f)),
-        "-u", docker.USER, "-w", clone.workspace(project), project.container,
+        *passthrough.exec_prefix(project, tty=tty), *options, project.container,
         agent.command, *before, *settings.args, *args[:1], *after, *args[1:],
     ]  # fmt: skip
 
@@ -658,10 +654,14 @@ def _unasked(question: str) -> bool:
     raise AssertionError(f"unexpected question: {question}")
 
 
+def installed_names(project: Project) -> list[str]:
+    """The agents the running agent container's image installed."""
+    return docker.exec_in(project.container, ["cat", "/etc/pandora/agents"]).split()
+
+
 def check_installed(project: Project, name: str) -> None:
     """Refuse agent name unless the running agent container's image installed it."""
-    out = docker.exec_in(project.container, ["cat", "/etc/pandora/agents"])
-    if name not in out.split():
+    if name not in installed_names(project):
         raise Error(
             f"{name} is not installed in the project image: enable it in "
             ".pandora/Dockerfile, then run `pandora up`"

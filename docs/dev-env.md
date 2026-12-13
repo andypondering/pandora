@@ -27,13 +27,13 @@ env_file = ["~/.config/pandora/myproject.env"]
 Or for one agent run only:
 
 ```sh
-pandora -e OPENAI_API_KEY --env-file ./scratch.env claude
+pandora exec -e OPENAI_API_KEY --env-file ./scratch.env claude
 ```
 
 Gotchas:
 
 - Env from config is fixed when the agent container is created: `pandora up` shows the
-  change and asks to recreate. Per-run env (`-e` before the agent name) needs no recreate.
+  change and asks to recreate. Per-run env (`pandora exec -e`) needs no recreate.
 - `--env-file` is Docker's format, not dotenv's: no quotes stripped, no `export`, no
   multi-line values.
 - Env values are stored in the container's config on the Docker host (`docker inspect`).

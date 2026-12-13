@@ -3,8 +3,9 @@
 Errors print as `pandora: <message>` and exit 1 (agent and pass-through commands: 125,
 as docker). Progress goes to stderr, so stdout stays for output. Questions are [y/N] on a
 terminal; --force answers yes; with no terminal a question is refused, naming --force.
-Each agent is a command: `pandora [-e ...] AGENT ARGS` passes ARGS to the agent untouched.
--W takes `.pandora/` from the current worktree.
+Each agent is a command: `pandora AGENT ARGS` passes ARGS to the agent untouched; it is
+`pandora exec AGENT ARGS` after starting what's missing. exec overloads docker exec: it
+serves origin, and adds an agent's flags. -W takes `.pandora/` from the current worktree.
 """
 
 import argparse
@@ -52,14 +53,6 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run coding agents YOLO in a firewalled container.",
     )
     parser.add_argument("--version", action="version", version=f"pandora {__version__}")
-    parser.add_argument(
-        "-e", "--env", action="append", default=[], metavar="KEY[=VAL]",
-        help="env for this agent run only (before the agent's name)",
-    )  # fmt: skip
-    parser.add_argument(
-        "--env-file", action="append", default=[], metavar="FILE",
-        help="env file for this agent run only (before the agent's name)",
-    )  # fmt: skip
     parser.add_argument(
         "-W", "--worktree", action="store_true",
         help="use this worktree's .pandora/ instead of the main worktree's",
@@ -180,7 +173,8 @@ def build_parser() -> argparse.ArgumentParser:
     _logs_parser(fw_sub, FW_LOGS_HELP).set_defaults(source="firewall")
 
     for name, text, run in (
-        ("exec", "docker exec in the agent container", _exec),
+        ("exec", "docker exec in the agent container; serves origin, adds an agent's "
+         "flags", _exec),
         ("cp", "docker cp, with :PATH in the agent container", _cp),
         ("top", "docker top of the agent container", _top),
         ("ps", "docker ps of the project's containers", _ps),
@@ -189,7 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name in agents.names():
         if name in sub.choices:
-            raise Error(f"agent definition {name!r} has the name of a pandora command")
+            continue  # commands win; `pandora exec NAME` still runs the agent
         agent = _passthrough(sub, name, f"run {name} in the agent container")
         agent.set_defaults(run=_agent, agent=name)
     return parser
@@ -228,11 +222,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.command is None:
             parser.print_help()
             return 0
-        if (args.env or args.env_file) and not hasattr(args, "agent"):
-            # argparse's usual message, as docker's "unknown flag": only agents take them
-            given = [f"-e {e}" for e in args.env]
-            given += [f"--env-file {f}" for f in args.env_file]
-            parser.error(f"unrecognized arguments: {' '.join(given)}")
         return args.run(args) or 0
     except Error as e:
         print(f"pandora: {e}", file=sys.stderr)
@@ -394,11 +383,46 @@ def _agent(args: argparse.Namespace) -> int:
     containers.check_installed(p, args.agent)
     agent = agents.load(args.agent)
     argv = containers.agent_exec_argv(
-        p, agent, args.args, cfg.agent_settings(agent.name), tty=sys.stdin.isatty(),
-        env=args.env, env_files=args.env_file,
+        p, agent, args.args, cfg.agent_settings(agent.name), tty=sys.stdin.isatty()
+    )
+    return _session(p, cfg, agent.name, "session started", argv)
+
+
+def _exec(args: argparse.Namespace) -> int:
+    """docker exec, overloaded: Pandora serves origin while it runs, and an installed
+    agent's command gets its flags and config args, as `pandora AGENT`."""
+    p = _locate(args)
+    cfg = config.load(p.config_root, os.environ)
+    options, command = passthrough.split_exec(args.args)
+    agent = _installed_agent(p, command[0]) if command else None
+    if agent is None:
+        argv = passthrough.exec_argv(p, args.args, tty=sys.stdin.isatty())
+        return _session(p, cfg, "exec", f"session started: {shlex.join(args.args)}", argv)
+    argv = containers.agent_exec_argv(
+        p, agent, command[1:], cfg.agent_settings(agent.name), tty=sys.stdin.isatty(),
+        options=options,
     )  # fmt: skip
-    # a child, not exec: Pandora serves the agent's origin while it runs
-    activity.write(p, args.agent, "session started")
+    return _session(p, cfg, agent.name, "session started", argv)
+
+
+def _installed_agent(p: project.Project, command: str) -> Agent | None:
+    """The installed agent whose command is command, if any."""
+    matches = [a for a in map(agents.load, agents.names()) if a.command == command]
+    if not matches:
+        return None
+    try:
+        installed = containers.installed_names(p)
+    except Error:
+        return None  # not running: docker's own error says so, as for any exec
+    return next((a for a in matches if a.name in installed), None)
+
+
+def _session(
+    p: project.Project, cfg: config.Config, source: str, started: str, argv: list[str]
+) -> int:
+    """Run argv as a child while serving its origin, logged as source; its exit code."""
+    # a child, not exec: Pandora serves origin while it runs
+    activity.write(p, source, started)
     try:
         with session.serving(
             p,
@@ -407,17 +431,10 @@ def _agent(args: argparse.Namespace) -> int:
         ):
             code = docker.run_child(argv)
     except Error as e:
-        activity.write(p, args.agent, f"session failed: {e}")
+        activity.write(p, source, f"session failed: {e}")
         raise
-    activity.write(p, args.agent, f"session ended (exit {code})")
+    activity.write(p, source, f"session ended (exit {code})")
     return code
-
-
-def _exec(args: argparse.Namespace) -> None:
-    p = _locate(args)
-    # at start: docker replaces Pandora
-    activity.write(p, "exec", shlex.join(args.args))
-    docker.replace(passthrough.exec_argv(p, args.args, tty=sys.stdin.isatty()))
 
 
 def _cp(args: argparse.Namespace) -> None:

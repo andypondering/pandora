@@ -1,6 +1,7 @@
 """Docker's own commands aimed at the project's containers: exec, cp, top, ps. The user's
-words go to docker untouched, but for the container Pandora fills in. Also `pandora logs`:
-the firewall's log (saved and live) and the activity log."""
+words go to docker untouched, but for the container Pandora fills in (exec: the CLI also
+serves origin, and adds an agent's flags). Also `pandora logs`: the firewall's log (saved
+and live) and the activity log."""
 
 import subprocess
 import sys
@@ -18,16 +19,26 @@ _EXEC_VALUED = {"-e", "--env", "--env-file", "-u", "--user", "-w", "--workdir",
                 "--detach-keys"}  # fmt: skip
 
 
-def exec_argv(project: Project, args: Sequence[str], *, tty: bool) -> list[str]:
-    """`docker exec` in the agent container as agent, in the clone; the user's options come
-    after Pandora's, so docker keeps theirs."""
+def split_exec(args: Sequence[str]) -> tuple[list[str], list[str]]:
+    """(docker exec options, command) of `pandora exec`'s words."""
     i = 0
     while i < len(args) and args[i].startswith("-"):
         i += 2 if args[i] in _EXEC_VALUED else 1
+    return list(args[:i]), list(args[i:])
+
+
+def exec_argv(project: Project, args: Sequence[str], *, tty: bool) -> list[str]:
+    """`docker exec` in the agent container as agent, in the clone; the user's options come
+    after Pandora's, so docker keeps theirs."""
+    options, command = split_exec(args)
+    return [*exec_prefix(project, tty=tty), *options, project.container, *command]
+
+
+def exec_prefix(project: Project, *, tty: bool) -> list[str]:
+    """`docker exec` with Pandora's options, before the user's."""
     return [
         "docker", "exec", "-i", *(["-t"] if tty else []),
         "-u", docker.USER, "-w", clone.workspace(project),
-        *args[:i], project.container, *args[i:],
     ]  # fmt: skip
 
 

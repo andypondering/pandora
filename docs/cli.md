@@ -1,7 +1,8 @@
 # Commands
 
 ```
-pandora [-W] [--force] [-e KEY[=VAL]] [--env-file FILE] AGENT [ARGS...]
+pandora [-W] [--force] AGENT [ARGS...]
+pandora [-W] exec [DOCKER EXEC OPTIONS] COMMAND [ARGS...]
 pandora [-W] [--force] COMMAND [OPTIONS]
 ```
 
@@ -18,7 +19,7 @@ Global options, before the command:
 
 | Command | Does |
 |---|---|
-| `pandora AGENT [ARGS...]` | makes sure the containers run, then runs the agent in the clone |
+| `pandora AGENT [ARGS...]` | makes sure the containers run, then runs the agent in the clone: `pandora exec AGENT` |
 | `init` | writes the project's and your config files when missing |
 | `up [--recreate] [--force]` | builds, creates, starts or recreates the firewall and agent; seeds new clones |
 | `down [-v] [--force]` | removes both containers; with `-v`, the project's volumes too |
@@ -33,15 +34,16 @@ Global options, before the command:
 | `firewall reload` (or `fw reload`) | applies the `firewall.*` settings to the running firewall; the agent keeps running |
 | `logs [-f] [-n N] [firewall\|pandora]` | the firewall's log (blocked packets, refused connections, reloads) and Pandora's activity log, merged; one of them by name |
 | `fw logs [-f] [-n N]` | `logs firewall` |
-| `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
+| `exec [OPTIONS] COMMAND` | `docker exec` in the clone, while Pandora serves its `origin`; an agent's command gets the agent's flags |
+| `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
 
 ## Running an agent
 
 ```sh
 pandora claude                       # an interactive session
 pandora claude --help                # every word after the name goes to the agent
-pandora -e DEBUG=1 claude            # env for this run only: before the agent's name
-pandora --env-file ./run.env claude
+pandora exec -e DEBUG=1 claude       # docker exec's options: env for this run only
+pandora exec --env-file ./run.env claude
 ```
 
 Each installed agent definition is a command. Before running the agent, Pandora makes sure
@@ -51,7 +53,8 @@ the containers run, without rebuilding or checking for config changes:
 - **stopped** ones are started as `start` does;
 - **running** ones are left alone.
 
-Then it `docker exec`s the agent as user `agent` in the clone, with its skip-permissions
+Then it runs `pandora exec AGENT [ARGS...]` ([below](#exec)): it `docker exec`s the agent as
+user `agent` in the clone, with its skip-permissions
 flag unless you turned that off ([agents.md](agents.md)), then its `args` from your config
 ([config.md](config.md#agent-settings)), then yours. Several sessions can run side by
 side. The agent's exit code is Pandora's; 125 when Pandora itself fails before or around
@@ -65,8 +68,9 @@ While the agent runs, Pandora stays in the foreground as its parent and serves t
 Applying a config change is `up`'s job: the agent command never recreates a container. An
 agent not installed in the project image is refused.
 
-`-e` and `--env-file` take Docker's forms (`KEY=VAL`, a bare `KEY` for your shell's value)
-and apply to that one `docker exec`. Other commands refuse them.
+For env or other `docker exec` options for one run, use `pandora exec OPTIONS AGENT`: the
+shortcut passes every word after the agent's name to the agent. A Pandora command always
+wins over an agent of the same name; `pandora exec` still runs that agent.
 
 ## Lifecycle
 
@@ -277,30 +281,51 @@ project's state dir (`~/.local/state/pandora/<project-key>/`), one line each, ti
 - `up`, `down`, `start`, `stop`, `fw reload`, and `<agent>` for the containers it starts:
   each line the command printed. `<agent>: session ...`: a `pandora AGENT` run.
 - `build`: its start and its outcome (the image built, or the error).
-- `exec`, `cp`: the command line as given, at its start; docker prints the outcome.
+- `exec: session ...`: a `pandora exec` run, its command line as given; a run of an agent's
+  command is logged as the agent's (`<agent>: session ...`).
+- `cp`: the command line as given, at its start; docker prints the outcome.
 - Control characters (in ref names, git's errors) are escaped as `\n`, `\x1b`, ...; the
   firewall's lines too (its relay logs the server name the agent sent).
 - No container mounts the state dir: the agent can't write the log. It rotates as
   Docker's `local` log driver; [config.md](config.md#logdir-logmax_size-logmax_file) moves
   and sizes it.
 
-## Docker pass-through
+## Docker's commands
 
 `exec`, `cp`, `top` and `ps` are Docker's commands with the project's container filled in.
 Every other word goes to Docker as-is, and Docker's exit code is Pandora's; 125 when
-Pandora itself fails first.
+Pandora itself fails first. `exec` does more than pass through, on purpose: see below.
 
 ```sh
 pandora exec bash                    # a shell in the clone, as agent
 pandora exec -w /tmp bash            # your options come after Pandora's: docker keeps yours
 pandora exec git log --oneline
+pandora exec -e DEBUG=1 claude       # an agent's command: its flags and config args too
 pandora cp ./notes.md :notes.md     # copy in, to /workspaces/myproject/notes.md
 pandora cp :out.csv .                # copy out
 pandora cp :/tmp/out.log .           # an absolute path, anywhere in the container
 ```
 
-- `exec` adds `-i`, `-t` (when stdin is a terminal), `-u agent` and `-w <clone>`. For a root
-  shell, see [dev-env.md](dev-env.md#system-packages-and-root).
+### `exec`
+
+`pandora exec` is `docker exec`, with Docker's options and meaning (the container must be
+running), and three additions, so that `pandora AGENT` is only a shortcut for it:
+
+- it adds `-i`, `-t` (when stdin is a terminal), `-u agent` and `-w <clone>`, before your
+  options, so Docker keeps yours. For a root shell, see
+  [dev-env.md](dev-env.md#system-packages-and-root);
+- Pandora stays in the foreground and serves the clone's `origin` while the command runs,
+  as for an agent: `git pull` in a `pandora exec bash` shell works ([git.md](git.md)).
+  It forwards `SIGINT`, `SIGTERM` and `SIGHUP` to the `docker exec`;
+- when COMMAND is an installed agent's command, the agent's skip-permissions flag and
+  `args` from your config go before your ARGS, as with `pandora AGENT`. An agent not
+  installed in the image runs as any command would.
+
+`pandora AGENT` adds what `exec` leaves out: the worktree question, starting what's
+missing, and refusing an agent the project image lacks.
+
+### `cp`, `top`, `ps`
+
 - `cp`: `:PATH` names a path in the agent container; a relative one is in the clone, where
   `exec` starts (Docker's own would be from `/`). A copy in adds `-a`, so the files keep your
   ownership, which is `agent`'s ([images.md](images.md#the--uid-image)); without it they would
@@ -314,10 +339,10 @@ pandora cp :/tmp/out.log .           # an absolute path, anywhere in the contain
 ## Output and errors
 
 - Errors print as `pandora: <message>` on stderr, exit code 1; 125 for the agent and
-  pass-through commands (`exec`, `cp`, `top`, `ps`), as Docker's own failures, so a script
+  Docker's commands (`exec`, `cp`, `top`, `ps`), as Docker's own failures, so a script
   tells them from the command's exit 1.
 - Progress goes to stderr, so `config`, `ls` and `ps` output stays clean on stdout.
 - Each image build prints `build <image>`, then streams `docker build`'s output to stderr:
   BuildKit's live view on a terminal, plain lines when piped. A failed build's error names
   the image; the failing step's output is above it.
-- An agent's or a pass-through command's exit code passes through.
+- An agent's or a Docker command's exit code passes through.

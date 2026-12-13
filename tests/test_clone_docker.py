@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from pandora import activity, session
+from pandora.cli import main
 from pandora.clone import add_remote, ensure_outbox, primary, save_repos, seed, workspace
 from pandora.docker import PROJECT_LABEL
 from pandora.images import DEFAULT_TAG, build_uid_image, project_dockerfile, run_image
@@ -211,6 +212,17 @@ def test_agent_fetches_and_pushes_origin_during_a_session(project):
             time.sleep(0.1)
         log = activity.read(activity.log_dir(p))
         assert r.stdout.strip() == sha, f"push: {push.stderr}\nactivity log: {log}"
+
+
+def test_pandora_exec_serves_origin(project, monkeypatch, tmp_path):
+    p = project
+    seeded(p)
+    git(p.main_worktree, "commit", "-q", "--allow-empty", "-m", "host")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("PANDORA_SYSTEM_CONFIG_DIR", str(tmp_path / "system"))
+    monkeypatch.chdir(p.main_worktree)
+    assert main(["exec", "git", "fetch", "-q", "origin"]) == 0
+    assert in_clone(p, "log", "-1", "--format=%s", "origin/main") == "host"
 
 
 def test_several_repos_nested_and_beside_push_to_their_hosts(project, tmp_path):

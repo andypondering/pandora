@@ -64,10 +64,10 @@ How each hole closes:
 3. **Clone mode.** Your repo is never mounted. The agent works in its own clone, in a Docker
    volume; work comes back as commits you fetch through a git remote, and host git never
    opens the agent's repo. See [git.md](git.md).
-   While `pandora AGENT` runs, the agent's `origin` reaches your repo through a socket
-   (state dir `origin/`, mounted read-only at `/run/pandora/`). Through it, the agent can
-   fetch your branches and tags, and nothing else: not your stash, other remotes' refs or
-   unreachable objects. It can't write to your repo through it: a push only signals
+   While `pandora AGENT` (or `pandora exec`) runs, the agent's `origin` reaches your repo
+   through a socket (state dir `origin/`, mounted read-only at `/run/pandora/`). Through
+   it, the agent can fetch your branches and tags, and nothing else: not your stash, other
+   remotes' refs or unreachable objects. It can't write to your repo through it: a push only signals
    Pandora, which runs your `git fetch pandora`. Every commit you make on a branch is
    fetchable at once, during a session.
 

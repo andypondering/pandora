@@ -324,27 +324,15 @@ def test_agent_command_serves_with_the_configs_session_limits(agent_run, monkeyp
 
 def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkeypatch):
     monkeypatch.setattr("sys.stdin", Tty("y\n"))
-    argv = [
-        "-e",
-        "A=1",
-        "--env-file",
-        "run.env",
-        "fake",
-        "--help",
-        "-e",
-        "x",
-        "--",
-        "up",
-    ]
+    argv = ["fake", "--help", "-e", "x", "--", "up"]
     assert main(argv) == 0
     assert calls == [
         ("ensure_running", PROJECT), ("installed", "fake"),
         ("serving", PROJECT), ("child",), ("served", PROJECT),
     ]  # fmt: skip
     assert agent_run == [[
-        "docker", "exec", "-i", "-t", "-e", "A=1", "--env-file", "run.env",
-        "-u", "agent", "-w", workspace(PROJECT), PROJECT.container,
-        "fake-cli", "--yolo", "--help", "-e", "x", "--", "up",
+        "docker", "exec", "-i", "-t", "-u", "agent", "-w", workspace(PROJECT),
+        PROJECT.container, "fake-cli", "--yolo", "--help", "-e", "x", "--", "up",
     ]]  # fmt: skip
 
 
@@ -368,18 +356,62 @@ def test_agent_command_ends_the_session_when_the_child_fails(
     assert logged[-1] == ("fake", "session failed: cannot run docker")
 
 
-@pytest.mark.parametrize("argv", [["-e", "A=1", "up"], ["--env-file", "f", "stop"]])
-def test_per_run_env_only_before_an_agent(agent_run, argv, capsys):
+@pytest.mark.parametrize("argv", [["-e", "A=1", "fake"], ["--env-file", "f", "fake"]])
+def test_per_run_env_is_execs_not_global(agent_run, argv):
     with pytest.raises(SystemExit) as exc:
         main(argv)
     assert exc.value.code == 2
-    assert f"unrecognized arguments: {' '.join(argv[:2])}" in capsys.readouterr().err
 
 
-def test_an_agent_named_as_a_command_is_refused(monkeypatch, capsys):
-    monkeypatch.setattr(agents, "names", lambda: ("stop",))
-    assert main(["stop"]) == 1
-    assert "stop" in capsys.readouterr().err
+def test_exec_of_an_agent_adds_its_flags_and_serves_origin(
+    agent_run, calls, logged, monkeypatch
+):
+    monkeypatch.setattr("sys.stdin", Tty(""))
+    monkeypatch.setattr(containers, "installed_names", lambda p: ["fake"])
+    assert main(["exec", "-e", "A=1", "fake-cli", "x"]) == 0
+    # no worktree question, no start: exec needs the running container, as docker's
+    assert calls == [("serving", PROJECT), ("child",), ("served", PROJECT)]
+    assert agent_run == [[
+        "docker", "exec", "-i", "-t", "-u", "agent", "-w", workspace(PROJECT),
+        "-e", "A=1", PROJECT.container, "fake-cli", "--yolo", "x",
+    ]]  # fmt: skip
+    assert logged == [("fake", "session started"), ("fake", "session ended (exit 0)")]
+
+
+@pytest.mark.parametrize("installed", [[], None])  # None: the container doesn't run
+def test_exec_of_an_agent_not_installed_is_plain(agent_run, monkeypatch, installed):
+    def names(p):
+        if installed is None:
+            raise Error("container is not running")
+        return installed
+
+    monkeypatch.setattr(containers, "installed_names", names)
+    assert main(["exec", "fake-cli", "x"]) == 0
+    assert agent_run[0][-2:] == ["fake-cli", "x"]
+
+
+def test_exec_of_any_command_serves_origin(agent_run, calls, logged, monkeypatch):
+    agent_run.exit_code = 4
+    assert main(["exec", "-u", "root", "id", "-u"]) == 4
+    assert calls == [("serving", PROJECT), ("child",), ("served", PROJECT)]
+    assert agent_run == [[
+        "docker", "exec", "-i", "-u", "agent", "-w", workspace(PROJECT),
+        "-u", "root", PROJECT.container, "id", "-u",
+    ]]  # fmt: skip
+    assert logged == [
+        ("exec", "session started: -u root id -u"), ("exec", "session ended (exit 4)")
+    ]  # fmt: skip
+
+
+def test_a_command_wins_over_an_agent_of_its_name(monkeypatch, calls):
+    monkeypatch.setattr(agents, "names", lambda: ("stop", "fake"))
+    assert cli.build_parser().parse_args(["stop"]).run is cli._stop
+    assert cli.build_parser().parse_args(["fake"]).run is cli._agent
+
+
+def test_no_shipped_agent_is_named_as_a_command():
+    for name in agents.names():
+        assert cli.build_parser().parse_args([name]).run is cli._agent
 
 
 def test_ctrl_c_exits_130_without_a_traceback(monkeypatch, capsys):
@@ -406,8 +438,6 @@ def replaced(monkeypatch, no_tty) -> list[list[str]]:
 @pytest.mark.parametrize(
     "argv, expected",
     [
-        (["exec", "-u", "root", "id", "-u"], ["docker", "exec", "-i", "-u", "agent", "-w",
-         workspace(PROJECT), "-u", "root", PROJECT.container, "id", "-u"]),
         (["cp", "a", ":/tmp/a"], ["docker", "cp", "-a", "a", f"{PROJECT.container}:/tmp/a"]),
         (["top"], ["docker", "top", PROJECT.container]),
         (["ps", "-a", "--format", "{{.Names}}"], ["docker", "ps", "--filter",
@@ -431,16 +461,9 @@ def test_passthrough_commands_fail_with_125_on_pandoras_own_error(
     assert capsys.readouterr().err == "pandora: not in a git repo\n"
 
 
-@pytest.mark.parametrize(
-    "argv, entry",
-    [
-        (["exec", "sh", "-c", "echo hi"], ("exec", "sh -c 'echo hi'")),
-        (["cp", "a", ":/tmp/a"], ("cp", "a :/tmp/a")),
-    ],
-)
-def test_exec_and_cp_are_logged_before_docker_runs(replaced, logged, argv, entry):
-    assert main(argv) == 0
-    assert logged == [entry]
+def test_cp_is_logged_before_docker_runs(replaced, logged):
+    assert main(["cp", "a", ":/tmp/a"]) == 0
+    assert logged == [("cp", "a :/tmp/a")]
 
 
 @pytest.mark.parametrize(

@@ -2,8 +2,9 @@
 
 The agent works in its own git clone, in a Docker volume. Your repo is never mounted into
 the container. You send work in with `git push pandora` and take the agent's work back with
-`git fetch pandora`, as with any remote. While `pandora AGENT` runs, the agent's own
-`git fetch`, `git pull` and `git push` against `origin` reach your repo too.
+`git fetch pandora`, as with any remote. While `pandora AGENT` (or `pandora exec`) runs,
+the agent's own `git fetch`, `git pull` and `git push` against `origin` reach your repo
+too.
 
 ## Quick ref: Common tasks
 
@@ -165,11 +166,11 @@ During a session, the agent's `origin` reaches your repo through Pandora:
 | `git fetch` / `git pull` | your repo, through the session's socket | its `origin/*` |
 | `git push` | its outbox, a bare repo in its container; then a signal | your `pandora/*`, by your fetch |
 
-- **The session socket.** While `pandora AGENT` runs, Pandora listens on a unix socket in
-  its state dir, mounted read-only at `/run/pandora/` in the agent container. The clone's
-  `origin` is `/pandora/origin/<name>` (`<name>`: the clone's path under `/workspaces`),
-  fetched with `pandora-origin upload-pack`; `pandora-origin` (in the base images) connects
-  to the newest live socket and names the clone. Pandora refuses a name it doesn't know.
+- **The session socket.** While `pandora AGENT` (or `pandora exec`) runs, Pandora listens
+  on a unix socket in its state dir, mounted read-only at `/run/pandora/` in the agent
+  container. The clone's `origin` is `/pandora/origin/<name>` (`<name>`: the clone's path
+  under `/workspaces`), fetched with `pandora-origin upload-pack`; `pandora-origin` (in the
+  base images) connects to the newest live socket and names the clone. Pandora refuses a name it doesn't know.
   A connection gets 10 s to send that line, and at most 32 are served at once; the
   `session.*` keys change both
   ([config.md](config.md#sessionrequest_timeout-sessionmax_connections)).

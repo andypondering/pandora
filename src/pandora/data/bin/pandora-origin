@@ -1,7 +1,7 @@
 #!/bin/bash
 # pandora-origin upload-pack|published: the agent's way to the user's repo, through the
-# session socket a running `pandora AGENT` serves in /run/pandora/. Requests name the clone
-# by its path under /workspaces (DEST).
+# session socket a running `pandora AGENT` or `pandora exec` serves in /run/pandora/.
+# Requests name the clone by its path under /workspaces (DEST).
 # upload-pack: the clone's remote.origin.uploadpack; git appends the URL's path,
 # /pandora/origin/<DEST>.
 # published: the post-receive hook of the outbox /var/lib/pandora/outbox/<DEST>.git; asks

@@ -246,15 +246,15 @@ def test_agent_exec_argv_drops_the_skip_args_for_a_listed_flag():
     assert argv[argv.index(p.container) + 1 :] == ["agy", "--prompt=hi", "-c"]
 
 
-def test_agent_exec_argv_takes_per_run_env_before_the_container():
+def test_agent_exec_argv_puts_exec_options_after_pandoras():
     p = project()
     argv = containers.agent_exec_argv(
         p, AGENT, ["x"], AgentSettings(skip_permissions=False), tty=False,
-        env=["A=1", "B"], env_files=["run.env"],
+        options=["-e", "A=1", "-w", "/tmp"],
     )  # fmt: skip
     assert argv == [
-        "docker", "exec", "-i", "-e", "A=1", "-e", "B", "--env-file", "run.env",
-        "-u", "agent", "-w", workspace(p), p.container, "agy", "x",
+        "docker", "exec", "-i", "-u", "agent", "-w", workspace(p),
+        "-e", "A=1", "-w", "/tmp", p.container, "agy", "x",
     ]  # fmt: skip
 
 

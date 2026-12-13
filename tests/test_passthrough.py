@@ -41,6 +41,10 @@ def test_exec_puts_the_container_between_the_options_and_the_command(
     ]
 
 
+def test_split_exec_parts_the_options_from_the_command():
+    assert passthrough.split_exec(["-u", "root", "id", "-u"]) == (["-u", "root"], ["id", "-u"])
+
+
 def test_exec_adds_t_on_a_terminal():
     assert passthrough.exec_argv(P, ["sh"], tty=True)[:4] == [
         "docker",
