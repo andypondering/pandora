@@ -153,22 +153,5 @@ ones.
 
 ## Docker inside Pandora
 
-If your project needs `docker` inside Pandora, you can mount a Docker socket in your machine
-config or local file:
-
-```toml
-mounts = ["type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock"]
-```
-
-Know what it gives the agent:
-
-- **Containers started through it run beside Pandora's, not inside it**: they bypass the
-  firewall.
-- **Access to the socket is root on the Docker host**: the agent can start a privileged
-  container or mount any host path, escaping the container and clone mode's protection.
-- **`docker run -v` paths resolve on the Docker host**, not in the Pandora container.
-- The agent container also needs a `docker` client (install it in `.pandora/Dockerfile`)
-  and permission on the socket.
-
-Use it only when the agent's work needs Docker and you accept that the sandbox is gone. A
-socket of a separate, rootless or remote Docker daemon limits what it reaches to that daemon.
+The agent container can't run Docker. To let the agent use your app running in Docker, or
+Docker itself, and what each way hands over: [docker-in-docker.md](docker-in-docker.md).

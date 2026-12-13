@@ -224,7 +224,8 @@ domain: give it dev-only, scoped credentials. And know what these choices give a
 
 - a **read-write mount** lets the agent write that host path ([dev-env.md](docs/dev-env.md));
 - a **Docker socket mount** is root on the Docker host, and containers started through it
-  bypass the firewall ([dev-env.md](docs/dev-env.md#docker-inside-pandora));
+  bypass the firewall; running the app on your Docker keeps the sandbox
+  ([docker-in-docker.md](docs/docker-in-docker.md));
 - **`protocol.pandora.allow always`**, set globally, lets any repo's `.gitmodules` reach your
   Pandora clones: set it per repo ([git.md](docs/git.md#submodules)).
 
