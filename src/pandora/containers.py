@@ -17,7 +17,7 @@ from pandora.config import AgentSettings, Config
 from pandora.project import Project, Repo, resolve_repos
 
 USER = "agent"
-WORKSPACES = "/workspaces"  # the clones' volume; the primary's is clone.workspace
+WORKSPACES = clone.WORKSPACES  # the clones' volume; the primary's is clone.workspace
 GITCONFIG = "/home/agent/.gitconfig"
 # Read-only: the agent connects to the sessions' sockets but can't write in a host dir.
 SESSIONS = "/run/pandora"
@@ -620,12 +620,7 @@ def start(project: Project, *, say: Callable[[str], None]) -> None:
 
 def stop(project: Project, *, say: Callable[[str], None]) -> None:
     """Stop the agent, then the firewall, keeping them."""
-    found = [
-        (c, data)
-        for c in (project.container, project.firewall)
-        if (data := _inspect_owned(project, c)) is not None
-    ]
-    running = [c for c, data in found if data["State"]["Running"]]
+    running = [c for c, data in _existing(project) if data["State"]["Running"]]
     for container in running:
         say(f"stop {container}")
         docker.run(["docker", "stop", container])
@@ -728,6 +723,15 @@ def _config_of(project: Project, root: Path) -> str:
     return f"the config of worktree {root}" + ("" if root.exists() else " (removed)")
 
 
+def _existing(project: Project) -> list[tuple[str, dict]]:
+    """The agent, then the firewall, each with its inspect data, when it exists."""
+    return [
+        (c, data)
+        for c in (project.container, project.firewall)
+        if (data := _inspect_owned(project, c)) is not None
+    ]
+
+
 # down: remove the agent, then the firewall; the volumes only on request
 
 
@@ -740,11 +744,7 @@ def down(
 ) -> None:
     """Remove the agent and firewall containers, and with volumes the project's volumes;
     every question comes before any removal."""
-    found = [
-        (c, data)
-        for c in (project.container, project.firewall)
-        if (data := _inspect_owned(project, c)) is not None
-    ]
+    found = _existing(project)
     names = []
     if volumes:
         names = docker.project_volumes(project.main_worktree)

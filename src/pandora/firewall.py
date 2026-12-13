@@ -160,13 +160,11 @@ def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
         "filter-rr=HTTPS,SVCB",
     ]
     for domain in domains:
-        if not _DOMAIN.fullmatch(domain):  # the config's syntax uses / and #
-            raise Error(f"firewall: {domain!r} is not a domain name")
+        _check_domain(domain)  # the config's syntax uses / and #
         # the entrypoint reads the domains here
         lines.append(f"nftset=/{domain}/{sets}")
     for name in carved:
-        if not _DOMAIN.fullmatch(name):
-            raise Error(f"firewall: {name!r} is not a domain name")
+        _check_domain(name)
         # local only (no-hosts: NXDOMAIN); dnsmasq takes the most specific domain's servers,
         # so this beats the allowed parent's server= line in SERVERS
         lines.append(f"local=/{name}/")
@@ -176,15 +174,19 @@ def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
 _DOMAIN = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*")
 
 
+def _check_domain(name: str) -> None:
+    """Refuse a name that could break out of dnsmasq's or HAProxy's config syntax."""
+    if not _DOMAIN.fullmatch(name):
+        raise Error(f"firewall: {name!r} is not a domain name")
+
+
 def relay_conf(domains: Iterable[str]) -> str:
     """HAProxy's config: on 443 the TLS server name, on 80 the HTTP Host, must be an
     allowlisted domain or a subdomain of one; the relay then dials that name, resolved
     through dnsmasq, never the address the agent chose."""
     domains = list(domains)
     for domain in domains:
-        # the config's syntax uses spaces and newlines
-        if not _DOMAIN.fullmatch(domain):
-            raise Error(f"firewall: {domain!r} is not a domain name")
+        _check_domain(domain)  # the config's syntax uses spaces and newlines
 
     def acls(fetch: str) -> list[str]:
         if not domains:
@@ -653,9 +655,8 @@ def _objects(listing: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _table_of(obj: dict[str, Any]) -> tuple[str, str]:
     kind, body = next(iter(obj.items()))
-    return body.get("family", ""), body["name"] if kind == "table" else body.get(
-        "table", ""
-    )
+    table = body["name"] if kind == "table" else body.get("table", "")
+    return body.get("family", ""), table
 
 
 def _is_ip(entry: str) -> bool:
@@ -685,10 +686,7 @@ def _nets_by_version(nets: Iterable[str]) -> tuple[list[str], list[str]]:
     found = sorted(
         {ipaddress.ip_network(n) for n in nets}, key=lambda n: (n.version, n)
     )
-    text = [
-        (n.version, str(n.network_address if n.prefixlen == n.max_prefixlen else n))
-        for n in found
-    ]
+    text = [(n.version, _net_text(n)) for n in found]
     return [t for v, t in text if v == 4], [t for v, t in text if v == 6]
 
 
@@ -698,23 +696,21 @@ def _ported_by_version(entries: Iterable[str]) -> tuple[list[str], list[str]]:
         {(ipaddress.ip_network(net), port) for net, port in map(split_port, entries)},
         key=lambda np: (np[0].version, np[0], np[1]),
     )
-    text = [
-        (
-            n.version,
-            f"{n.network_address if n.prefixlen == n.max_prefixlen else n} . {p}",
-        )
-        for n, p in found
-    ]
+    text = [(n.version, f"{_net_text(n)} . {p}") for n, p in found]
     return [t for v, t in text if v == 4], [t for v, t in text if v == 6]
+
+
+def _net_text(net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> str:
+    """A range as nft takes it; a lone address bare."""
+    return str(net.network_address if net.prefixlen == net.max_prefixlen else net)
 
 
 def _by_version(addresses: Iterable[str]) -> tuple[list[str], list[str]]:
     ips = sorted(
         {ipaddress.ip_address(a) for a in addresses}, key=lambda a: (a.version, a)
     )
-    return [str(a) for a in ips if a.version == 4], [
-        str(a) for a in ips if a.version == 6
-    ]
+    v4 = [str(a) for a in ips if a.version == 4]
+    return v4, [str(a) for a in ips if a.version == 6]
 
 
 def _set(name: str, kind: str, elements: list[str], interval: bool = False) -> str:

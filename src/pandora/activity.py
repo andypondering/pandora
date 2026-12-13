@@ -33,25 +33,23 @@ PREFIX = {
 
 def write(project: Project, source: str, message: str) -> None:
     """Append source's message to project's log."""
-    cfg = config.load(project.config_root, os.environ)
-    entry = line(source, message, time.gmtime())
-    d = cfg.log_dir_for(project.key)
-    append(d, entry, max_size=cfg.log_size(), max_file=cfg.log_files())
+    _append_by_config(project, line(source, message, time.gmtime()), LOG)
 
 
 def save_firewall(project: Project, output: str) -> None:
     """Append a firewall's output (its `docker logs`) to project's firewall.log."""
+    _append_by_config(project, output, FIREWALL_LOG)
+
+
+def _append_by_config(project: Project, text: str, name: str) -> None:
     cfg = config.load(project.config_root, os.environ)
     d = cfg.log_dir_for(project.key)
-    size, files = cfg.log_size(), cfg.log_files()
-    append(d, output, max_size=size, max_file=files, name=FIREWALL_LOG)
+    append(d, text, max_size=cfg.log_size(), max_file=cfg.log_files(), name=name)
 
 
 def log_dir(project: Project) -> Path:
     """The dir of project's log, by its config's log.dir."""
-    return config.load(project.config_root, os.environ).log_dir_for(
-        project.key
-    )
+    return config.load(project.config_root, os.environ).log_dir_for(project.key)
 
 
 def line(source: str, message: str, when: time.struct_time) -> str:

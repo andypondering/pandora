@@ -178,7 +178,10 @@ class _Server:
     def upload_pack(self, conn: socket.socket, repo: Repo) -> None:
         event = f"agent fetch [{repo.dest}]"
         try:
-            git_dir = _git_dir(repo.host)
+            # upload-pack --strict takes the git dir, not a work tree
+            git_dir = clone.host_git(
+                repo.host, "rev-parse", "--path-format=absolute", "--git-common-dir"
+            )
         except Error as e:
             activity.write(self.project, event, f"failed: {e}")
             return
@@ -253,15 +256,3 @@ def _bind(path: Path) -> socket.socket:
     path.chmod(0o600)  # the dir is 0700 already: no window for others
     s.listen()
     return s
-
-
-def _git_dir(host: Path) -> str:
-    """The host repo's git dir: upload-pack --strict takes no work tree."""
-    r = subprocess.run(
-        [*HOST_GIT, "-C", str(host), "rev-parse",
-         "--path-format=absolute", "--git-common-dir"],
-        capture_output=True, text=True, check=False,
-    )  # fmt: skip
-    if r.returncode:
-        raise Error(f"git rev-parse failed in {host}: {r.stderr.strip()}")
-    return r.stdout.strip()

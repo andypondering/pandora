@@ -192,8 +192,17 @@ def load(root: Path, env: Mapping[str, str]) -> Config:
 
 
 def load_file(path: Path, env: Mapping[str, str], base: Path) -> Config:
-    """The config file at path; relative paths in it resolve from base."""
-    return _load(path, Config, lambda d: _parse(d, env, base, path))
+    """The config file at path (missing: empty); its relative paths resolve from base."""
+    try:
+        data = tomllib.loads(path.read_text())
+    except FileNotFoundError:
+        return Config()
+    except tomllib.TOMLDecodeError as e:
+        raise Error(f"{path}: {e}") from e
+    try:
+        return _parse(data, env, base, path)
+    except Error as e:
+        raise Error(f"{path}: {e}") from e
 
 
 def merge(configs: Iterable[Config]) -> Config:
@@ -281,20 +290,6 @@ def _host_git_config(main_worktree: Path, key: str, override: str) -> str:
     return value
 
 
-def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T:
-    """The parsed file at path; the defaults when it is missing."""
-    try:
-        data = tomllib.loads(path.read_text())
-    except FileNotFoundError:
-        return default()
-    except tomllib.TOMLDecodeError as e:
-        raise Error(f"{path}: {e}") from e
-    try:
-        return parse(data)
-    except Error as e:
-        raise Error(f"{path}: {e}") from e
-
-
 def _parse(
     data: dict[str, Any], env: Mapping[str, str], base: Path, file: Path
 ) -> Config:
@@ -309,7 +304,7 @@ def _parse(
     return Config(
         allowlist=_firewall_list(data, "allowlist"),
         denylist=_firewall_list(data, "denylist"),
-        check_hostnames=_check_hostnames(_table(data, "firewall")),
+        check_hostnames=_bool(_table(data, "firewall"), "check_hostnames", "firewall."),
         nested_containers=_bool(data, "nested_containers"),
         mounts=tuple(
             _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
@@ -347,10 +342,6 @@ def _firewall_list(data: dict[str, Any], key: str) -> tuple[str, ...]:
     _check_keys(firewall, _TABLES["firewall"], "firewall.")
     entries = _str_list(firewall.get(key, []), key)
     return tuple(_firewall_entry(e, key) for e in entries)
-
-
-def _check_hostnames(firewall: dict[str, Any]) -> bool | None:
-    return _bool(firewall, "check_hostnames", "firewall.")
 
 
 def _bool(table: dict[str, Any], key: str, prefix: str = "") -> bool | None:
@@ -515,7 +506,6 @@ def _repo(entry: str, path: Callable[[str, str], Path], file: Path) -> RepoEntry
 
 
 def _dest(dest: str, entry: str) -> str:
-    """DEST normalized; refused if it leaves /workspaces or is /workspaces itself."""
     name = PurePosixPath(entry.partition(":")[0]).name
     return _workspaces_path(dest, f"repos entry {entry!r}: DEST", name)
 
@@ -554,11 +544,8 @@ def _agent_settings(
     _check_keys(table, _AGENT_KEYS, f"{agent}.")
     fw = _table(table, "firewall")
     _check_keys(fw, _AGENT_FIREWALL, f"{agent}.firewall.")
-    skip = table.get("skip_permissions")
-    if skip is not None and not isinstance(skip, bool):
-        raise Error(f"{agent}.skip_permissions must be true or false")
     return AgentSettings(
-        skip_permissions=skip,
+        skip_permissions=_bool(table, "skip_permissions", f"{agent}."),
         args=tuple(_str_list(table.get("args", []), f"{agent}.args")),
         mounts=tuple(
             _mount(m, path)

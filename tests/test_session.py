@@ -176,7 +176,7 @@ def test_upload_pack_of_a_gone_host_repo_closes_and_is_logged(project):
         c.sendall(b"upload-pack proj\n")
         c.shutdown(socket.SHUT_WR)
         assert c.recv(1) == b""
-        failed = "agent fetch [proj]: failed: git rev-parse failed"
+        failed = "agent fetch [proj]: failed: git rev-parse "
         assert wait_for(lambda: any(m.startswith(failed) for m in logged(project)))
 
 
