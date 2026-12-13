@@ -1,6 +1,6 @@
 """Shared fixtures: Pandora's config and state dirs in tmp; recording the git commands
-Pandora runs on the host; the default base image. --all-variants: Docker tests on every base
-variant, not only the default one."""
+Pandora runs on the host; the default base image. The Docker test groups: --distros,
+--agents, --full (README's Tests section)."""
 
 import subprocess
 
@@ -9,23 +9,37 @@ import pytest
 from pandora import images
 
 
+# Docker test groups beyond the day-to-day run; each flag implies `-m docker`.
+GROUPS = {
+    "--distros": "every base image distro, not only the default (Debian)",
+    "--agents": "the real agent installs (downloads)",
+    "--full": "both: --distros and --agents",
+}
+
+
 def pytest_addoption(parser) -> None:
-    parser.addoption(
-        "--all-variants", action="store_true",
-        help="Docker tests on every base image variant (slow), not only the default one",
-    )  # fmt: skip
+    for flag, what in GROUPS.items():
+        parser.addoption(flag, action="store_true", help=f"Docker tests on {what}")
+
+
+def pytest_configure(config) -> None:
+    """A group flag implies `-m docker`, unless -m was given on the command line."""
+    if any(config.getoption(f) for f in GROUPS) and config.option.markexpr == "not docker":
+        config.option.markexpr = "docker"
 
 
 def pytest_collection_modifyitems(config, items) -> None:
-    """Without --all-variants, drop the Docker tests on a non-default base variant."""
-    if config.getoption("--all-variants"):
-        return
+    """Drop the Docker tests on a non-default distro without --distros, and the `agents`
+    tests without --agents (--full: neither)."""
+    full = config.getoption("--full")
+    distros, agents = full or config.getoption("--distros"), full or config.getoption("--agents")
     keep, drop = [], []
     for item in items:
         params = item.callspec.params if hasattr(item, "callspec") else {}
-        variant = params.get("base", images.DEFAULT_VARIANT)
-        other = item.get_closest_marker("docker") and variant != images.DEFAULT_VARIANT
-        (drop if other else keep).append(item)
+        other_distro = params.get("base", images.DEFAULT_VARIANT) != images.DEFAULT_VARIANT
+        skip = item.get_closest_marker("docker") and other_distro and not distros
+        skip = skip or (item.get_closest_marker("agents") and not agents)
+        (drop if skip else keep).append(item)
     if drop:
         config.hook.pytest_deselected(items=drop)
         items[:] = keep

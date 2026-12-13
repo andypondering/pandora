@@ -45,6 +45,7 @@ def project_factory(default_base, tmp_path):
         )
 
 
+@pytest.mark.agents
 def test_build_project_with_agy(project_factory):
     p = project_factory(["agy"])
     image = images.build_project(p)

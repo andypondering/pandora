@@ -28,7 +28,10 @@ dev = [
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib", "-m", "not docker"]  # docker tests are slow
                                                            # `-m docker` overrides
-markers = ["docker: needs a Docker daemon; run on the host with `uv run pytest -m docker`"]
+markers = [
+    "docker: needs a Docker daemon; run on the host with `uv run pytest -m docker`",
+    "agents: real agent installs (downloads); run with --agents or --full",
+]
 
 [tool.ruff]
 target-version = "py311"

@@ -235,9 +235,7 @@ For working on Pandora itself. Dev tools run through [uv](https://docs.astral.sh
 Pandora itself needs only Python's standard library (`./pandora` runs from the checkout).
 
 ```sh
-uv run pytest              # unit tests: no Docker needed
-uv run pytest -m docker    # Docker tests: slow; a Linux host with rootful Docker Engine
-uv run pytest -m docker --all-variants  # also on the Arch base image: slower
+uv run pytest              # unit tests (more in Tests below)
 uv run ty check            # typecheck
 uv run ruff check          # lint
 ```
@@ -260,11 +258,26 @@ Layout:
 | `src/pandora/agents.py`, `data/agents/` | agent definitions, as data ([agents.md](docs/agents.md#how-a-definition-is-built)) |
 | `src/pandora/data/` | Dockerfiles, the firewall's entrypoint, config templates |
 
-Most logic is pure (it takes and returns plain data) and is unit-tested without Docker;
-the `-m docker` tests cover images, the firewall's behaviour, clone mode and the lifecycle
-against a real daemon. They use the default (Debian) base image; run them with
-`--all-variants` before a release, and after a change to the Arch Dockerfile or an agent's
-`install.sh`.
-
 Keep `__version__` in `src/pandora/__init__.py` in step with `pyproject.toml`'s version (a
 test checks it).
+
+### Tests
+
+Most logic is pure (it takes and returns plain data) and is unit-tested without Docker.
+Docker tests cover images, the firewall's behaviour, clone mode and the lifecycle against a
+real daemon: they need a Linux host with rootful Docker Engine, so an agent inside Pandora
+cannot run them.
+
+| Command | Runs | When |
+|---|---|---|
+| `uv run pytest` | unit tests, no Docker | every change |
+| `uv run pytest -m docker` | Docker tests on the default distro (Debian), no agent downloads | day to day, on the host |
+| `uv run pytest --distros` | Docker tests on every base image distro (Debian, Arch) | a change to a base image |
+| `uv run pytest --agents` | Docker tests plus the real agent installs, on Debian | a change to an agent's definition or `install.sh` |
+| `uv run pytest --full` | both: the agent installs on every distro too | before a release; a regression run |
+
+Each of `--distros`, `--agents` and `--full` implies `-m docker`. Agent installs on a distro
+other than Debian (such as codex's cosign through pacman) run only with `--full`.
+`-m agents --agents` runs the agent installs alone. Tests that install a pinned codex release
+read its GitHub release metadata from `tests/data/codex-releases/`, sparing GitHub's API rate
+limit (60 calls an hour per IP); only the `latest` installs (`--agents`) call the API.

@@ -2,10 +2,15 @@
 Installer-logic tests (refusals, tampered downloads) run on the default variant only.
 
 Docker tests are slow: `uv run pytest -m docker` to run these, the default variant only;
-`--all-variants` adds the others.
+`--distros` adds the other distros, `--agents` the real agent installs (README's Tests).
 """
 
+import base64
+import hashlib
+import io
+import json
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -43,7 +48,7 @@ def image_id(tag: str) -> str:
 @pytest.fixture(scope="session", params=VARIANTS)
 def base(request) -> str:
     """Each base image, built with --pull (fetches the distro); conftest drops all but the
-    default variant without --all-variants."""
+    default distro without --distros."""
     return images.build_base(request.param)
 
 
@@ -123,12 +128,46 @@ def releases_script() -> str:
     return "mkdir -p /tmp/releases\n" + "".join(files)
 
 
+FAKE_RELEASE = "9.9.9"  # a codex release made up by the test: installs with no download
+
+
+def fake_release_script() -> str:
+    """Shell writing a self-consistent codex release FAKE_RELEASE to /tmp/releases: its API
+    metadata, checksum list, package and (unchecked) signature per Linux target."""
+    pkg = io.BytesIO()
+    with tarfile.open(fileobj=pkg, mode="w:gz") as tar:
+        for name, data in [
+            ("codex-package.json", json.dumps({"version": FAKE_RELEASE}).encode()),
+            ("bin/codex", b"#!/bin/sh\n"),
+        ]:
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755
+            tar.addfile(info, io.BytesIO(data))
+    names = [f"codex-package-{t}-unknown-linux-musl.tar.gz" for t in ("x86_64", "aarch64")]
+    sha = hashlib.sha256(pkg.getvalue()).hexdigest()
+    sums = "".join(f"{sha}  {n}\n" for n in names).encode()
+    digest = "sha256:" + hashlib.sha256(sums).hexdigest()
+    assets = [{"name": "codex-package_SHA256SUMS", "digest": digest}]
+    assets += [{"name": f"{n}.sigstore"} for n in names]
+    meta = {"tag_name": f"rust-v{FAKE_RELEASE}", "assets": assets}
+    d = f"/tmp/releases/rust-v{FAKE_RELEASE}"
+    files = {f"/tmp/releases/{FAKE_RELEASE}.json": json.dumps(meta).encode(),
+             f"{d}/codex-package_SHA256SUMS": sums}  # fmt: skip
+    for n in names:
+        files |= {f"{d}/{n}": pkg.getvalue(), f"{d}/{n}.sigstore": b"{}"}
+    return f"mkdir -p {d}\n" + "".join(
+        f"echo {base64.b64encode(data).decode()} | base64 -d > {path}\n"
+        for path, data in files.items()
+    )
+
+
 # A curl ahead of the real one: codex's API calls for a tagged release get /tmp/releases'
-# copy (404 when none), and TAMPER=ratelimit a refusal. TAMPER=manifest edits claude's
+# copy (404 when none), and TAMPER=ratelimit a refusal; its downloads come from there when
+# it has them (FAKE_RELEASE). TAMPER=manifest edits claude's
 # downloaded manifest (its signature no longer matches), TAMPER=binary serves a fake claude
 # binary (not its checksum); for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake package,
 # TAMPER=signature serves the signature of another release's package (another signer tag too).
-FAKE_CURL = releases_script() + r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
+FAKE_CURL = releases_script() + fake_release_script() + r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
 #!/bin/bash
 out=$3 url=$4
 case "$TAMPER:$url" in
@@ -141,6 +180,9 @@ binary:*/claude) echo fake > "$out" ;;
 sums:*/codex-package_SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
 package:*/codex-package-*.tar.gz) echo fake > "$out" ;;
 signature:*.sigstore) exec /usr/bin/curl -fsSL -o "$out" "$(sed 's#/rust-v[^/]*/#/rust-v0.175.0/#' <<< "$url")" ;;
+*:https://github.com/openai/codex/releases/download/*)
+  f=/tmp/releases/${url#*/download/}
+  if [ -e "$f" ]; then exec cp "$f" "$out"; fi; exec /usr/bin/curl "$@" ;;
 *) exec /usr/bin/curl "$@" ;;
 esac
 EOF
@@ -295,6 +337,7 @@ def test_install_agent_takes_one_argument(default_base):
     assert "usage: pandora-install-agent <name>[:<version>]" in r.stderr
 
 
+@pytest.mark.agents
 def test_agy_installed(with_agy):
     opts = ("-u", "agent", "-e", "AGY_CLI_DISABLE_AUTO_UPDATE=true", *SAFE)
     out(with_agy, "agy", "--version", opts=opts)
@@ -305,6 +348,7 @@ def test_agy_installed(with_agy):
     assert owners.split() == ["agent", "agent"]
 
 
+@pytest.mark.agents
 def test_agy_update_cannot_replace_binary(with_agy):
     # updater left on: the root-owned binary alone must stop it
     opts = ("-u", "agent", "-e", "AGY_CLI_DISABLE_AUTO_UPDATE=false", *SAFE)
@@ -313,6 +357,7 @@ def test_agy_update_cannot_replace_binary(with_agy):
     assert before == after
 
 
+@pytest.mark.agents
 def test_claude_installed(with_claude):
     opts = ("-u", "agent", "-e", "DISABLE_AUTOUPDATER=1", *SAFE)
     version = out(with_claude, "claude", "--version", opts=opts)
@@ -346,6 +391,7 @@ def test_claude_refuses_a_tampered_download(default_base, tamper, message):
     assert "INSTALLED" not in r.stderr
 
 
+@pytest.mark.agents
 def test_codex_installed(with_codex):
     version = out(with_codex, "codex", "--version", opts=("-u", "agent", *SAFE))
     assert version == f"codex-cli {CODEX_PINNED}"  # the pinned install replaced latest
@@ -377,7 +423,7 @@ chmod +x /tmp/bin/cosign
 
 def test_codex_checks_the_exact_signer_and_keeps_a_cosign_on_path(default_base):
     script = FAKE_CURL + FAKE_COSIGN + (
-        f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{CODEX_PINNED} >&2\n"
+        f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{FAKE_RELEASE} >&2\n"
         "cat /tmp/cosign.args; PATH=/tmp/bin:$PATH command -v cosign\n"
     )
     *args, path = out(default_base, "bash", "-c", script).splitlines()
@@ -385,7 +431,7 @@ def test_codex_checks_the_exact_signer_and_keeps_a_cosign_on_path(default_base):
     assert args[:2] == ["verify-blob", "--bundle"]
     assert args[2].endswith("/codex-package.tar.gz.sigstore")
     assert args[3:] == [
-        "--certificate-identity", f"{workflow}@refs/tags/rust-v{CODEX_PINNED}",
+        "--certificate-identity", f"{workflow}@refs/tags/rust-v{FAKE_RELEASE}",
         "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
         args[2].removesuffix(".sigstore"),
     ]  # fmt: skip
@@ -422,9 +468,10 @@ def test_codex_tells_a_refusal_from_a_missing_release(default_base):
     [
         ("sums", "checksum mismatch for the 0.176.1 checksum list"),
         ("package", "checksum mismatch for 0.176.1"),
-        ("signature", "signature check failed for 0.176.1"),
+        pytest.param("signature", "signature check failed for 0.176.1",
+                     marks=pytest.mark.agents),  # downloads the package
     ],
-)
+)  # fmt: skip
 def test_codex_refuses_a_tampered_download(default_base, tamper, message):
     script = FAKE_CURL + (
         f"PATH=/tmp/bin:$PATH pandora-install-agent codex:{CODEX_PINNED}; s=$?\n"
