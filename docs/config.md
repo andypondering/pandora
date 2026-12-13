@@ -75,7 +75,8 @@ reference; the generated files don't repeat it.
 - Pandora reads `.pandora/` from your **main worktree**, whichever worktree you run it in,
   never from the agent's clone. With `-W`, it reads the current worktree's instead
   ([below](#try-a-config-change-in-a-worktree)).
-- Unknown keys are refused, naming the file.
+- Unknown keys are refused, naming the file. A key works from the Pandora version that
+  added it: a team on mixed versions adds a new key once everyone has that version.
 - Top-level keys are written in full, as TOML dotted keys: `firewall.allowlist = [...]`.
   Each agent's settings go in its own table, `[claude]`, after them: a key below a header
   belongs to that table, so keep agent tables at the end of a file. One file can't use
