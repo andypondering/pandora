@@ -91,8 +91,6 @@ def test_missing_file_gives_defaults(tmp_path, kind):
 def test_empty_file_gives_defaults(tmp_path):
     c = load_text(tmp_path, "")
     assert c == Config()
-    assert c.init_base_image == "pandora:1"
-    assert c.init_agents == ()
 
 
 def test_log_defaults_are_dockers_local_driver():
@@ -199,9 +197,6 @@ def test_full_machine_config(tmp_path):
 mounts = ["type=bind,src=~/my,dst=/opt/my,readonly", "type=volume,src=v,dst=/v"]
 env = ["FOO=bar", "HOST_ONLY"]
 env_file = ["~/a.env"]
-[init]
-base_image = "pandora:1"
-agents = ["fake"]
 [firewall]
 allowlist = ["Example.com", "pypi.org"]
 [git]
@@ -211,7 +206,6 @@ email = "a@b.c"
 skip_permissions = false
 """,
     )
-    assert c.init_base_image == "pandora:1"
     assert c.allowlist == ("example.com", "pypi.org")
     assert c.mounts == (
         "type=bind,src=/home/u/my,dst=/opt/my,readonly",
@@ -221,7 +215,6 @@ skip_permissions = false
     assert c.env_file == (Path("/home/u/a.env"),)
     assert c.git_name == "Agent"
     assert c.git_email == "a@b.c"
-    assert c.init_agents == ("fake",)
     assert c.agent_settings("fake").skip_permissions is False
 
 
@@ -374,12 +367,6 @@ def test_env_file_relative_to_main_worktree(tmp_path):
         ("nope = 1", "nope"),
         ("[firewall]\nnope = 1", "firewall.nope"),
         ("[fake]\nnope = 1", "fake.nope"),
-        ("init = 1", "init"),
-        ("[init]\nnope = 1", "init.nope"),
-        ("[init]\nbase_image = 1", "init.base_image"),
-        ('[init]\nbase_image = ""', "init.base_image"),
-        ('[init]\nagents = "fake"', "init.agents"),
-        ('[init]\nagents = ["nope"]', "nope"),
         ("[log]\nnope = 1", "log.nope"),
         ("[log]\ndir = 1", "log.dir"),
         ('[log]\ndir = ""', "log.dir"),
@@ -520,13 +507,10 @@ def test_log_dir_defaults_to_pandoras_state_dir(monkeypatch, tmp_path):
     assert Config().log_dir_for("proj-1") == tmp_path / "pandora" / "proj-1"
 
 
-@pytest.mark.parametrize("kind", ["team", "local"])
+@pytest.mark.parametrize("kind", ["machine", "team", "local"])
 @pytest.mark.parametrize("text", ["[init]\nagents = []", "init.base_image = 'x'"])
-def test_only_the_machine_config_sets_init(tmp_path, kind, text):
-    msg = refused(tmp_path, text, kind)
-    assert "[init] is read only from Pandora's machine config" in msg
-    assert str(config.config_dir(ENV) / "config.toml") in msg
-    assert ".pandora/Dockerfile" in msg  # where an existing project's choice lives
+def test_init_is_an_unknown_key(tmp_path, kind, text):
+    assert "unknown key init" in refused(tmp_path, text, kind)
 
 
 @pytest.mark.parametrize("kind", ["team", "local"])
@@ -568,8 +552,6 @@ skip_permissions = false
 
 def test_merge_in_order_machine_team_local():
     machine = Config(
-        init_base_image="img",
-        init_agents=("fake",),
         allowlist=("a.com", "b.com"),
         mounts=("m",),
         links=(("/m", "/home/agent/f"),),
@@ -594,8 +576,6 @@ def test_merge_in_order_machine_team_local():
     )
     merged = merge(machine, team, local)
     assert merged == Config(
-        init_base_image="img",
-        init_agents=("fake",),
         allowlist=("a.com", "b.com", "c.com", "d.com"),
         denylist=("x.com", "y.com"),
         mounts=("m", "l"),
@@ -880,18 +860,12 @@ def test_template_log_examples_are_the_defaults(tmp_path, kind):
     assert (c.log_size(), c.log_files()) == (Config().log_size(), Config().log_files())
 
 
-def test_machine_template_lists_valid_agents():
-    assert '# init.agents = ["fake"]\ninit.agents = []\n' in config.machine_template()
+def test_machine_template_has_no_init_key():
+    assert "init." not in config.machine_template()
 
 
 def test_local_template_loads_as_empty(tmp_path):
     assert load_text(tmp_path, config.local_template(), "local") == Config()
-
-
-def test_local_template_has_no_machine_only_key():
-    assert "base_image" not in config.local_template()
-    assert "agents =" not in config.local_template()
-    assert "[init]" not in config.local_template()
 
 
 @pytest.mark.parametrize("kind", ["machine", "local"])

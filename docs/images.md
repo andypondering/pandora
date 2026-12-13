@@ -42,14 +42,9 @@ so nothing in it could raise privileges. The images stay `USER root`, so project
 steps install as root; containers run as `agent`. For system packages, see
 [dev-env.md](dev-env.md#system-packages-and-root).
 
-To use Arch for new projects, set it in your machine config before `pandora init`:
-
-```toml
-init.base_image = "pandora:1-arch"
-```
-
-For an existing project, edit the `FROM` line of `.pandora/Dockerfile`. `init.base_image`
-may also name your own image built `FROM pandora:1`.
+`pandora init` writes `FROM pandora:1`, the Debian image of this Pandora release. To use
+Arch, edit the `FROM` line of `.pandora/Dockerfile` to `pandora:1-arch`; it may also name
+your own image built `FROM pandora:1`.
 
 ## The project image
 

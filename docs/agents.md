@@ -12,8 +12,7 @@ start to finish, with its own examples:
 ## Enabling an agent
 
 Agents are installed at build time, in the project's committed `.pandora/Dockerfile`.
-`pandora init` writes one line per known agent, uncommented for those in your machine
-config's `init.agents`. **The line is the switch**: uncommented, the agent is installed;
+`pandora init` writes one line per known agent, each commented. **The line is the switch**: uncommented, the agent is installed;
 commented, it isn't.
 
 ```dockerfile

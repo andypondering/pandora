@@ -5,8 +5,7 @@ agent: [agents.md](../agents.md).
 
 ## Enabling claude
 
-Uncomment its line in `.pandora/Dockerfile` (`pandora init` already did if your machine
-config's `init.agents` names `claude`), then run `pandora up`:
+Uncomment its line in `.pandora/Dockerfile`, then run `pandora up`:
 
 ```dockerfile
 RUN pandora-install-agent claude:latest

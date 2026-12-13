@@ -5,8 +5,7 @@ OpenAI's Codex CLI, run by Pandora as `pandora codex`. What is the same for ever
 
 ## Enabling codex
 
-Uncomment its line in `.pandora/Dockerfile` (`pandora init` already did if your machine
-config's `init.agents` names `codex`), then run `pandora up`:
+Uncomment its line in `.pandora/Dockerfile`, then run `pandora up`:
 
 ```dockerfile
 RUN pandora-install-agent codex:latest

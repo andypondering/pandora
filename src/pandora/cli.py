@@ -243,21 +243,18 @@ def _init(args: argparse.Namespace) -> None:
     init_files(_locate(args).config_root, os.environ, _say)
 
 
+_INIT_HINTS = {"Dockerfile": " (uncomment an agent's line, then pandora up)"}
+
+
 def init_files(root: Path, env: Mapping[str, str], say: Callable[[str], None]) -> None:
-    """Write each missing config file, the machine's first: it holds the Dockerfile's
-    [init]: the Dockerfile's base image and agents. Says what it wrote and skipped."""
+    """Write each missing config file; says what it wrote and skipped."""
     machine = config.config_dir(env) / "config.toml"
     if not machine.exists():
         _write(machine, config.machine_template())
-        say(
-            f"wrote Pandora's machine config {machine} "
-            "([init]: a new project's base image and agents)"
-        )
-    cfg = config.load_file(machine, "machine", env, root)
-    dockerfile = images.project_dockerfile(cfg.init_base_image, cfg.init_agents)
+        say(f"wrote Pandora's machine config {machine}")
     pandora = root / ".pandora"
     for name, text in (
-        ("Dockerfile", dockerfile),
+        ("Dockerfile", images.project_dockerfile(images.DEFAULT_TAG, ())),
         ("config.toml", config.project_template()),
         ("config.local.toml", config.local_template()),
         (".gitignore", f"{config.LOCAL_FILE.name}\n"),
@@ -267,7 +264,7 @@ def init_files(root: Path, env: Mapping[str, str], say: Callable[[str], None]) -
             say(f"skipped {path} (exists)")
             continue
         _write(path, text)
-        say(f"wrote {path}")
+        say(f"wrote {path}{_INIT_HINTS.get(name, '')}")
 
 
 def _write(path: Path, text: str) -> None:
@@ -452,8 +449,6 @@ def config_text(
         f"image: {p.image}",
         *_listed(f"clones (volume {p.volume})",
                  (f"/workspaces/{r.dest}: {r.host}" for r in repos)),
-        f"init.base_image: {cfg.init_base_image}",
-        f"init.agents: {' '.join(cfg.init_agents) or '-'}",
         "installed agents: "
         + (" ".join(names) if installed is not None
            else "unknown (the project image is not built)"),

@@ -17,6 +17,7 @@ from pandora import (
     config,
     containers,
     docker,
+    images,
     passthrough,
     project,
     session,
@@ -409,7 +410,7 @@ def test_a_failed_build_is_logged(replaced, logged, monkeypatch):
 
 def test_config_text():
     cfg = config.Config(
-        init_agents=("fake",), allowlist=("github.com",), denylist=("x.example",),
+        allowlist=("github.com",), denylist=("x.example",),
         mounts=("type=bind,src=/a,dst=/a",),
         env=("A=1", "HOST"), git_name="Me",
         links=(("/a/rc", "/home/agent/.rc"),),
@@ -428,8 +429,7 @@ def test_config_text():
     assert f"agent container: {PROJECT.container}" in lines
     assert f"firewall container: {PROJECT.firewall}" in lines
     assert "installed agents: fake" in lines
-    assert "init.base_image: pandora:1" in lines
-    assert "init.agents: fake" in lines
+    assert not any(line.startswith("init") for line in lines)
     assert "fake: skip_permissions = true" in lines
     assert "fake: args = --settings '/a b.json'" in lines
     assert "git: Me <from host git>" in lines
@@ -500,14 +500,17 @@ def test_init_writes_every_file(fresh):
     said = run_init(main, env)
     assert machine.read_text() == config.machine_template()
     pandora = main / ".pandora"
-    assert (pandora / "Dockerfile").read_text().startswith("FROM pandora:1\n")
+    dockerfile = (pandora / "Dockerfile").read_text()
+    assert dockerfile.startswith(f"FROM {images.DEFAULT_TAG}\n")
+    assert "\nRUN " not in dockerfile  # every agent line commented
     assert (pandora / "config.toml").read_text() == config.project_template()
     assert (pandora / "config.local.toml").read_text() == config.local_template()
     assert (pandora / ".gitignore").read_text() == "config.local.toml\n"
     assert said == [
-        f"wrote Pandora's machine config {machine} ([init]: a new project's base image and agents)",
+        f"wrote Pandora's machine config {machine}",
+        f"wrote {pandora / 'Dockerfile'} (uncomment an agent's line, then pandora up)",
         *(f"wrote {pandora / n}"
-          for n in ("Dockerfile", "config.toml", "config.local.toml", ".gitignore")),
+          for n in ("config.toml", "config.local.toml", ".gitignore")),
     ]  # fmt: skip
 
 
@@ -518,17 +521,13 @@ def test_init_result_loads(fresh):
     assert config.load(main, env) == config.Config(log_dir=project.state_home())
 
 
-def test_init_uses_machine_init_table(fresh):
+def test_init_ignores_the_machine_config(fresh):
     main, env = fresh
     machine = Path(env["PANDORA_CONFIG_DIR"])
     machine.mkdir()
-    (machine / "config.toml").write_text(
-        '[init]\nbase_image = "pandora:1-arch"\nagents = ["agy"]'
-    )
+    (machine / "config.toml").write_text("nope = 1")  # init no longer reads it
     said = run_init(main, env)
-    text = (main / ".pandora" / "Dockerfile").read_text()
-    assert text.startswith("FROM pandora:1-arch\n")
-    assert "\nRUN pandora-install-agent agy:latest\n" in text
+    assert (main / ".pandora" / "Dockerfile").exists()
     assert not any("machine config" in s for s in said)  # an existing one goes unnamed
 
 
@@ -539,16 +538,6 @@ def test_init_skips_existing_files(fresh):
     said = run_init(main, env)
     assert (main / ".pandora" / "Dockerfile").read_text() == "FROM mine\n"
     assert f"skipped {main / '.pandora' / 'Dockerfile'} (exists)" in said
-
-
-def test_init_refuses_a_bad_machine_config_before_writing(fresh):
-    main, env = fresh
-    machine = Path(env["PANDORA_CONFIG_DIR"])
-    machine.mkdir()
-    (machine / "config.toml").write_text("nope = 1")
-    with pytest.raises(Error, match="unknown key nope"):
-        run_init(main, env)
-    assert not (main / ".pandora").exists()
 
 
 def test_init_command(monkeypatch, capsys):

@@ -19,9 +19,10 @@ from pandora import Error, agents, docker
 from pandora.project import Project
 
 BASE_IDS = (1000, 1000)  # agent's UID/GID in the base images
-BASE_TAGS = {"debian": "pandora:1-debian", "arch": "pandora:1-arch"}
-DEFAULT_VARIANT, DEFAULT_TAG = "debian", "pandora:1"
-FIREWALL_TAG = "pandora-fw:1"
+IMAGE_VERSION = 1  # moves with Pandora's releases; `init` writes FROM its DEFAULT_TAG
+BASE_TAGS = {v: f"pandora:{IMAGE_VERSION}-{v}" for v in ("debian", "arch")}
+DEFAULT_VARIANT, DEFAULT_TAG = "debian", f"pandora:{IMAGE_VERSION}"
+FIREWALL_TAG = f"pandora-fw:{IMAGE_VERSION}"
 # WARN: keep --provenance=false while building with BuildKit. On the containerd image store
 # its default provenance attestation holds the build time, so every rebuild gets a new image
 # ID, and up (which compares IDs) recreates unchanged agents.

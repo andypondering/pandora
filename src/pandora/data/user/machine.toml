@@ -1,12 +1,4 @@
 # Pandora's machine config: yours, read only on this host. It may hold every key; each
 # project adds its .pandora/config.toml (team) and .pandora/config.local.toml (yours).
 
-# Read only by `pandora init` and only from this file: what it writes to a new project's
-# .pandora/Dockerfile. An existing project's image and agents live in that Dockerfile.
-# The base image, written as the FROM line:
-# init.base_image = "pandora:1"  # Debian; "pandora:1-arch" for Arch
-# The agents installed, written as uncommented RUN lines. Valid agents:
-# init.agents = [{valid}]
-init.agents = []
-
 {body}

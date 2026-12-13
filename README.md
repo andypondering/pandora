@@ -50,8 +50,7 @@ pandora init
 This writes `.pandora/` (a Dockerfile, the team's `config.toml`, your gitignored
 `config.local.toml`) and, if missing, your machine config `~/.config/pandora/config.toml`.
 
-Enable an agent in `.pandora/Dockerfile` by uncommenting its line (`pandora init` already
-did, for the agents in your machine config's `init.agents`):
+Enable an agent in `.pandora/Dockerfile` by uncommenting its line:
 
 ```dockerfile
 # RUN pandora-install-agent agy:latest
@@ -130,7 +129,7 @@ Details: [cli.md](docs/cli.md).
 | File | Who writes it | May hold |
 |---|---|---|
 | `~/.config/pandora/config.toml` | you | everything |
-| `.pandora/config.toml`, committed | your team | everything but `[init]` (a new project's base image and agents) |
+| `.pandora/config.toml`, committed | your team | everything |
 | `.pandora/config.local.toml`, gitignored | you | the same keys, for you only |
 | `.pandora/Dockerfile`, committed | your team | the base image, the agents, your project's build steps |
 

@@ -5,7 +5,7 @@ Three TOML files, merged in this order:
 | File | Who writes it | May hold |
 |---|---|---|
 | machine: `~/.config/pandora/config.toml` | you | every key |
-| team: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) | every key but `[init]` |
+| team: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) | every key |
 | local: `.pandora/config.local.toml`, gitignored | you | the same keys as the team file |
 
 `pandora init` writes the ones that are missing, with every key shown as a comment, plus
@@ -326,19 +326,6 @@ other `firewall` key. agy uses `args` to pass your own
 
 When the machine config and the local file both set an agent's keys, the local file's
 `skip_permissions` wins, and the lists from both apply, the machine config's first.
-
-### Machine only: `init.base_image`, `init.agents`
-
-**Accepted only in the machine config**; the team and local files refuse them. Read only
-by `pandora init`, to write a new project's `.pandora/Dockerfile`:
-
-```toml
-init.base_image = "pandora:1-arch"   # the FROM line; default "pandora:1" (Debian)
-init.agents = ["claude"]             # the agents' lines uncommented; default none
-```
-
-Changing them later changes no existing project: there, the Dockerfile is the source of
-truth, so edit it directly ([images.md](images.md)).
 
 ## When a change takes effect
 

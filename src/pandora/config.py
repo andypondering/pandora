@@ -1,8 +1,7 @@
 """The config files: load, validate and merge (machine, then team, then local).
 
-Machine: `config.toml` in Pandora's config dir; every key.
-Team `.pandora/config.toml` (committed) and local `.pandora/config.local.toml`
-(gitignored by `init`): every key but [init], which only `init` reads.
+Machine: `config.toml` in Pandora's config dir; team: `.pandora/config.toml` (committed);
+local: `.pandora/config.local.toml` (gitignored by `init`). Every key works in each.
 `links` entries are "target:link" paths in the agent container; `~` is the agent's home.
 `repos` entries are "HOST_PATH[:DEST]": another git repo, cloned at /workspaces/DEST.
 An agent's own `mounts`, `links` and `firewall.allowlist` (`claude.mounts`) join the
@@ -65,10 +64,6 @@ class AgentSettings:
 
 @dataclass(frozen=True)
 class Config:
-    init_base_image: str = (
-        "pandora:1"  # what `init` writes to a new project's Dockerfile
-    )
-    init_agents: tuple[str, ...] = ()
     allowlist: tuple[str, ...] = ()
     denylist: tuple[str, ...] = ()  # taken out of every allowlist, agents' included
     check_hostnames: bool | None = None  # None: not set in this file, which means true
@@ -246,10 +241,8 @@ def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T
 def _parse(
     data: dict[str, Any], kind: Kind, env: Mapping[str, str], root: Path, file: Path
 ) -> Config:
-    _check_top_keys(data, kind, config_dir(env) / "config.toml")
+    _check_top_keys(data)
     git = _git(_table(data, "git"))
-    init = _table(data, "init")
-    _check_keys(init, {"base_image", "agents"}, "init.")
     log = _table(data, "log")
     _check_keys(log, {"max_size", "max_file", "dir"}, "log.")
 
@@ -257,10 +250,6 @@ def _parse(
         return root / _expand(value, env, what)  # an absolute path wins
 
     return Config(
-        init_base_image=_base_image(init.get("base_image", "pandora:1")),
-        init_agents=tuple(
-            _agent(a) for a in _str_list(init.get("agents", []), "init.agents")
-        ),
         allowlist=_firewall_list(data, "allowlist"),
         denylist=_firewall_list(data, "denylist"),
         check_hostnames=_check_hostnames(_table(data, "firewall")),
@@ -287,18 +276,9 @@ def _parse(
     )
 
 
-def _check_top_keys(data: dict[str, Any], kind: Kind, machine: Path) -> None:
+def _check_top_keys(data: dict[str, Any]) -> None:
     allowed = _PROJECT_KEYS | set(KNOWN_AGENTS)
     for key in data:
-        if key == "init" and kind == "machine":
-            continue
-        if key == "init":
-            raise Error(
-                f"[init] is read only from Pandora's machine config {machine}: it sets "
-                "the base image and agents `pandora init` writes to a new project's "
-                ".pandora/Dockerfile; move it there, and change this project's image "
-                "and agents in its .pandora/Dockerfile"
-            )
         if key not in allowed:
             raise Error(f"unknown key {key}")
 
@@ -344,12 +324,6 @@ def _str_list(value: Any, key: str) -> list[str]:
     return value
 
 
-def _base_image(value: Any) -> str:
-    if not isinstance(value, str) or not value:
-        raise Error("init.base_image must be a non-empty string")
-    return value
-
-
 def size_bytes(value: str) -> int | None:
     """A size in Docker's syntax (`20m`) in bytes; None for "-1", unlimited."""
     if value == "-1":
@@ -383,14 +357,6 @@ def _max_file(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise Error("log.max_file must be a whole number, at least 1")
     return value
-
-
-def _agent(name: str) -> str:
-    if name not in KNOWN_AGENTS:
-        raise Error(
-            f"unknown agent {name!r} in agents (known: {', '.join(KNOWN_AGENTS)})"
-        )
-    return name
 
 
 def _firewall_entry(value: str, key: str) -> str:
@@ -569,12 +535,10 @@ def _expand(value: str, env: Mapping[str, str], what: str) -> str:
 
 
 def machine_template() -> str:
-    """The machine config `init` writes when missing: the valid agents and the log dir set,
-    the rest commented."""
-    valid = ", ".join(f'"{a}"' for a in KNOWN_AGENTS)
+    """The machine config `init` writes when missing: the log dir set, the rest commented."""
     # written out, so the user sees the path and a later state home leaves it where it is
     log_dir = f"log.dir = {json.dumps(str(state_home()), ensure_ascii=False)}"  # a TOML string
-    return _template("machine.toml").format(valid=valid, body=_user_body(log_dir))
+    return _template("machine.toml").format(body=_user_body(log_dir))
 
 
 def local_template() -> str:
