@@ -205,8 +205,9 @@ def copy_argv(image: str, src: str, dst: str) -> list[str]:
         # cp -a as root: chown, read and write anything, keep setgid bits
         "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
         "--cap-add", "FSETID", "--security-opt", "no-new-privileges", "-u", "0",
-        "--entrypoint", "cp", "-v", f"{src}:/from:ro", "-v", f"{dst}:/to",
-        image, "-a", "/from/.", "/to/",
+        "--entrypoint", "sh", "-v", f"{src}:/from:ro", "-v", f"{dst}:/to", image, "-c",
+        # the new volume's root is root's: give it the old one's owner and mode too
+        "cp -a /from/. /to/ && chown --reference=/from /to && chmod --reference=/from /to",
     ]  # fmt: skip
 
 
