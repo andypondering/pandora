@@ -38,9 +38,11 @@ iproute2, unzip, gnupg, openssh-client, poppler for PDFs, socat), user `agent` (
 to `origin`) owned by `agent`, `pandora-install`, every shipped agent's and extension's
 `install.sh`, and `pandora-origin`, the agent's git transport to your repo during a
 `pandora` session.
-There is no `sudo`: the agent container runs with no capabilities and `no-new-privileges`,
-so nothing in it could raise privileges (for `nested_containers`, see
-[docker-in-docker.md](docker-in-docker.md)). The images stay `USER root`, so project build
+There is no `sudo`, and no program keeps a setuid or setgid bit: the agent container runs
+with no capabilities and `no-new-privileges`, so nothing in it could raise privileges. The
+missing setuid bits matter with `nested_containers`, which drops `no-new-privileges`
+([docker-in-docker.md](docker-in-docker.md)); a setuid program your build steps install
+works there again. The images stay `USER root`, so project build
 steps install as root; containers run as `agent`. For system packages, see
 [dev-env.md](dev-env.md#system-packages-and-root).
 

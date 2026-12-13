@@ -546,6 +546,14 @@ def test_podman_id_maps_have_file_caps_not_setuid(with_podman):
     assert "cap_setuid=ep" in lines[1] and "cap_setgid=ep" in lines[3]
 
 
+def test_no_setuid_or_setgid_programs(base):
+    assert out(base, "find", "/", "-xdev", "-type", "f", "-perm", "/6000") == ""
+
+
+def test_podman_leaves_no_setuid_or_setgid_programs(with_podman):
+    assert out(with_podman, "find", "/", "-xdev", "-type", "f", "-perm", "/6000") == ""
+
+
 def test_podman_refuses_a_version(default_base):
     r = run(default_base, "pandora-install", "podman:5")
     assert r.returncode == 1

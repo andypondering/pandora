@@ -51,7 +51,8 @@ How each hole closes:
 1. **A separate firewall container** owns the network namespace and its nftables rules.
    The agent container joins that namespace with `--cap-drop ALL` and
    `--security-opt no-new-privileges`: it cannot change a rule, and nothing in it can raise
-   privileges (the base images have no `sudo`). See [firewall.md](firewall.md).
+   privileges (the base images have no `sudo`, and no program with a setuid or setgid bit).
+   See [firewall.md](firewall.md).
    `nested_containers` trades some of this for rootless Podman: `SETUID` and `SETGID`, no
    `no-new-privileges`, user namespaces and a wider seccomp profile
    ([docker-in-docker.md](docker-in-docker.md)). The firewall's rules stay out of reach.

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Install rootless Podman for nested_containers; run as root at image build: install.sh
 # (no version: the distro's packages). Adds a `docker` command (podman-docker) and Compose.
-# newuidmap/newgidmap get file caps instead of the setuid bit (the base images have none).
+# newuidmap/newgidmap get file caps instead of the setuid bit: as the base images, no program
+# keeps a setuid or setgid bit (docs/security.md).
 # subuid/subgid give agent 65536 ids; podman's config turns its keyring off (keyctl stays
 # blocked by the seccomp profile) and uses kernel overlay (no fuse in the container).
 set -euo pipefail
@@ -26,10 +27,7 @@ else
   die "no apt-get or pacman"
 fi
 
-for f in newuidmap newgidmap; do
-  path=$(command -v $f) || die "no $f"
-  chmod u-s,g-s "$path"
-done
+find / -xdev -type f -perm /6000 -exec chmod ug-s {} +
 setcap cap_setuid=ep "$(command -v newuidmap)"
 setcap cap_setgid=ep "$(command -v newgidmap)"
 
