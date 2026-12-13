@@ -268,9 +268,11 @@ AGENT = Agent(
 
 
 class AgentRun(list):
-    """The docker argvs the agent command ran as its child; exit_code is the child's."""
+    """The docker argvs the agent command ran as its child; exit_code is the child's;
+    limits: the session's."""
 
     exit_code = 0
+    limits: dict = {}
 
 
 @pytest.fixture
@@ -291,8 +293,9 @@ def agent_run(calls, monkeypatch) -> AgentRun:
     )
 
     @contextlib.contextmanager
-    def serving(p):
+    def serving(p, **limits):
         calls.append(("serving", p))
+        run.limits = limits
         try:
             yield p.state_dir / "origin" / "1.sock"
         finally:
@@ -309,6 +312,14 @@ def agent_run(calls, monkeypatch) -> AgentRun:
 
 
 CONFIG = config.Config(agents_settings={"fake": AgentSettings(skip_permissions=True)})
+
+
+def test_agent_command_serves_with_the_configs_session_limits(agent_run, monkeypatch):
+    monkeypatch.setattr("sys.stdin", Tty("y\n"))
+    cfg = config.Config(session_request_timeout=3)
+    monkeypatch.setattr(config, "load", lambda main_worktree, env: cfg)
+    assert main(["fake"]) == 0
+    assert agent_run.limits == {"request_timeout": 3, "max_connections": 32}
 
 
 def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkeypatch):
@@ -479,7 +490,7 @@ def test_config_text():
     project_cfg = config.Config(
         allowlist=("github.com",), denylist=("x.example",), repos=(backend,)
     )
-    local = config.Config(git_name="Me", log_max_file=3)
+    local = config.Config(git_name="Me", log_max_file=3, session_max_connections=4)
     layers: list[tuple[config.Layer, Path, config.Config]] = [
         ("user", Path("/u/config.toml"), user),
         ("project", Path("/p/.pandora/config.toml"), project_cfg),
@@ -507,6 +518,8 @@ def test_config_text():
     assert "git.email: from host git" in lines
     assert "log.max_size: 20m (default)" in lines
     assert "log.max_file: 3 (local)" in lines
+    assert "session.request_timeout: 10 (default)" in lines
+    assert "session.max_connections: 4 (local)" in lines
     assert f"log dir: {config.Config().log_dir_for(PROJECT.key)} (default)" in lines
     i = lines.index("allowlist (base, agents', config's):")
     assert lines[i + 1 : i + 4] == [

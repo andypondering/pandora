@@ -170,6 +170,9 @@ During a session, the agent's `origin` reaches your repo through Pandora:
   `origin` is `/pandora/origin/<name>` (`<name>`: the clone's path under `/workspaces`),
   fetched with `pandora-origin upload-pack`; `pandora-origin` (in the base images) connects
   to the newest live socket and names the clone. Pandora refuses a name it doesn't know.
+  A connection gets 10 s to send that line, and at most 32 are served at once; the
+  `session.*` keys change both
+  ([config.md](config.md#sessionrequest_timeout-sessionmax_connections)).
 - **Fetch.** Pandora runs `git upload-pack` on your repo for the agent, with your hooks and
   fsmonitor off. It serves only branches and tags (`uploadpack.hideRefs`), and with protocol
   v0 only: v2 would serve any object asked for by its SHA, your stash's too. The

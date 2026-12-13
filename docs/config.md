@@ -32,6 +32,8 @@ and lists from every file are combined ([Merging](#merging)):
 | `log.dir` | path | Pandora's state dir | last file wins |
 | `log.max_size` | size | `"20m"` | last file wins |
 | `log.max_file` | int | `5` | last file wins |
+| `session.request_timeout` | int | `10` | last file wins |
+| `session.max_connections` | int | `32` | last file wins |
 | `<agent>.skip_permissions` | bool | `true` | last file wins |
 | `<agent>.args` | string[] | `[]` | appended |
 | `<agent>.mounts` | string[] | `[]` | appended, after the same file's `mounts` |
@@ -105,7 +107,7 @@ allowlist entry. Any user's files override it: it is not a policy the user can't
   given twice is Docker's error.
 - **`symlinks`** are made in file order: for a link path given twice, the last one wins.
 - **`repos`** from every file apply, in file order; two entries for one clone are refused.
-- **`git.*`, `log.*`, `firewall.check_hostnames`, `nested_containers` and
+- **`git.*`, `log.*`, `session.*`, `firewall.check_hostnames`, `nested_containers` and
   `<agent>.skip_permissions`**: the last file that sets one wins.
 - **`<agent>.args`, `<agent>.mounts`, `<agent>.symlinks`** from every file apply, in file
   order. Within a file, an installed agent's `mounts` and `symlinks` come after the file's
@@ -380,6 +382,20 @@ log.max_file = 5             # files kept, the current one included
   `json-file` driver without a size limit: the `local` driver can't be unlimited.
 - The agent can't write the log unless `log.dir` is inside one of your `mounts`: keep it out.
 
+### `session.request_timeout`, `session.max_connections`
+
+Limits of the socket a `pandora AGENT` session serves the agent's `origin` on
+([git.md](git.md#the-agents-origin)): both `int`, at least 1; the last file that sets one wins.
+
+```toml
+session.request_timeout = 10   # seconds a connection gets to send its request line
+session.max_connections = 32   # connections served at once (fetches, push signals)
+```
+
+Each fetch holds a connection while it runs. At the limit, a new connection waits until one
+ends, so the agent can't tie up your session with idle connections. Raise it if the agent
+fetches many repos at once.
+
 ### Agent settings
 
 Keys in the agent's table, `[claude]`, after every top-level key:
@@ -422,7 +438,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | `dest` | `up` refuses until `pandora repair` moves the clone ([cli.md](cli.md#moving-or-renaming-the-repo)) |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
-| `skip_permissions`, `args` | the next agent run |
+| `skip_permissions`, `args`, `session.*` | the next agent run |
 | `log.*` | the next line written to the activity log; a new `log.dir` starts a new log, the old one stays where it was; the firewall's live log at its next create |
 
 Recreating is cheap: the clone and the agents' sign-ins live in volumes. To see what `up`

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -169,10 +170,38 @@ def test_a_log_write_failure_stays_in_the_handler(project, monkeypatch):
         assert not wait_for(lambda: errors, seconds=1)
 
 
-def test_silent_request_times_out_and_closes(project, monkeypatch):
-    monkeypatch.setattr(session, "REQUEST_TIMEOUT", 0.1)
-    with session.serving(project) as sock, connect(sock) as c:
+def test_silent_request_times_out_and_closes(project):
+    with (
+        session.serving(project, request_timeout=0.1) as sock,
+        connect(sock) as c,
+    ):
         assert c.recv(1) == b""  # nothing sent, write side left open
+
+
+def test_a_dripped_request_times_out_as_a_whole(project):
+    with (
+        session.serving(project, request_timeout=0.3) as sock,
+        connect(sock) as c,
+    ):
+        start = time.monotonic()
+        with suppress(OSError):  # closed under the drip
+            while time.monotonic() - start < 5:
+                c.sendall(b"u")
+                time.sleep(0.05)
+        assert time.monotonic() - start < 2
+
+
+def test_connections_past_the_limit_wait_for_a_free_one(project):
+    with session.serving(project, request_timeout=30, max_connections=1) as sock:
+        first, second = connect(sock), connect(sock)
+        second.sendall(b"nope\n")  # served at once, if it were accepted
+        second.settimeout(0.3)
+        with pytest.raises(TimeoutError):
+            second.recv(1)
+        first.close()  # its slot frees
+        second.settimeout(10)
+        assert second.recv(1) == b""
+        second.close()
 
 
 def test_malformed_repo_list_closes_and_is_logged(project):

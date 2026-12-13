@@ -43,6 +43,7 @@ _TABLES = {
     "firewall": {"allowlist", "denylist", "check_hostnames"},
     "git": {"name", "email"},
     "log": {"dir", "max_size", "max_file"},
+    "session": {"request_timeout", "max_connections"},
 }
 _PLAIN = {"dest", "mounts", "symlinks", "repos", "env", "env_file", "nested_containers"}
 _AGENT_KEYS = {"skip_permissions", "args", "mounts", "symlinks", "firewall"}
@@ -65,6 +66,8 @@ _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 # Docker's size syntax (go-units RAMInBytes): 1024-based, unit letter, optional i and b
 _SIZE = re.compile(r"(\d+(?:\.\d+)?) ?([kmgtp])?i?b?", re.IGNORECASE)
 LOG_MAX_SIZE, LOG_MAX_FILE = "20m", 5  # Docker's `local` log driver's defaults
+# the session socket's: seconds to send the request line; connections served at once
+REQUEST_TIMEOUT, MAX_CONNECTIONS = 10, 32
 AGENT_HOME = "/home/agent"
 
 
@@ -97,6 +100,8 @@ class Config:
     log_max_file: int | None = None
     # None: not set in this file, which means Pandora's state dir
     log_dir: Path | None = None
+    session_request_timeout: int | None = None
+    session_max_connections: int | None = None
     # merge's file order of mounts and links, each owned by an agent or None (top-level);
     # None: one file's, top-level then agents'
     mount_order: Owned[str] | None = field(default=None, compare=False)
@@ -108,6 +113,12 @@ class Config:
 
     def log_files(self) -> int:
         return self.log_max_file or LOG_MAX_FILE
+
+    def request_timeout(self) -> int:
+        return self.session_request_timeout or REQUEST_TIMEOUT
+
+    def max_connections(self) -> int:
+        return self.session_max_connections or MAX_CONNECTIONS
 
     def log_dir_for(self, key: str) -> Path:
         """The activity log's dir for the project with key: <log.dir>/<key>."""
@@ -236,6 +247,8 @@ def merge(configs: Iterable[Config]) -> Config:
         log_max_size=_last(c.log_max_size for c in files),
         log_max_file=_last(c.log_max_file for c in files),
         log_dir=_last(c.log_dir for c in files),
+        session_request_timeout=_last(c.session_request_timeout for c in files),
+        session_max_connections=_last(c.session_max_connections for c in files),
         mount_order=tuple(e for c in files for e in c.ordered_mounts()),
         symlink_order=tuple(e for c in files for e in c.ordered_links()),
     )
@@ -299,6 +312,8 @@ def _parse(
     git = _git(_table(data, "git"))
     log = _table(data, "log")
     _check_keys(log, _TABLES["log"], "log.")
+    sess = _table(data, "session")
+    _check_keys(sess, _TABLES["session"], "session.")
 
     def path(value: str, what: str) -> Path:
         return base / _expand(value, env, what)  # an absolute path wins
@@ -326,7 +341,13 @@ def _parse(
         git_name=git.get("name"),
         git_email=git.get("email"),
         log_max_size=_max_size(log.get("max_size")),
-        log_max_file=_max_file(log.get("max_file")),
+        log_max_file=_positive(log.get("max_file"), "log.max_file"),
+        session_request_timeout=_positive(
+            sess.get("request_timeout"), "session.request_timeout"
+        ),
+        session_max_connections=_positive(
+            sess.get("max_connections"), "session.max_connections"
+        ),
         log_dir=None if "dir" not in log else path(_log_dir(log["dir"]), "log.dir"),
         agents_settings={
             a: _agent_settings(data, a, path) for a in KNOWN_AGENTS if data.get(a)
@@ -409,11 +430,11 @@ def _log_dir(value: Any) -> str:
     return value
 
 
-def _max_file(value: Any) -> int | None:
+def _positive(value: Any, key: str) -> int | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise Error("log.max_file must be a whole number, at least 1")
+        raise Error(f"{key} must be a whole number, at least 1")
     return value
 
 

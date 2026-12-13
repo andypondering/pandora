@@ -398,7 +398,11 @@ def _agent(args: argparse.Namespace) -> int:
     # a child, not exec: Pandora serves the agent's origin while it runs
     activity.write(p, args.agent, "session started")
     try:
-        with session.serving(p):
+        with session.serving(
+            p,
+            request_timeout=cfg.request_timeout(),
+            max_connections=cfg.max_connections(),
+        ):
             code = docker.run_child(argv)
     except Error as e:
         activity.write(p, args.agent, f"session failed: {e}")
@@ -562,6 +566,10 @@ def config_text(
         + _set_in(layers, lambda c: c.log_max_size),
         f"log.max_file: {cfg.log_files()}{_set_in(layers, lambda c: c.log_max_file)}",
         f"log dir: {cfg.log_dir_for(p.key)}{_set_in(layers, lambda c: c.log_dir)}",
+        f"session.request_timeout: {cfg.request_timeout()}"
+        + _set_in(layers, lambda c: c.session_request_timeout),
+        f"session.max_connections: {cfg.max_connections()}"
+        + _set_in(layers, lambda c: c.session_max_connections),
         *_listed("allowlist (base, agents', config's)",
                  (e + _from(layers, e, lambda c: c.allowlist_for(names))
                   for e in allowlist if not e.startswith(firewall.CARVE_OUT))),

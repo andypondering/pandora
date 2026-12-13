@@ -367,6 +367,10 @@ def test_env_file_relative_to_main_worktree(tmp_path):
         ('[log]\nmax_size = "0"', "log.max_size"),
         ('[log]\nmax_size = "-2"', "-2"),
         ("[log]\nmax_file = 0", "log.max_file"),
+        ("[session]\nrequest_timeout = 0", "session.request_timeout"),
+        ('[session]\nmax_connections = "4"', "session.max_connections"),
+        ("[session]\nmax_connections = true", "session.max_connections"),
+        ("[session]\nmax_conns = 4", "session.max_conns"),
         ('[log]\nmax_file = "5"', "log.max_file"),
         ("[log]\nmax_file = true", "log.max_file"),
         ('base_image = "x"', "unknown key base_image"),
@@ -891,3 +895,11 @@ def test_docs_key_table_lists_every_key():
     table = text.split("## Quick reference", 1)[1].split("\n## ", 1)[0]
     keys = [m[1] for m in re.finditer(r"^\| `([^`]+)` \|", table, re.MULTILINE)]
     assert sorted(keys) == sorted(config.key_names())
+
+
+def test_session_limits_and_their_defaults(tmp_path):
+    c = load_text(tmp_path, "[session]\nrequest_timeout = 3\nmax_connections = 4")
+    assert (c.request_timeout(), c.max_connections()) == (3, 4)
+    assert (Config().request_timeout(), Config().max_connections()) == (10, 32)
+    merged = merge([c, Config(session_max_connections=8)])  # the last file wins
+    assert (merged.request_timeout(), merged.max_connections()) == (3, 8)

@@ -14,16 +14,16 @@ import os
 import socket
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from pandora import HOST_GIT, Error, activity, clone
+from pandora import HOST_GIT, Error, activity, clone, config
 from pandora.project import Project, Repo, make_state_dir
 
 SOCKET_DIR = "origin"  # in the state dir; mounted at /run/pandora/
 REQUEST_MAX = 4096  # bytes of the request line
-REQUEST_TIMEOUT = 10  # seconds to send it
 ACCEPT_POLL = 0.1  # seconds between checks for the session's end
 # Only branches and tags: not the stash, other remotes' refs, notes or anything else.
 HIDE_REFS = ("refs/", "!refs/heads/", "!refs/tags/")
@@ -46,14 +46,19 @@ def make_socket_dir(project: Project) -> Path:
 
 
 @contextmanager
-def serving(project: Project) -> Generator[Path]:
+def serving(
+    project: Project,
+    *,
+    request_timeout: float = config.REQUEST_TIMEOUT,
+    max_connections: int = config.MAX_CONNECTIONS,
+) -> Generator[Path]:
     """Serve the agent's origin on <state dir>/origin/<pid>.sock until the block exits.
     WARN: binds via chdir, process-wide: enter before starting other threads."""
     d = make_socket_dir(project)
     _remove_stale(d)
     path = d / f"{os.getpid()}.sock"
     listener = _bind(path)
-    server = _Server(project, listener)
+    server = _Server(project, listener, request_timeout, max_connections)
     thread = threading.Thread(target=server.accept_loop, daemon=True)
     thread.start()
     try:
@@ -65,11 +70,17 @@ def serving(project: Project) -> Generator[Path]:
         path.unlink(missing_ok=True)
 
 
-def read_request(conn: socket.socket) -> str:
+def read_request(conn: socket.socket, timeout: float | None = None) -> str:
     """The connection's first line, read a byte at a time (what follows is git's); "" on
-    EOF or an overlong line."""
+    EOF or an overlong line. timeout: for the whole line; past it, TimeoutError."""
+    end = None if timeout is None else time.monotonic() + timeout
     line = b""
     while len(line) <= REQUEST_MAX:
+        if end is not None:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("request line too slow")
+            conn.settimeout(left)
         c = conn.recv(1)
         if not c:
             return ""
@@ -124,9 +135,18 @@ class Fetcher:
 
 
 class _Server:
-    def __init__(self, project: Project, listener: socket.socket):
+    def __init__(
+        self,
+        project: Project,
+        listener: socket.socket,
+        request_timeout: float,
+        max_connections: int,
+    ):
         self.project = project
         self.listener = listener
+        self.request_timeout = request_timeout
+        # a slot per connection; at the limit, new ones wait in the listen queue
+        self.slots = threading.BoundedSemaphore(max_connections)
         self.stopped = threading.Event()
         self._fetchers: dict[Repo, Fetcher] = {}  # one per repo: coalesced per repo
         self._lock = threading.Lock()
@@ -134,18 +154,26 @@ class _Server:
     def accept_loop(self) -> None:
         self.listener.settimeout(ACCEPT_POLL)
         while not self.stopped.is_set():
+            if not self.slots.acquire(timeout=ACCEPT_POLL):
+                continue
             try:
                 conn, _ = self.listener.accept()
             except TimeoutError:
+                self.slots.release()
                 continue
             threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
 
     def handle(self, conn: socket.socket) -> None:
+        try:
+            self.serve(conn)
+        finally:
+            self.slots.release()
+
+    def serve(self, conn: socket.socket) -> None:
         with conn:
-            conn.settimeout(REQUEST_TIMEOUT)
             try:
-                request = read_request(conn)
-            except OSError:
+                request = read_request(conn, self.request_timeout)
+            except OSError:  # TimeoutError included
                 return
             conn.setblocking(True)  # upload-pack gets the fd itself
             verb, _, dest = request.partition(" ")
