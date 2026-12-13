@@ -191,14 +191,16 @@ def logs(container: str) -> str:
 
 
 def output(container: str) -> str:
-    """All of the container's output, stdout and stderr in the order docker gives them."""
+    """All of the container's output, stdout and stderr in the order docker gives them;
+    "\\r" kept (bytes: text mode turns it into a newline), bad UTF-8 replaced."""
     r = subprocess.run(
         ["docker", "logs", container],
-        check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )  # fmt: skip
+    out = r.stdout.decode(errors="replace")
     if r.returncode:
-        raise Error(f"docker logs {container} failed: {r.stdout.strip()}")
-    return r.stdout
+        raise Error(f"docker logs {container} failed: {out.strip()}")
+    return out
 
 
 def remove(container: str) -> None:

@@ -325,7 +325,7 @@ def up(
         say(f"config from {project.config_root}")
     repos = resolve_repos(project, cfg.repos, cfg.dest)  # its refusals come before anything is made
     clone.check_placed(project, repos)
-    session.make_socket_dir(project)  # makes the state dir, private, before anything in it
+    session.make_socket_dir(project)  # makes the private state dir, before its files
     config.write_gitconfig(project.state_dir / "gitconfig", project.main_worktree, cfg)
     images.ensure_base(project)
     run_image = images.build_project(project)

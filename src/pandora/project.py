@@ -158,8 +158,8 @@ def state_home() -> Path:
 
 
 def make_state_dir(state_dir: Path) -> Path:
-    """state_dir, made or tightened to 0700 with its parent (the state home): it holds the
-    create argv's env values and the firewall files."""
+    """state_dir, made or tightened to 0700 with its parent (the state home): it holds
+    the create argv's env values and the firewall files."""
     for d in (state_dir.parent, state_dir):
         d.mkdir(mode=0o700, parents=True, exist_ok=True)
         d.chmod(0o700)

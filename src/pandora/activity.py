@@ -21,7 +21,8 @@ from pandora.project import Project
 LOG = "activity.log"
 FIREWALL_LOG = "firewall.log"  # the output of each firewall Pandora removed, saved first
 LOCK = ".activity.lock"  # held while appending or rotating either log
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# with the separators str.splitlines() breaks a line at
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _NAMED = {"\n": r"\n", "\r": r"\r", "\t": r"\t"}
 _STAMP = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")  # both logs' lines start so
 # as compose's `service |`
@@ -37,8 +38,10 @@ def write(project: Project, source: str, message: str) -> None:
 
 
 def save_firewall(project: Project, output: str) -> None:
-    """Append a firewall's output (its `docker logs`) to project's firewall.log."""
-    _append_by_config(project, output, FIREWALL_LOG)
+    """Append a firewall's output (its `docker logs`) to project's firewall.log,
+    escaped."""
+    text = "".join(ln + "\n" for ln in output_lines(output))
+    _append_by_config(project, text, FIREWALL_LOG)
 
 
 def _append_by_config(project: Project, text: str, name: str) -> None:
@@ -55,12 +58,26 @@ def log_dir(project: Project) -> Path:
 def line(source: str, message: str, when: time.struct_time) -> str:
     """One log line; control characters escaped, so the agent's text can't forge a line or
     drive the terminal that shows it."""
-    text = _CONTROL.sub(_escape, f"{source}: {message}")
+    text = escape(f"{source}: {message}")
     return f"{time.strftime('%Y-%m-%d %H:%M:%S', when)} {text}\n"
 
 
+def output_lines(output: str) -> list[str]:
+    """A container's output as escaped lines, split at "\\n" only: the firewall's relay
+    logs the agent's TLS server name: it must not forge a line or drive the terminal."""
+    if not output:
+        return []
+    return [escape(ln) for ln in output.removesuffix("\n").split("\n")]
+
+
+def escape(text: str) -> str:
+    """text with control characters and line separators written as escapes."""
+    return _CONTROL.sub(_escape, text)
+
+
 def _escape(m: re.Match[str]) -> str:
-    return _NAMED.get(m[0], f"\\x{ord(m[0]):02x}")
+    c = ord(m[0])
+    return _NAMED.get(m[0], f"\\x{c:02x}" if c < 0x100 else f"\\u{c:04x}")
 
 
 def append(

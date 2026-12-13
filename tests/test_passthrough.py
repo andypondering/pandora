@@ -140,6 +140,13 @@ def test_show_firewall_is_the_saved_log_then_the_live_one(logs, capsys):
     assert capsys.readouterr().out == "2026-12-12 09:00:00.000001 IP old\n"
 
 
+def test_show_firewall_escapes_the_live_log(logs, capsys, monkeypatch):
+    p, _ = logs
+    monkeypatch.setattr(passthrough.docker, "output", lambda c: "x\x1b]0;t\x07\ry\n")
+    passthrough.show(p, p.state_dir, source="firewall", follow=False, lines=1)
+    assert capsys.readouterr().out == r"x\x1b]0;t\x07\ry" + "\n"
+
+
 def test_exec_and_cp_go_to_the_recorded_clone(tmp_path):
     p = Project(P.main_worktree, P.here, P.key, tmp_path)
     save_repos(p, (Repo(p.main_worktree, "old", "pandora"),))

@@ -103,22 +103,23 @@ def show(
 def firewall_lines(project: Project, log_dir: Path, exists: bool) -> list[str]:
     """The firewall's log: what was saved of removed firewalls, then the current one's."""
     saved = activity.read(log_dir, activity.FIREWALL_LOG)
-    return saved + (docker.output(project.firewall).splitlines() if exists else [])
+    live = activity.output_lines(docker.output(project.firewall)) if exists else []
+    return saved + live
 
 
 def _follow_firewall(
     project: Project, emit: Callable[[str, str], None]
-) -> subprocess.Popen[str]:
+) -> subprocess.Popen[bytes]:
     """`docker logs -f` of the firewall from now, each line to emit in a thread."""
     argv = ["docker", "logs", "-f", "--tail", "0", project.firewall]
-    proc = subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-    )
+    # bytes: text mode would split lines at a "\r" too
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def pump() -> None:
         assert proc.stdout is not None
-        for ln in proc.stdout:
-            emit("firewall", ln.rstrip("\n"))
+        for raw in proc.stdout:
+            ln = raw.decode(errors="replace").removesuffix("\n")
+            emit("firewall", activity.escape(ln))
 
     threading.Thread(target=pump, daemon=True).start()
     return proc

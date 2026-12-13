@@ -271,7 +271,8 @@ project's state dir (`~/.local/state/pandora/<project-key>/`), one line each, ti
   each line the command printed. `<agent>: session ...`: a `pandora AGENT` run.
 - `build`: its start and its outcome (the image built, or the error).
 - `exec`, `cp`: the command line as given, at its start; docker prints the outcome.
-- Control characters (in ref names, git's errors) are escaped as `\n`, `\x1b`, ...
+- Control characters (in ref names, git's errors) are escaped as `\n`, `\x1b`, ...; the
+  firewall's lines too (its relay logs the server name the agent sent).
 - No container mounts the state dir: the agent can't write the log. It rotates as
   Docker's `local` log driver; [config.md](config.md#logdir-logmax_size-logmax_file) moves
   and sizes it.

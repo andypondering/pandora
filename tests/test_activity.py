@@ -26,9 +26,9 @@ def test_line_format():
 
 def test_line_escapes_control_characters():
     """A ref name or git's stderr can't forge a line or drive the terminal."""
-    line = activity.line("agent push", "a\nb\r\t\x1b[31m\x7f\x9bc\\d é", NOON)
-    assert line.endswith(r"agent push: a\nb\r\t\x1b[31m\x7f\x9bc\d é" + "\n")
-    assert line.count("\n") == 1
+    line = activity.line("agent push", "a\nb\r\t\x1b[31m\x7f\x9bc\\d é\u2028", NOON)
+    assert line.endswith(r"agent push: a\nb\r\t\x1b[31m\x7f\x9bc\d é\u2028" + "\n")
+    assert line.splitlines() == [line[:-1]]
 
 
 def test_write_appends_in_utc(project, monkeypatch):
@@ -123,6 +123,13 @@ def test_save_firewall_goes_beside_the_activity_log(project, tmp_path):
     activity.save_firewall(project, "a\nb\n")
     d = activity.log_dir(project)
     assert (d / "firewall.log").read_text() == "a\nb\n"
+
+
+def test_save_firewall_escapes_control_characters(project):
+    """The relay's lines carry the agent's TLS server name: it can't forge a line."""
+    activity.save_firewall(project, "a\x1b[2J\rb\u2028c\nd")
+    saved = (activity.log_dir(project) / "firewall.log").read_text()
+    assert saved == r"a\x1b[2J\rb\u2028c" + "\nd\n"
 
 
 def test_read_oldest_first_and_missing(tmp_path):
