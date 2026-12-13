@@ -571,14 +571,12 @@ def local_template() -> str:
 def _user_body(log_dir: str) -> str:
     """The keys the machine and local files share, commented, with each agent's snippets;
     log_dir is the file's log.dir line."""
-    env = "".join(agents.config_snippet(a, "env") for a in KNOWN_AGENTS)
     firewall = "".join(agents.config_snippet(a, "firewall") for a in KNOWN_AGENTS)
     # headers uncommented: uncommenting a key under one is enough; an empty table is no-op
     sections = "".join(
         f"\n[{a}]\n{agents.config_snippet(a, 'section')}" for a in KNOWN_AGENTS
     )
     body = _template("body.toml").format(
-        agents_env=env,
         agents_firewall=firewall,
         agent_sections=sections,
         log_dir=log_dir,

@@ -79,7 +79,7 @@ def test_shipped_definitions_are_well_formed(name):
 
 
 @pytest.mark.parametrize("name", agents.names())
-@pytest.mark.parametrize("part", ["env", "firewall", "section"])
+@pytest.mark.parametrize("part", ["firewall", "section"])
 def test_shipped_config_snippets_load_uncommented(tmp_path, name, part):
     """A snippet's example lines (`# key = ...`, `# [table]`, list entries `#     "x",`, a
     list's closing `# ]`) load in the machine config."""
@@ -104,7 +104,7 @@ def test_shipped_config_snippets_load_uncommented(tmp_path, name, part):
 
 
 def test_missing_config_snippet_is_empty():
-    assert agents.config_snippet("no-such-agent", "env") == ""
+    assert agents.config_snippet("no-such-agent", "section") == ""
 
 
 def test_unknown_agent_is_refused():

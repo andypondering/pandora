@@ -12,7 +12,7 @@
 
 # Environment variables for the agent container: KEY=value, or KEY for this host's value.
 # env = ["KEY=value", "KEY"]
-{agents_env}
+
 # Env files for the agent container: `docker run --env-file` values.
 # env_file = ["~/.config/pandora/agent.env"]
 

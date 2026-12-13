@@ -2,7 +2,6 @@
 
 Each holds `agent.toml`, its runtime `allowlist` and its `install.sh`;
 optionally the commented snippets `init` pastes into the config templates:
-- `config-env.toml`: top-level lines in the env area;
 - `config-firewall.toml`: entries in the commented multi-line `allowlist = [`;
 - `config-section.toml`: its `[<name>]` section.
 """

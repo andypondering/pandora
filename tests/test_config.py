@@ -32,7 +32,6 @@ def fake_agent(monkeypatch):
 
 
 SNIPPETS = {  # the fake agent's config-<part>.toml
-    "env": '# fake: let it update itself\n# env = ["FAKE_UPDATE=on"]\n',
     "firewall": '#     "fake.example",  # fake: updates\n',
     "section": (  # keys of the agent's table, under its [fake] header
         "# skip_permissions = false  # fake's own note\n"
@@ -939,8 +938,6 @@ def test_user_template_agent_allowlist_entries_load(tmp_path):
 @pytest.mark.parametrize("template", ["machine_template", "local_template"])
 def test_user_templates_paste_agent_snippets(template):
     text = getattr(config, template)()
-    assert '# env = ["KEY=value", "KEY"]\n' in text
-    assert text.index(SNIPPETS["env"]) < text.index("# env_file")  # top level
     assert f'#     "example.com",\n{SNIPPETS["firewall"]}# ]\n' in text  # list entries
     # the header stays uncommented, after every top-level key: uncommenting a key is enough
     assert text.endswith("\n[fake]\n" + SNIPPETS["section"])
