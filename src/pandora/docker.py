@@ -51,6 +51,34 @@ def check_owner(kind: str, name: str, labels: dict | None, main_worktree: Path) 
         )
 
 
+def owned_container(name: str, main_worktree: Path) -> dict | None:
+    """inspect_container, refusing a container of another project."""
+    data = inspect_container(name)
+    if data is not None:
+        check_owner("container", name, data["Config"].get("Labels"), main_worktree)
+    return data
+
+
+def owned_volume(name: str, main_worktree: Path) -> dict | None:
+    """inspect_volume, refusing a volume of another project."""
+    data = inspect_volume(name)
+    if data is not None:
+        check_owner("volume", name, data.get("Labels"), main_worktree)
+    return data
+
+
+def project_volumes(main_worktree: Path) -> list[str]:
+    """The volumes labelled as the project's, including those of agents since removed."""
+    label = f"{PROJECT_LABEL}={main_worktree}"
+    return run(["docker", "volume", "ls", "-q", "--filter", f"label={label}"]).split()
+
+
+def create_volume(name: str, main_worktree: Path) -> None:
+    """Create the volume, labelled as the project's (--mount would leave it unlabelled)."""
+    label = f"{PROJECT_LABEL}={main_worktree}"
+    run(["docker", "volume", "create", "--label", label, name])
+
+
 def inspect_container(name: str) -> dict | None:
     """The container's inspect data, or None when there is no such container."""
     return _inspect(["inspect", "--type", "container", name])

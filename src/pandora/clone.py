@@ -168,23 +168,14 @@ def remote_settings(project: Project, repo: Repo) -> list[tuple[str, str]]:
 
 def transport(project: Project) -> Callable[[Project, str, str], list[str]]:
     """The argv builder for this project's clone: the running agent, else a throwaway container."""
-    container = docker.inspect_container(project.container)
-    if container is not None:
-        docker.check_owner(
-            "container", project.container, container["Config"].get("Labels"),
-            project.main_worktree,
-        )  # fmt: skip
-        if container["State"]["Running"]:
-            return exec_argv
-    volume = docker.inspect_volume(project.volume)
-    if volume is None:
+    container = docker.owned_container(project.container, project.main_worktree)
+    if container is not None and container["State"]["Running"]:
+        return exec_argv
+    if docker.owned_volume(project.volume, project.main_worktree) is None:
         # WARN: `docker run -v` would create the missing volume: an empty, unowned clone.
         raise Error(
             f"no clone for {project.main_worktree}: volume {project.volume} is missing"
         )
-    docker.check_owner(
-        "volume", project.volume, volume.get("Labels"), project.main_worktree
-    )
     return run_argv
 
 

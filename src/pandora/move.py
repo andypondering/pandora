@@ -90,7 +90,8 @@ def relocate(
     containers.down(old, volumes=False, ask=lambda q: True, say=say)
     before = clone.load_repos(old)
     after = placed(before, resolved, new)
-    pairs = volume_pairs(_owned_volumes(old), old.key, new.key)
+    volumes = docker.project_volumes(old.main_worktree)
+    pairs = volume_pairs(volumes, old.key, new.key)
     moves = dest_moves(before, after)
     _tag_images(old, new)
     # as up: from the cache when tagged; built when old had none (git and agent's UID)
@@ -215,18 +216,10 @@ def copy_argv(image: str, src: str, dst: str) -> list[str]:
     ]  # fmt: skip
 
 
-def _owned_volumes(old: Project) -> list[str]:
-    label = f"{docker.PROJECT_LABEL}={old.main_worktree}"
-    return docker.run(
-        ["docker", "volume", "ls", "-q", "--filter", f"label={label}"]
-    ).split()
-
-
 def _create_volume(new: Project, dst: str) -> None:
     if docker.inspect_volume(dst) is not None:
         raise Error(f"volume {dst} exists: {new.main_worktree} has Pandora volumes")
-    docker.run(["docker", "volume", "create", "--label",
-                f"{docker.PROJECT_LABEL}={new.main_worktree}", dst])  # fmt: skip
+    docker.create_volume(dst, new.main_worktree)
 
 
 def _image_pairs(old: Project, new: Project) -> list[tuple[str, str]]:

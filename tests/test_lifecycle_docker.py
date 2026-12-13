@@ -243,7 +243,7 @@ def test_ls_follows_the_project_through_stop_and_down(project):
     assert status(all=False) is None
     assert status(all=True) == "exited(2)"
     down(p)
-    assert status(all=True) == f"volumes({len(containers._project_volumes(p))})"
+    assert status(all=True) == f"volumes({len(docker.project_volumes(p.main_worktree))})"
     down(p, volumes=True)
     assert status(all=True) is None
 

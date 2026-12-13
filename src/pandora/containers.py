@@ -319,7 +319,7 @@ def up(
         fw, agent = _find_both(project, specs["firewall"].argv, specs["agent"].argv)
     else:
         fw, agent = _find_both(project, None, None)
-    volumes = _volumes(project, installed, cfg.nested_containers is True)
+    volumes = _missing_volumes(project, installed, cfg.nested_containers is True)
     hint = worktree_mismatch(project, "up")
     recreate_fw, recreate_agent = _decide(
         project, specs, fw, agent, recreate, ask, say, hint
@@ -420,28 +420,16 @@ def _find(
 
 
 def _inspect_owned(project: Project, container: str) -> dict | None:
-    """The container's inspect data, or None when missing; refuses one of another project."""
-    data = docker.inspect_container(container)
-    if data is not None:
-        labels = data["Config"].get("Labels")
-        docker.check_owner("container", container, labels, project.main_worktree)
-    return data
+    return docker.owned_container(container, project.main_worktree)
 
 
-def _volumes(project: Project, installed: Iterable[Agent], nested: bool) -> list[str]:
+def _missing_volumes(
+    project: Project, installed: Iterable[Agent], nested: bool
+) -> list[str]:
     """The missing volumes of the clone, the agents and nested Podman; refuses one of
     another project."""
     names = [project.volume] + [n for n, _ in _own_volumes(project, installed, nested)]
-    missing = []
-    for name in names:
-        data = docker.inspect_volume(name)
-        if data is None:
-            missing.append(name)
-        else:
-            docker.check_owner(
-                "volume", name, data.get("Labels"), project.main_worktree
-            )
-    return missing
+    return [n for n in names if docker.owned_volume(n, project.main_worktree) is None]
 
 
 def _decide(
@@ -503,9 +491,8 @@ def _act(
 ) -> None:
     created: list[str] = []
     try:
-        for name in volumes:  # else --mount would make unlabelled ones
-            docker.run(["docker", "volume", "create",
-                        "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}", name])  # fmt: skip
+        for name in volumes:
+            docker.create_volume(name, project.main_worktree)
         for verb, which in actions:
             spec = specs[which]
             say(f"{verb} {which}")
@@ -754,7 +741,9 @@ def down(
         for c in (project.container, project.firewall)
         if (data := _inspect_owned(project, c)) is not None
     ]
-    names = _project_volumes(project) if volumes else []
+    names = []
+    if volumes:
+        names = docker.project_volumes(project.main_worktree)
     clones = ", ".join(f"{WORKSPACES}/{r.dest}" for r in clone.load_repos(project))
     if names and not ask(
         f"Remove these volumes? They hold the unfetched commits of the clones ({clones}), "
@@ -767,13 +756,6 @@ def down(
     if names:
         say("remove volumes")
         docker.run(["docker", "volume", "rm", *names])
-
-
-def _project_volumes(project: Project) -> list[str]:
-    """The volumes labelled as this project's, including those of agents since removed."""
-    label = f"{docker.PROJECT_LABEL}={project.main_worktree}"
-    out = docker.run(["docker", "volume", "ls", "-q", "--filter", f"label={label}"])
-    return out.split()
 
 
 @dataclass(frozen=True)
