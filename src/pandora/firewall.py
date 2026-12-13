@@ -39,7 +39,7 @@ RESOLVER = "127.0.0.1"  # dnsmasq, on the netns' loopback
 RELAY_CONF = "/etc/pandora/haproxy.cfg"  # copied in at create, as RULES
 RELAY_TLS_PORT, RELAY_HTTP_PORT = 15443, 15080  # on the netns' loopback
 # the firewall's label: whether its ruleset has the hostname check, for start_checked
-CHECK_LABEL = "pandora.check_hostnames"
+CHECK_LABEL = "pandora.check-hostnames"
 # in the firewall, from its last reload: the config hash and check_hostnames it applied,
 # which its labels (fixed at create) no longer say
 APPLIED = "/etc/pandora/applied.json"

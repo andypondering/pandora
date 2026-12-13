@@ -242,7 +242,7 @@ Why a resolver and a relay, and the designs they were chosen over:
 
 1. Pandora writes the ruleset (`firewall.nft`), dnsmasq's config (`dnsmasq.conf`) and the
    relay's (`haproxy.cfg`) to its state dir, creates the firewall container, and copies
-   them in. A label on the container, `pandora.check_hostnames`, records whether the
+   them in. A label on the container, `pandora.check-hostnames`, records whether the
    ruleset has the hostname check.
 2. At **every** start, the firewall's entrypoint refuses a namespace that already has
    rules. It saves the nameservers Docker wrote to `/etc/resolv.conf` (the upstream, in

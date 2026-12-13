@@ -647,7 +647,7 @@ def test_create_argv():
         "--label", "pandora.role=firewall",
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_BIND_SERVICE",
         "--security-opt", "no-new-privileges", "--init",
-        "--label", "pandora.check_hostnames=true",
+        "--label", "pandora.check-hostnames=true",
         # the agent shares the firewall's /etc/hosts: it reaches the host by this name
         "--add-host", "host.docker.internal:host-gateway",
     ]  # fmt: skip
