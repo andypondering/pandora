@@ -154,6 +154,21 @@ def test_unknown_repo_closes_and_is_logged(project, request_, event):
         assert wait_for(lambda: logged(project) == [f"{event}: unknown repo 'other'"])
 
 
+def test_a_log_write_failure_stays_in_the_handler(project, monkeypatch):
+    # a thread's traceback would print over the agent's fullscreen view
+    errors = []
+    monkeypatch.setattr(threading, "excepthook", errors.append)
+    with session.serving(project) as sock:
+        config = project.main_worktree / ".pandora" / "config.toml"
+        config.parent.mkdir()
+        config.write_text("broken = [\n")  # the activity log can't find its dir
+        with connect(sock) as c:
+            c.sendall(b"upload-pack other\n")
+            c.shutdown(socket.SHUT_WR)
+            assert c.recv(1) == b""
+        assert not wait_for(lambda: errors, seconds=1)
+
+
 def test_silent_request_times_out_and_closes(project, monkeypatch):
     monkeypatch.setattr(session, "REQUEST_TIMEOUT", 0.1)
     with session.serving(project) as sock, connect(sock) as c:

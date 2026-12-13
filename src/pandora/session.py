@@ -162,12 +162,18 @@ class _Server:
         try:
             repos = clone.load_repos(self.project)
         except Error as e:
-            activity.write(self.project, event, str(e))
+            self.log(event, str(e))
             return None
         repo = next((r for r in repos if r.dest == dest), None)
         if repo is None:
-            activity.write(self.project, event, f"unknown repo {dest!r}")
+            self.log(event, f"unknown repo {dest!r}")
         return repo
+
+    def log(self, event: str, message: str) -> None:
+        """activity.write, whose failure (a config broken mid-session) is dropped: in a
+        handler thread it would print a traceback over the agent's view."""
+        with suppress(Error, OSError):
+            activity.write(self.project, event, message)
 
     def fetcher(self, repo: Repo) -> Fetcher:
         with self._lock:
@@ -183,7 +189,7 @@ class _Server:
                 repo.host, "rev-parse", "--path-format=absolute", "--git-common-dir"
             )
         except Error as e:
-            activity.write(self.project, event, f"failed: {e}")
+            self.log(event, f"failed: {e}")
             return
         r = subprocess.run(
             upload_pack_argv(git_dir),
@@ -192,9 +198,9 @@ class _Server:
         )  # fmt: skip
         if r.returncode:
             error = r.stderr.decode(errors="replace").strip()
-            activity.write(self.project, event, f"failed: {error}")
+            self.log(event, f"failed: {error}")
         else:
-            activity.write(self.project, event, "served")
+            self.log(event, "served")
 
     def fetch_published(self, repo: Repo) -> None:
         # --no-write-fetch-head: a `git pull` of the user's may be reading it
@@ -208,13 +214,13 @@ class _Server:
                 check=False,
             )  # fmt: skip
         except OSError as e:
-            activity.write(self.project, event, f"fetch failed: {e}")
+            self.log(event, f"fetch failed: {e}")
             return
         if r.returncode:
-            activity.write(self.project, event, f"fetch failed: {r.stderr.strip()}")
+            self.log(event, f"fetch failed: {r.stderr.strip()}")
             return
         for update in fetched_updates(r.stdout) or ["nothing new"]:
-            activity.write(self.project, event, f"fetched {repo.remote}: {update}")
+            self.log(event, f"fetched {repo.remote}: {update}")
 
 
 def fetched_updates(porcelain: str) -> list[str]:
