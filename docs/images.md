@@ -123,6 +123,12 @@ Pandora's images carry Pandora's version, and every release tags its own, change
   release's build.
 - `pandora-fw:<version>`: the firewall, used by Pandora only.
 
+Each release also publishes the base images to GHCR (`ghcr.io/andypondering/pandora`) and
+[Docker Hub](https://hub.docker.com/r/andypondering/pandora). The firewall image uses
+`ghcr.io/andypondering/pandora-fw` and `andypondering/pandora-fw` on Docker Hub. Pandora
+still builds a local image when it is missing; pulling the published images automatically is
+a separate choice.
+
 After an update, `pandora up` builds the release's images once; Docker's layer cache makes
 an unchanged Dockerfile's rebuild quick. Pandora is alpha: a 0.x minor release (0.1 to 0.2)
 may change the base image incompatibly. `pandora up` then refuses the old `FROM` and names

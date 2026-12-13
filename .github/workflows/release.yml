@@ -1,0 +1,161 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      compatible: ${{ steps.version.outputs.compatible }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ty check
+      - run: uv run pytest
+      - run: uv run pytest -m docker
+      - name: Check release tag
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          python - "$version" <<'PY'
+          import sys
+          import tomllib
+
+          from pathlib import Path
+
+          expected = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          actual = sys.argv[1]
+          if actual != expected:
+              raise SystemExit(f"tag v{actual} does not match pyproject.toml version {expected}")
+          PY
+          IFS=. read -r major minor _ <<< "$version"
+          if [[ "$major" == "0" ]]; then
+            compatible="0.$minor"
+          else
+            compatible="$major"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "compatible=$compatible" >> "$GITHUB_OUTPUT"
+      - run: uv build
+      - name: Create checksums
+        run: sha256sum dist/*.whl dist/*.tar.gz > SHA256SUMS
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distributions
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pandora-box/
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: checksums
+          path: checksums
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          skip-existing: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and publish Debian base image
+        uses: docker/build-push-action@v6
+        with:
+          context: src/pandora/data
+          file: src/pandora/data/images/debian/Dockerfile
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/andypondering/pandora:${{ needs.build.outputs.version }}-debian
+            ghcr.io/andypondering/pandora:${{ needs.build.outputs.compatible }}-debian
+            ghcr.io/andypondering/pandora:${{ needs.build.outputs.version }}
+            ghcr.io/andypondering/pandora:${{ needs.build.outputs.compatible }}
+            docker.io/andypondering/pandora:${{ needs.build.outputs.version }}-debian
+            docker.io/andypondering/pandora:${{ needs.build.outputs.compatible }}-debian
+            docker.io/andypondering/pandora:${{ needs.build.outputs.version }}
+            docker.io/andypondering/pandora:${{ needs.build.outputs.compatible }}
+      - name: Build and publish Arch base image
+        uses: docker/build-push-action@v6
+        with:
+          context: src/pandora/data
+          file: src/pandora/data/images/arch/Dockerfile
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/andypondering/pandora:${{ needs.build.outputs.version }}-arch
+            ghcr.io/andypondering/pandora:${{ needs.build.outputs.compatible }}-arch
+            docker.io/andypondering/pandora:${{ needs.build.outputs.version }}-arch
+            docker.io/andypondering/pandora:${{ needs.build.outputs.compatible }}-arch
+      - name: Build and publish firewall image
+        uses: docker/build-push-action@v6
+        with:
+          context: src/pandora/data/images/firewall
+          file: src/pandora/data/images/firewall/Dockerfile
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/andypondering/pandora-fw:${{ needs.build.outputs.version }}
+            docker.io/andypondering/pandora-fw:${{ needs.build.outputs.version }}
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* checksums/SHA256SUMS --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/* checksums/SHA256SUMS --generate-notes --verify-tag
+          fi
