@@ -3,12 +3,15 @@
 A project is a git repo's main worktree; its linked worktrees, anywhere on the host,
 share its containers and clone. Config (`.pandora/`) comes from the main worktree, or with
 `-W` from the worktree Pandora runs in: config_root.
+Its repos: the primary (this repo) and the others its `repos` key lists, each cloned at
+/workspaces/<dest>.
 """
 
 import hashlib
 import os
 import re
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,6 +64,62 @@ class Project:
         return f"/workspaces/{self.dest}"
 
 
+@dataclass(frozen=True)
+class RepoEntry:
+    """A `repos` entry as configured: a host path (unresolved) and an optional DEST."""
+
+    host: Path
+    dest: str | None  # None: the placement rule's
+    file: Path  # the config file that lists it, for errors
+
+
+@dataclass(frozen=True)
+class Repo:
+    """A repo the agent works on: its main worktree, its clone at /workspaces/<dest>, and
+    the remote that reaches the clone from it."""
+
+    host: Path
+    dest: str
+    remote: str
+
+
+def resolve_repos(project: Project, entries: Iterable[RepoEntry]) -> tuple[Repo, ...]:
+    """The primary, then each entry: its main worktree, placed; refuses what can't be cloned
+    (missing, not git, the primary, listed twice, a DEST taken)."""
+    repos = [Repo(project.main_worktree, project.dest, "pandora")]
+    remote = f"pandora-{_key_name(project.main_worktree)}"
+    for e in entries:
+        host = _entry_main_worktree(e)
+        if host == project.main_worktree:
+            raise Error(f"{e.file}: repos entry {str(e.host)!r} is this project's own repo")
+        if any(r.host == host for r in repos):
+            raise Error(f"{e.file}: repos: {host} is listed twice")
+        dest = e.dest or _placement(host, project)
+        if taken := next((r for r in repos if r.dest == dest), None):
+            raise Error(
+                f"{e.file}: repos: {taken.host} and {host} would both be cloned at "
+                f"/workspaces/{dest}; give one a DEST (HOST_PATH:DEST)"
+            )
+        repos.append(Repo(host, dest, remote))
+    return tuple(repos)
+
+
+def _entry_main_worktree(e: RepoEntry) -> Path:
+    if not e.host.is_dir():
+        raise Error(f"{e.file}: repos entry {str(e.host)!r}: the dir does not exist")
+    try:
+        return _worktrees(e.host)[0]
+    except Error:
+        raise Error(f"{e.file}: repos entry {str(e.host)!r} is not in a git repo") from None
+
+
+def _placement(host: Path, project: Project) -> str:
+    """Inside the config root: the same path inside the primary's clone; else the dir name."""
+    if host.is_relative_to(project.config_root):
+        return f"{project.dest}/{host.relative_to(project.config_root).as_posix()}"
+    return host.name
+
+
 def locate(cwd: Path, *, worktree: bool = False) -> Project:
     """The project for cwd, from any of its worktrees; refuses a dir outside any repo.
     worktree: config from cwd's worktree, not the main one."""
@@ -75,13 +134,15 @@ def locate(cwd: Path, *, worktree: bool = False) -> Project:
 def project_key(main_worktree: Path) -> str:
     """`<dir>-<sha256 hex>`: the dir name sanitized to a valid Docker image name, plus a hash of
     the path (the dir is only a hint for humans; the hash identifies the project)."""
-    name = (
-        re.sub(r"[^a-z0-9._-]+", "-", main_worktree.name.lower()).lstrip("._-")
-        or "project"
-    )
     # ref: devcontainer vsc-<basename dir>-<hash>
     digest = hashlib.sha256(str(main_worktree).encode()).hexdigest()
-    return f"{name}-{digest}"
+    return f"{_key_name(main_worktree)}-{digest}"
+
+
+def _key_name(main_worktree: Path) -> str:
+    """The dir name sanitized to a valid Docker image name."""
+    name = re.sub(r"[^a-z0-9._-]+", "-", main_worktree.name.lower())
+    return name.lstrip("._-") or "project"
 
 
 def state_home() -> Path:

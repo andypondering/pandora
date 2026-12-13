@@ -7,7 +7,14 @@ from pathlib import Path
 import pytest
 
 from pandora import HOST_GIT, Error
-from pandora.project import locate, project_key, state_home
+from pandora.project import (
+    Repo,
+    RepoEntry,
+    locate,
+    project_key,
+    resolve_repos,
+    state_home,
+)
 
 
 def git(cwd: Path, *args: str) -> None:
@@ -139,3 +146,106 @@ def test_config_root_with_worktree_is_here(tmp_path):
 def test_config_root_with_worktree_on_the_main_worktree(tmp_path):
     main = repo(tmp_path / "proj")
     assert locate(main, worktree=True).config_root == main
+
+
+# repos: the primary and the repos its config lists
+
+CFG = Path("/cfg/config.toml")  # the config file an entry came from
+
+
+def entry(host: Path, dest: str | None = None) -> RepoEntry:
+    return RepoEntry(host, dest, CFG)
+
+
+def test_repos_start_with_the_primary(tmp_path):
+    main = repo(tmp_path / "proj")
+    assert resolve_repos(locate(main), []) == (Repo(main, "proj", "pandora"),)
+
+
+def test_repos_placement_inside_the_primary_and_beside_it(tmp_path):
+    main = repo(tmp_path / "proj")
+    front = repo(main / "frontend")
+    shared = repo(main / "libs" / "shared")
+    back = repo(tmp_path / "elsewhere" / "backend")
+    p = locate(main)
+    got = resolve_repos(p, [entry(front), entry(main / "libs/shared"), entry(back)])
+    assert got[1:] == (
+        Repo(front, "proj/frontend", "pandora-proj"),
+        Repo(shared, "proj/libs/shared", "pandora-proj"),
+        Repo(back, "backend", "pandora-proj"),
+    )
+
+
+def test_repos_dest_given_is_kept(tmp_path):
+    main = repo(tmp_path / "proj")
+    back = repo(tmp_path / "backend")
+    got = resolve_repos(locate(main), [entry(back, "apps/api")])
+    assert got[1] == Repo(back, "apps/api", "pandora-proj")
+
+
+def test_repos_a_subdir_or_worktree_means_the_main_worktree(tmp_path):
+    main = repo(tmp_path / "proj")
+    back = repo(tmp_path / "backend")
+    (back / "src").mkdir()
+    git(back, "worktree", "add", "-q", str(main / "back-wt"))
+    got = resolve_repos(locate(main), [entry(back / "src")])
+    assert got[1] == Repo(back, "backend", "pandora-proj")
+    got = resolve_repos(locate(main), [entry(main / "back-wt")])
+    assert got[1] == Repo(back, "backend", "pandora-proj")  # placed by its main worktree
+
+
+def test_repos_placement_from_the_config_root_under_worktree_flag(tmp_path):
+    main = repo(tmp_path / "proj")
+    git(main, "worktree", "add", "-q", str(tmp_path / "wt"))
+    front = repo(tmp_path / "wt" / "frontend")
+    got = resolve_repos(locate(tmp_path / "wt", worktree=True), [entry(front)])
+    assert got[1] == Repo(front, "proj/frontend", "pandora-proj")
+
+
+def test_repos_remote_names_the_primary_dir_sanitized(tmp_path):
+    main = repo(tmp_path / "My Proj")
+    back = repo(tmp_path / "backend")
+    assert resolve_repos(locate(main), [entry(back)])[1].remote == "pandora-my-proj"
+
+
+def refused_repos(p, entries) -> str:
+    with pytest.raises(Error) as e:
+        resolve_repos(p, entries)
+    return str(e.value)
+
+
+def test_repos_refuses_a_missing_path_naming_the_file(tmp_path):
+    p = locate(repo(tmp_path / "proj"))
+    error = refused_repos(p, [entry(tmp_path / "nope")])
+    assert str(CFG) in error and "does not exist" in error
+
+
+def test_repos_refuses_a_dir_outside_any_repo(tmp_path):
+    p = locate(repo(tmp_path / "proj"))
+    (tmp_path / "plain").mkdir()
+    error = refused_repos(p, [entry(tmp_path / "plain")])
+    assert str(CFG) in error and "not in a git repo" in error
+
+
+def test_repos_refuses_the_primary_itself(tmp_path):
+    main = repo(tmp_path / "proj")
+    git(main, "worktree", "add", "-q", str(tmp_path / "wt"))
+    for path in (main, tmp_path / "wt"):
+        assert "this project's own repo" in refused_repos(locate(main), [entry(path)])
+
+
+def test_repos_refuses_a_repo_listed_twice(tmp_path):
+    p = locate(repo(tmp_path / "proj"))
+    back = repo(tmp_path / "backend")
+    error = refused_repos(p, [entry(back), entry(back / ".", "other")])
+    assert f"{back} is listed twice" in error
+
+
+def test_repos_refuses_two_clones_at_one_dest_naming_both(tmp_path):
+    main = repo(tmp_path / "proj")
+    a = repo(tmp_path / "a" / "backend")
+    b = repo(tmp_path / "b" / "backend")
+    error = refused_repos(locate(main), [entry(a), entry(b)])
+    assert f"{a} and {b} would both be cloned at /workspaces/backend" in error
+    error = refused_repos(locate(main), [entry(a, "proj")])
+    assert f"{main} and {a} would both be cloned at /workspaces/proj" in error

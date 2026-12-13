@@ -24,7 +24,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal, TypeVar
 
 from pandora import HOST_GIT, Error, agents, firewall
-from pandora.project import state_home
+from pandora.project import RepoEntry, state_home
 
 KNOWN_AGENTS = agents.names()
 
@@ -60,15 +60,6 @@ class AgentSettings:
     args: tuple[str, ...] = ()  # put before each run's own args
     mounts: tuple[str, ...] = ()  # as Config's; only while the agent is installed
     links: tuple[tuple[str, str], ...] = ()
-
-
-@dataclass(frozen=True)
-class RepoEntry:
-    """A `repos` entry: a host path (unresolved) and its DEST under /workspaces."""
-
-    host: Path
-    dest: str | None  # None: the placement rule's (resolve_repos)
-    file: Path  # the config file that lists it, for errors
 
 
 @dataclass(frozen=True)
