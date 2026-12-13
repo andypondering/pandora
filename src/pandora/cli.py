@@ -248,10 +248,10 @@ _INIT_HINTS = {"Dockerfile": " (uncomment an agent's line, then pandora up)"}
 
 def init_files(root: Path, env: Mapping[str, str], say: Callable[[str], None]) -> None:
     """Write each missing config file; says what it wrote and skipped."""
-    machine = config.config_dir(env) / "config.toml"
-    if not machine.exists():
-        _write(machine, config.machine_template())
-        say(f"wrote Pandora's machine config {machine}")
+    user = config.config_dir(env) / "config.toml"
+    if not user.exists():
+        _write(user, config.user_template())
+        say(f"wrote your Pandora user config {user}")
     pandora = root / ".pandora"
     for name, text in (
         ("Dockerfile", images.project_dockerfile(images.DEFAULT_TAG, ())),

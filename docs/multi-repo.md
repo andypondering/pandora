@@ -94,7 +94,7 @@ settings differs: [agents.md](agents.md#other-repos-in-the-project). In short:
 - **Two repos listing each other** are two separate projects: run Pandora in one, and that
   one owns the container, the clones and the sign-ins. Pandora doesn't merge them.
 - **Every repo's whole history** reaches the agent, as the primary's does. `repos` in the
-  team file is reviewed as code: a merged change to it hands the agent another repo
+  project file is reviewed as code: a merged change to it hands the agent another repo
   ([security.md](security.md#review-pandora-changes)).
 
 ## Your parent folder is not a git repo

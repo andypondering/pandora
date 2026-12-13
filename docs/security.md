@@ -37,7 +37,8 @@ project directory is bind-mounted read-write. That setup has three holes:
 | Thing | Who can write it | How Pandora treats it |
 |---|---|---|
 | Pandora's code, shipped Dockerfiles, agent definitions | your Pandora checkout | trusted |
-| Machine config `~/.config/pandora/config.toml` | you, on the host | trusted |
+| System config `/etc/pandora/config.toml` | root on the host | trusted |
+| User config `~/.config/pandora/config.toml` | you, on the host | trusted |
 | State dir `~/.local/state/pandora/<project>/` | Pandora | trusted; only its `gitconfig` and its session socket dir `origin/` are mounted, read-only |
 | Your repo: every worktree and `.git` | you; never mounted | trusted; Pandora only adds the `pandora` remote to its config |
 | `.pandora/` in your main worktree (with `-W`, the current one) | you and your team, through git | applied as-is: your responsibility (below) |

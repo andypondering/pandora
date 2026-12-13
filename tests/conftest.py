@@ -47,8 +47,9 @@ def pytest_collection_modifyitems(config, items) -> None:
 
 @pytest.fixture(autouse=True)
 def pandora_dirs(tmp_path_factory, monkeypatch) -> None:
-    """No test reads the user's machine config or writes their state dir."""
+    """No test reads the host's system or user config or writes their state dir."""
     base = tmp_path_factory.mktemp("pandora-dirs")
+    monkeypatch.setenv("PANDORA_SYSTEM_CONFIG_DIR", str(base / "system"))
     monkeypatch.setenv("PANDORA_CONFIG_DIR", str(base / "config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(base / "state"))
 

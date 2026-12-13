@@ -66,7 +66,7 @@ Pandora runs codex with `--dangerously-bypass-approvals-and-sandbox`: no approva
 and no codex sandbox. The container is the sandbox; codex's own (bubblewrap, which needs user
 namespaces) can't run in it anyway.
 
-To get the prompts back, in your machine config or the project's local file:
+To get the prompts back, in your user config or the project's local file:
 
 ```toml
 [codex]
@@ -87,7 +87,7 @@ Keep your files in a folder on your host:
 └── AGENTS.md        # codex's global instructions
 ```
 
-In your machine config (every project) or the project's local file, in the `[codex]`
+In your user config (every project) or the project's local file, in the `[codex]`
 table; the config files `pandora init` writes hold this example, commented out under
 `[codex]`: uncomment it and replace `/path/to/codex`.
 

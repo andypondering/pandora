@@ -1,7 +1,9 @@
-"""The config files: load, validate and merge (machine, then team, then local).
+"""The config files: load, validate and merge (system, user, project, local).
 
-Machine: `config.toml` in Pandora's config dir; team: `.pandora/config.toml` (committed);
-local: `.pandora/config.local.toml` (gitignored by `init`). Every key works in each.
+System: /etc/pandora/config.toml; user: `config.toml` in Pandora's config dir; project:
+`.pandora/config.toml` (committed); local: `.pandora/config.local.toml` (gitignored by
+`init`). Every key works in each; relative paths resolve from the system and user files'
+dirs, and from the repo root for the project and local files.
 `links` entries are "target:link" paths in the agent container; `~` is the agent's home.
 `repos` entries are "HOST_PATH[:DEST]": another git repo, cloned at /workspaces/DEST.
 An agent's own `mounts`, `links` and `firewall.allowlist` (`claude.mounts`) join the
@@ -27,11 +29,12 @@ from pandora.project import RepoEntry, state_home
 
 KNOWN_AGENTS = agents.names()
 
-TEAM_FILE = Path(".pandora/config.toml")  # in the main worktree
+PROJECT_FILE = Path(".pandora/config.toml")  # in the main worktree
 LOCAL_FILE = Path(".pandora/config.local.toml")
+SYSTEM_DIR = Path("/etc/pandora")
 
 T = TypeVar("T")
-Kind = Literal["machine", "team", "local"]
+Layer = Literal["system", "user", "project", "local"]
 
 # + agents
 _PROJECT_KEYS = {
@@ -125,29 +128,38 @@ def config_dir(env: Mapping[str, str]) -> Path:
     return base / "pandora"
 
 
+def system_config_dir(env: Mapping[str, str]) -> Path:
+    """$PANDORA_SYSTEM_CONFIG_DIR, else /etc/pandora."""
+    return Path(env.get("PANDORA_SYSTEM_CONFIG_DIR") or SYSTEM_DIR)
+
+
+def config_files(root: Path, env: Mapping[str, str]) -> list[tuple[Layer, Path, Path]]:
+    """Each layer's file and the dir its relative paths resolve from, in merge order;
+    root is the worktree whose `.pandora/` applies."""
+    system, user = system_config_dir(env), config_dir(env)
+    return [
+        ("system", system / "config.toml", system),
+        ("user", user / "config.toml", user),
+        ("project", root / PROJECT_FILE, root),
+        ("local", root / LOCAL_FILE, root),
+    ]
+
+
 def load(root: Path, env: Mapping[str, str]) -> Config:
-    """The merged config of `.pandora/` in root (a worktree); env expands paths."""
-    return merge(
-        load_file(config_dir(env) / "config.toml", "machine", env, root),
-        load_file(root / TEAM_FILE, "team", env, root),
-        load_file(root / LOCAL_FILE, "local", env, root),
-    )
+    """The merged config for the worktree root; env expands paths."""
+    return merge(load_file(f, env, base) for _, f, base in config_files(root, env))
 
 
-def load_file(
-    path: Path, kind: Kind, env: Mapping[str, str], root: Path
-) -> Config:
-    """The config file at path, checked for its kind; relative paths in it resolve
-    from root."""
-    return _load(path, Config, lambda d: _parse(d, kind, env, root, path))
+def load_file(path: Path, env: Mapping[str, str], base: Path) -> Config:
+    """The config file at path; relative paths in it resolve from base."""
+    return _load(path, Config, lambda d: _parse(d, env, base, path))
 
 
-def merge(machine: Config, team: Config, local: Config) -> Config:
-    """The three files in order: allow- and denylists unioned, lists appended, the last
+def merge(configs: Iterable[Config]) -> Config:
+    """The files in order: allow- and denylists unioned, lists appended, the last
     file's settings win."""
-    files = (machine, team, local)
-    return replace(
-        machine,
+    files = tuple(configs)
+    return Config(
         allowlist=tuple(dict.fromkeys(e for c in files for e in c.allowlist)),
         denylist=tuple(dict.fromkeys(e for c in files for e in c.denylist)),
         check_hostnames=_last(c.check_hostnames for c in files),
@@ -239,7 +251,7 @@ def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T
 
 
 def _parse(
-    data: dict[str, Any], kind: Kind, env: Mapping[str, str], root: Path, file: Path
+    data: dict[str, Any], env: Mapping[str, str], base: Path, file: Path
 ) -> Config:
     _check_top_keys(data)
     git = _git(_table(data, "git"))
@@ -247,7 +259,7 @@ def _parse(
     _check_keys(log, {"max_size", "max_file", "dir"}, "log.")
 
     def path(value: str, what: str) -> Path:
-        return root / _expand(value, env, what)  # an absolute path wins
+        return base / _expand(value, env, what)  # an absolute path wins
 
     return Config(
         allowlist=_firewall_list(data, "allowlist"),
@@ -442,7 +454,7 @@ def _link(entry: str) -> tuple[str, str]:
 
 
 def _repo(entry: str, path: Callable[[str, str], Path], file: Path) -> RepoEntry:
-    """A repos entry "HOST_PATH[:DEST]", as Docker's -v; the host path from root."""
+    """A repos entry "HOST_PATH[:DEST]", as Docker's -v; the host path from the file's base dir."""
     parts = entry.split(":")
     if len(parts) > 2 or not all(parts):
         raise Error(f"repos entry {entry!r} is not HOST_PATH or HOST_PATH:DEST")
@@ -534,11 +546,11 @@ def _expand(value: str, env: Mapping[str, str], what: str) -> str:
     return expanded
 
 
-def machine_template() -> str:
-    """The machine config `init` writes when missing: the log dir set, the rest commented."""
+def user_template() -> str:
+    """The user config `init` writes when missing: the log dir set, the rest commented."""
     # written out, so the user sees the path and a later state home leaves it where it is
     log_dir = f"log.dir = {json.dumps(str(state_home()), ensure_ascii=False)}"  # a TOML string
-    return _template("machine.toml").format(body=_user_body(log_dir))
+    return _template("user.toml").format(body=_user_body(log_dir))
 
 
 def local_template() -> str:
@@ -549,7 +561,7 @@ def local_template() -> str:
 
 
 def _user_body(log_dir: str) -> str:
-    """The keys the machine and local files share, commented, with each agent's snippets;
+    """The keys the user and local files share, commented, with each agent's snippets;
     log_dir is the file's log.dir line."""
     # headers uncommented: uncommenting a key under one is enough; an empty table is no-op
     sections = "".join(

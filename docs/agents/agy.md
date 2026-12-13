@@ -44,7 +44,7 @@ and `www.googleapis.com` (Google sign-in).
 ## Permission prompts
 
 Pandora runs agy with `--dangerously-skip-permissions`. To get the prompts back, in your
-machine config or the project's local file:
+user config or the project's local file:
 
 ```toml
 [agy]
@@ -63,7 +63,7 @@ Keep your files in a folder on your host:
 └── settings.json    # agy's settings
 ```
 
-In your machine config (every project) or the project's local file, in the `[agy]` table;
+In your user config (every project) or the project's local file, in the `[agy]` table;
 the config files `pandora init` writes hold this example, commented out under `[agy]`:
 uncomment it and replace `/path/to/agy`.
 

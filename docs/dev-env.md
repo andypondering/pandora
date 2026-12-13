@@ -17,7 +17,7 @@ and copies (`docker cp`).
 
 ## Env values
 
-In your machine config or `.pandora/config.local.toml` ([config.md](config.md)):
+In your user config or `.pandora/config.local.toml` ([config.md](config.md)):
 
 ```toml
 env = ["DATABASE_URL=postgres://localhost/dev", "OPENAI_API_KEY"]  # bare KEY: your shell's value

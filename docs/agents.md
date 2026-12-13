@@ -57,7 +57,7 @@ volumes keep one project's sessions out of another's container.
 ## Permission prompts
 
 Pandora runs agents with their skip-permissions args (each agent's page lists them): that
-is its point. To get the prompts back, in your machine config or the project's local file:
+is its point. To get the prompts back, in your user config or the project's local file:
 
 ```toml
 [claude]

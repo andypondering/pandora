@@ -9,7 +9,7 @@ import pytest
 from pandora import HOST_GIT, Error, config
 from pandora.config import (
     LOCAL_FILE,
-    TEAM_FILE,
+    PROJECT_FILE,
     AgentSettings,
     Config,
     RepoEntry,
@@ -17,11 +17,12 @@ from pandora.config import (
     load,
     load_file,
     merge,
+    system_config_dir,
     write_gitconfig,
 )
 
 ENV = {"HOME": "/home/u", "DATA": "/data"}
-MAIN = Path("/repo")  # the main worktree relative paths resolve from
+MAIN = Path("/repo")  # the dir relative paths resolve from
 
 
 @pytest.fixture(autouse=True)
@@ -47,13 +48,13 @@ def write(tmp_path: Path, text: str) -> Path:
     return path
 
 
-def load_text(tmp_path: Path, text: str, kind="machine", env=ENV) -> Config:
-    return load_file(write(tmp_path, text), kind, env, MAIN)
+def load_text(tmp_path: Path, text: str, env=ENV) -> Config:
+    return load_file(write(tmp_path, text), env, MAIN)
 
 
-def refused(tmp_path: Path, text: str, kind="machine", env=ENV) -> str:
+def refused(tmp_path: Path, text: str, env=ENV) -> str:
     with pytest.raises(Error) as e:
-        load_text(tmp_path, text, kind, env)
+        load_text(tmp_path, text, env)
     assert str(tmp_path / "config.toml") in str(e.value)
     return str(e.value)
 
@@ -83,9 +84,8 @@ def test_config_dir_override():
 # defaults
 
 
-@pytest.mark.parametrize("kind", ["machine", "team", "local"])
-def test_missing_file_gives_defaults(tmp_path, kind):
-    assert load_file(tmp_path / "config.toml", kind, ENV, MAIN) == Config()
+def test_missing_file_gives_defaults(tmp_path):
+    assert load_file(tmp_path / "config.toml", ENV, MAIN) == Config()
 
 
 def test_empty_file_gives_defaults(tmp_path):
@@ -190,7 +190,7 @@ def test_mounts_and_links_for_installed_agents_only_after_the_top_level():
 # values
 
 
-def test_full_machine_config(tmp_path):
+def test_full_config(tmp_path):
     c = load_text(
         tmp_path,
         """
@@ -306,10 +306,9 @@ def test_denylist_ranges(tmp_path):
     assert c.denylist == ("203.0.113.0/24",)
 
 
-@pytest.mark.parametrize("kind", ["machine", "team", "local"])
-def test_denylist_normalized_as_the_allowlist_in_every_file(tmp_path, kind):
+def test_denylist_normalized_as_the_allowlist_in_every_file(tmp_path):
     text = '[firewall]\ndenylist = ["Example.COM", "2001:DB8::1"]'
-    assert load_text(tmp_path, text, kind).denylist == ("example.com", "2001:db8::1")
+    assert load_text(tmp_path, text).denylist == ("example.com", "2001:db8::1")
 
 
 def test_denylist_entry_checked(tmp_path):
@@ -460,35 +459,12 @@ def test_repos_absolute_dest_points_to_links(tmp_path):
     assert 'links = ["/workspaces/backend:/opt/app"]' in error
 
 
-@pytest.mark.parametrize("kind", ["machine", "team", "local"])
-def test_repos_accepted_in_every_file(tmp_path, kind):
-    assert load_text(tmp_path, 'repos = ["x"]', kind).repos[0].dest is None
-
-
-# the team and local files
-
-
-def test_team_values(tmp_path):
-    c = load_text(
-        tmp_path,
-        'env = ["FOO=x"]\n[firewall]\nallowlist = ["PyPI.org", "1.2.3.4"]',
-        "team",
-    )
-    assert c == Config(allowlist=("pypi.org", "1.2.3.4"), env=("FOO=x",))
-
-
-@pytest.mark.parametrize("kind", ["team", "local"])
-def test_project_files_set_log(tmp_path, kind):
-    c = load_text(tmp_path, '[log]\nmax_size = "1k"\nmax_file = 1', kind)
-    assert (c.log_max_size, c.log_max_file) == ("1k", 1)
-
-
 def test_log_keys_last_file_wins():
-    machine = Config(log_max_size="1g", log_max_file=2, log_dir=Path("/m"))
-    team = Config(log_max_size="1k", log_dir=Path("/t"))
-    merged = merge(machine, team, Config())
+    user = Config(log_max_size="1g", log_max_file=2, log_dir=Path("/u"))
+    project = Config(log_max_size="1k", log_dir=Path("/p"))
+    merged = merge([user, project, Config()])
     assert (merged.log_max_size, merged.log_max_file) == ("1k", 2)
-    assert merged.log_dir == Path("/t")
+    assert merged.log_dir == Path("/p")
 
 
 @pytest.mark.parametrize(
@@ -497,7 +473,7 @@ def test_log_keys_last_file_wins():
      ("/var/log/pandora", "/var/log/pandora")],
 )  # fmt: skip
 def test_log_dir_resolves_as_paths_do(tmp_path, value, resolved):
-    c = load_text(tmp_path, f'log.dir = "{value}"', "team")
+    c = load_text(tmp_path, f'log.dir = "{value}"')
     assert c.log_dir == Path(resolved)
     assert c.log_dir_for("proj-1") == Path(resolved) / "proj-1"
 
@@ -507,62 +483,27 @@ def test_log_dir_defaults_to_pandoras_state_dir(monkeypatch, tmp_path):
     assert Config().log_dir_for("proj-1") == tmp_path / "pandora" / "proj-1"
 
 
-@pytest.mark.parametrize("kind", ["machine", "team", "local"])
 @pytest.mark.parametrize("text", ["[init]\nagents = []", "init.base_image = 'x'"])
-def test_init_is_an_unknown_key(tmp_path, kind, text):
-    assert "unknown key init" in refused(tmp_path, text, kind)
-
-
-@pytest.mark.parametrize("kind", ["team", "local"])
-def test_unknown_key_refused_in_project_files(tmp_path, kind):
-    assert "nope" in refused(tmp_path, "nope = 1", kind)
-
-
-@pytest.mark.parametrize("kind", ["team", "local"])
-def test_project_files_take_every_project_key(tmp_path, kind):
-    c = load_text(
-        tmp_path,
-        """
-mounts = ["type=bind,src=x,dst=/x,readonly"]
-env = ["HOST_ONLY"]
-env_file = ["a.env"]
-links = ["/x/f:~/f"]
-[firewall]
-allowlist = ["a.com"]
-check_hostnames = false
-[git]
-name = "Me"
-[fake]
-skip_permissions = false
-""",
-        kind,
-    )
-    assert c.mounts == ("type=bind,src=/repo/x,dst=/x,readonly",)
-    assert c.env == ("HOST_ONLY",)
-    assert c.env_file == (Path("/repo/a.env"),)
-    assert c.links == (("/x/f", "/home/agent/f"),)
-    assert c.allowlist == ("a.com",)
-    assert c.check_hostnames is False
-    assert c.git_name == "Me"
-    assert c.agent_settings("fake").skip_permissions is False
+def test_init_is_an_unknown_key(tmp_path, text):
+    assert "unknown key init" in refused(tmp_path, text)
 
 
 # merge
 
 
-def test_merge_in_order_machine_team_local():
-    machine = Config(
+def test_merge_in_order_user_project_local():
+    user = Config(
         allowlist=("a.com", "b.com"),
         mounts=("m",),
-        links=(("/m", "/home/agent/f"),),
-        repos=(RepoEntry(Path("/m"), None, Path("/mc")),),
+        links=(("/u", "/home/agent/f"),),
+        repos=(RepoEntry(Path("/u"), None, Path("/mc")),),
         env=("A=m", "B=m"),
         env_file=(Path("/m.env"),),
         agents_settings={"fake": AgentSettings(skip_permissions=False)},
         git_name="Machine",
         git_email="m@x",
     )
-    team = Config(allowlist=("b.com", "c.com"), denylist=("x.com",), env=("B=t",))
+    project = Config(allowlist=("b.com", "c.com"), denylist=("x.com",), env=("B=t",))
     local = Config(
         allowlist=("d.com",),
         denylist=("x.com", "y.com"),
@@ -574,14 +515,14 @@ def test_merge_in_order_machine_team_local():
         agents_settings={"fake": AgentSettings(skip_permissions=True)},
         git_name="Local",
     )
-    merged = merge(machine, team, local)
+    merged = merge([user, project, local])
     assert merged == Config(
         allowlist=("a.com", "b.com", "c.com", "d.com"),
         denylist=("x.com", "y.com"),
         mounts=("m", "l"),
-        links=(("/m", "/home/agent/f"), ("/l", "/home/agent/f")),  # the last one wins
+        links=(("/u", "/home/agent/f"), ("/l", "/home/agent/f")),  # the last one wins
         repos=(
-            RepoEntry(Path("/m"), None, Path("/mc")),
+            RepoEntry(Path("/u"), None, Path("/mc")),
             RepoEntry(Path("/l"), "l", Path("/lc")),
         ),
         env=("A=m", "B=m", "B=t", "B=l"),  # Docker keeps the last value of a name
@@ -594,12 +535,12 @@ def test_merge_in_order_machine_team_local():
 
 def test_merge_settings_last_file_wins():
     """git.* and skip_permissions: the last file that sets one wins; args append."""
-    machine = Config(
+    user = Config(
         git_name="Machine",
         git_email="m@x",
         agents_settings={"fake": AgentSettings(skip_permissions=False, args=("-m",))},
     )
-    team = Config(
+    project = Config(
         git_name="Team",
         git_email="t@x",
         agents_settings={"fake": AgentSettings(skip_permissions=True, args=("-t",))},
@@ -607,7 +548,7 @@ def test_merge_settings_last_file_wins():
     local = Config(
         git_email="l@x", agents_settings={"fake": AgentSettings(args=("-l",))}
     )
-    merged = merge(machine, team, local)
+    merged = merge([user, project, local])
     assert (merged.git_name, merged.git_email) == ("Team", "l@x")
     assert merged.agent_settings("fake") == AgentSettings(
         skip_permissions=True, args=("-m", "-t", "-l")
@@ -627,18 +568,18 @@ def test_check_hostnames_unset_by_default(tmp_path):
 )  # fmt: skip
 def test_merge_check_hostnames_last_file_wins(files, want):
     configs = (Config(check_hostnames=v) for v in files)
-    assert merge(*configs).check_hostnames is want
+    assert merge(configs).check_hostnames is want
 
 
 def test_merge_agent_settings_per_key():
-    """A local [agent] table keeps the machine's keys it does not set; args append."""
-    machine = Config(
+    """A local [agent] table keeps the user's keys it does not set; args append."""
+    user = Config(
         agents_settings={
             "fake": AgentSettings(
                 skip_permissions=False,
                 args=("-m",),
                 mounts=("m",),
-                links=(("/m", "/a"),),
+                links=(("/u", "/a"),),
                 allowlist=("m.example",),
             )
         }
@@ -651,12 +592,12 @@ def test_merge_agent_settings_per_key():
             )
         }
     )
-    merged = merge(machine, Config(), local)
+    merged = merge([user, Config(), local])
     assert merged.agent_settings("fake") == AgentSettings(
         skip_permissions=False,
         args=("-m", "-l"),
         mounts=("m", "l"),
-        links=(("/m", "/a"), ("/l", "/a")),  # the last one wins
+        links=(("/u", "/a"), ("/l", "/a")),  # the last one wins
         allowlist=("m.example", "l.example"),
     )
 
@@ -672,17 +613,41 @@ def project(tmp_path, monkeypatch) -> tuple[Path, dict[str, str]]:
     main = tmp_path / "proj"
     subprocess.run(["git", "init", "-q", str(main)], check=True)
     (main / ".pandora").mkdir()
-    machine = tmp_path / "machine"
-    machine.mkdir()
-    return main, {"HOME": str(tmp_path), "PANDORA_CONFIG_DIR": str(machine)}
+    for d in ("system", "user"):
+        (tmp_path / d).mkdir()
+    return main, {
+        "HOME": str(tmp_path),
+        "PANDORA_SYSTEM_CONFIG_DIR": str(tmp_path / "system"),
+        "PANDORA_CONFIG_DIR": str(tmp_path / "user"),
+    }
 
 
-def test_load_merges_the_three_files(project):
+def test_load_merges_the_four_files_in_order(project):
     main, env = project
-    (Path(env["PANDORA_CONFIG_DIR"]) / "config.toml").write_text('env = ["A=m"]')
-    (main / TEAM_FILE).write_text('env = ["A=t"]')
+    (Path(env["PANDORA_SYSTEM_CONFIG_DIR"]) / "config.toml").write_text('env = ["A=s"]')
+    (Path(env["PANDORA_CONFIG_DIR"]) / "config.toml").write_text('env = ["A=u"]')
+    (main / PROJECT_FILE).write_text('env = ["A=p"]')
     (main / LOCAL_FILE).write_text('env = ["A=l"]')
-    assert load(main, env).env == ("A=m", "A=t", "A=l")
+    assert load(main, env).env == ("A=s", "A=u", "A=p", "A=l")
+
+
+def test_relative_paths_resolve_from_the_system_and_user_dirs(project):
+    """System and user files: from their own dir; project and local: the repo root."""
+    main, env = project
+    system, user = Path(env["PANDORA_SYSTEM_CONFIG_DIR"]), Path(env["PANDORA_CONFIG_DIR"])
+    (system / "config.toml").write_text('env_file = ["s.env"]')
+    (user / "config.toml").write_text('env_file = ["../u.env"]')
+    (main / PROJECT_FILE).write_text('env_file = ["p.env"]')
+    (main / LOCAL_FILE).write_text('env_file = ["l.env"]')
+    assert load(main, env).env_file == (
+        system / "s.env", user / "../u.env", main / "p.env", main / "l.env",
+    )  # fmt: skip
+
+
+def test_system_config_dir():
+    assert system_config_dir({}) == Path("/etc/pandora")
+    assert system_config_dir({"PANDORA_SYSTEM_CONFIG_DIR": "/s"}) == Path("/s")
+    assert system_config_dir({"PANDORA_SYSTEM_CONFIG_DIR": ""}) == Path("/etc/pandora")
 
 
 def test_load_without_files_gives_defaults(project):
@@ -793,12 +758,12 @@ def test_gitconfig_empty_identity_refused(tmp_path, repo):
 # The project config template `init` writes
 
 
-def load_team(tmp_path: Path, text: str) -> Config:
-    return load_file(write(tmp_path, text), "team", ENV, MAIN)
+def load_project(tmp_path: Path, text: str) -> Config:
+    return load_file(write(tmp_path, text), ENV, MAIN)
 
 
 def test_project_template_allows_nothing_as_written(tmp_path):
-    assert load_team(tmp_path, config.project_template()) == Config()
+    assert load_project(tmp_path, config.project_template()) == Config()
 
 
 def test_project_template_github_example(tmp_path):
@@ -809,7 +774,7 @@ def test_project_template_github_example(tmp_path):
         line.removeprefix("# ") for line in lines[start : end + 1]
     ]
     lines.remove("firewall.allowlist = []")  # the example replaces the empty list
-    assert load_team(tmp_path, "\n".join(lines)).allowlist == (
+    assert load_project(tmp_path, "\n".join(lines)).allowlist == (
         "github.com",  # covers api. and codeload.
         "objects.githubusercontent.com",
         "raw.githubusercontent.com",
@@ -820,15 +785,15 @@ def test_project_template_env_example(tmp_path):
     text = config.project_template().replace(
         '# env = ["KEY=value"]', 'env = ["KEY=value"]'
     )
-    assert load_team(tmp_path, text).env == ("KEY=value",)
+    assert load_project(tmp_path, text).env == ("KEY=value",)
 
 
-# The machine and local templates `init` writes
+# The user and local templates `init` writes
 
 
 def test_project_template_check_hostnames_example(tmp_path):
     text = uncomment(config.project_template(), "firewall.check_hostnames = false")
-    assert load_team(tmp_path, text).check_hostnames is False
+    assert load_project(tmp_path, text).check_hostnames is False
 
 
 def uncomment(text: str, line: str) -> str:
@@ -836,11 +801,11 @@ def uncomment(text: str, line: str) -> str:
     return text.replace(f"# {line}\n", f"{line}\n")
 
 
-def test_machine_template_loads_as_defaults_with_the_log_dir_written_out(
+def test_user_template_loads_as_defaults_with_the_log_dir_written_out(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / 'st "q"'))  # quoted as TOML
-    text = config.machine_template()
+    text = config.user_template()
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "moved"))
     c = load_text(tmp_path, text)
     assert c == Config(log_dir=tmp_path / 'st "q"' / "pandora")  # frozen at init
@@ -851,26 +816,26 @@ def test_local_template_comments_the_log_dir_out():
     assert '\n# log.dir = "~/logs/pandora"\n' in config.local_template()
 
 
-@pytest.mark.parametrize("kind", ["machine", "local"])
+@pytest.mark.parametrize("kind", ["user", "local"])
 def test_template_log_examples_are_the_defaults(tmp_path, kind):
-    text = config.machine_template() if kind == "machine" else config.local_template()
+    text = config.user_template() if kind == "user" else config.local_template()
     for line in ('log.max_size = "20m"', "log.max_file = 5"):
         text = uncomment(text, line)
-    c = load_text(tmp_path, text, kind)
+    c = load_text(tmp_path, text)
     assert (c.log_size(), c.log_files()) == (Config().log_size(), Config().log_files())
 
 
-def test_machine_template_has_no_init_key():
-    assert "init." not in config.machine_template()
+def test_user_template_has_no_init_key():
+    assert "init." not in config.user_template()
 
 
 def test_local_template_loads_as_empty(tmp_path):
-    assert load_text(tmp_path, config.local_template(), "local") == Config()
+    assert load_text(tmp_path, config.local_template()) == Config()
 
 
-@pytest.mark.parametrize("kind", ["machine", "local"])
+@pytest.mark.parametrize("kind", ["user", "local"])
 def test_user_template_examples_load(tmp_path, kind):
-    text = config.machine_template() if kind == "machine" else config.local_template()
+    text = config.user_template() if kind == "user" else config.local_template()
     for line in (
         'mounts = ["type=bind,src=~/x,dst=/opt/x,readonly"]',
         'env = ["KEY=value", "KEY"]',
@@ -879,7 +844,7 @@ def test_user_template_examples_load(tmp_path, kind):
         "skip_permissions = false  # fake's own note",
     ):
         text = uncomment(text, line)
-    cfg = load_text(tmp_path, text, kind)
+    cfg = load_text(tmp_path, text)
     assert cfg.mounts == ("type=bind,src=/home/u/x,dst=/opt/x,readonly",)
     assert cfg.env == ("KEY=value", "KEY")
     assert cfg.env_file == (Path("/home/u/.config/pandora/agent.env"),)
@@ -889,11 +854,11 @@ def test_user_template_examples_load(tmp_path, kind):
     assert cfg.agent_settings("fake") == AgentSettings(skip_permissions=False)
 
 
-@pytest.mark.parametrize("kind", ["machine", "local"])
+@pytest.mark.parametrize("kind", ["user", "local"])
 def test_user_template_agent_files_example_loads(tmp_path, kind):
     """An agent's mounts + links + args example, uncommented with the generic ones and the
     agent's section: each key is set once, so any combination loads."""
-    text = config.machine_template() if kind == "machine" else config.local_template()
+    text = config.user_template() if kind == "user" else config.local_template()
     for line in (
         'mounts = ["type=bind,src=~/x,dst=/opt/x,readonly"]',
         'links = ["/opt/x/settings.json:~/.config/x/settings.json"]',
@@ -903,7 +868,7 @@ def test_user_template_agent_files_example_loads(tmp_path, kind):
         "skip_permissions = false  # fake's own note",
     ):
         text = uncomment(text, line)
-    cfg = load_text(tmp_path, text, kind)
+    cfg = load_text(tmp_path, text)
     assert cfg.mounts_for(["fake"]) == (
         "type=bind,src=/home/u/x,dst=/opt/x,readonly",
         "type=bind,src=/path/to/fake,dst=/mnt/fake,readonly",
@@ -915,14 +880,14 @@ def test_user_template_agent_files_example_loads(tmp_path, kind):
     assert cfg.agent_settings("fake").args == ("--settings", "/mnt/fake/settings.json")
 
 
-@pytest.mark.parametrize("kind", ["machine", "local"])
+@pytest.mark.parametrize("kind", ["user", "local"])
 def test_user_template_firewall_and_git_examples_load(tmp_path, kind):
-    text = config.machine_template() if kind == "machine" else config.local_template()
+    text = config.user_template() if kind == "user" else config.local_template()
     for line in ("firewall.allowlist = [", '    "example.com",', "]",
                  'git.name = "Your Name (agent)"', 'git.email = "you@example.com"'):  # fmt: skip
         text = uncomment(text, line)
     text = uncomment(text, "firewall.check_hostnames = false")
-    cfg = load_text(tmp_path, text, kind)
+    cfg = load_text(tmp_path, text)
     assert cfg.allowlist == ("example.com",)
     assert cfg.check_hostnames is False
     assert (cfg.git_name, cfg.git_email) == ("Your Name (agent)", "you@example.com")
@@ -933,12 +898,12 @@ def test_user_template_agent_allowlist_example_loads_with_the_top_level_one(tmp_
     for line in ("firewall.allowlist = [", '    "example.com",', "]",
                  'firewall.allowlist = ["fake.example"]  # fake: its provider'):  # fmt: skip
         text = uncomment(text, line)
-    cfg = load_text(tmp_path, text, "local")
+    cfg = load_text(tmp_path, text)
     assert cfg.allowlist_for([]) == ("example.com",)
     assert cfg.allowlist_for(["fake"]) == ("example.com", "fake.example")
 
 
-@pytest.mark.parametrize("template", ["machine_template", "local_template"])
+@pytest.mark.parametrize("template", ["user_template", "local_template"])
 def test_user_templates_paste_agent_sections(template):
     text = getattr(config, template)()
     # the header stays uncommented, after every top-level key: uncommenting a key is enough

@@ -9,16 +9,16 @@ allowlisted, so an address a CDN shares with other sites opens only the allowlis
 
 ## Quick ref: Common tasks
 
-**Allow a domain.** Add it to the team's `.pandora/config.toml` (shared) or your
-`.pandora/config.local.toml` / machine config (yours only), then run `pandora fw reload`:
+**Allow a domain.** Add it to the project's `.pandora/config.toml` (shared) or your
+`.pandora/config.local.toml` / user config (yours only), then run `pandora fw reload`:
 the firewall applies it, and the agent keeps running ([Reloading](#reloading)):
 
 ```toml
 firewall.allowlist = ["github.com", "api.github.com", "registry.npmjs.org"]
 ```
 
-**Take out a domain someone else allowed** (a team entry, an agent's own). Add it to your
-`.pandora/config.local.toml` or machine config, then run `pandora fw reload`:
+**Take out a domain someone else allowed** (a project entry, an agent's own). Add it to your
+`.pandora/config.local.toml` or user config, then run `pandora fw reload`:
 
 ```toml
 firewall.denylist = ["registry.npmjs.org"]
@@ -140,7 +140,7 @@ The firewall's allowlist is the union of:
    agy: `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com`;
    opencode: `models.opencode.ai`, its model list; your model provider's are yours to allow:
    [agents/opencode.md](agents/opencode.md#choosing-a-provider));
-3. your config files' `firewall.allowlist` entries (machine, team, local: see
+3. your config files' `firewall.allowlist` entries (system, user, project, local: see
    [config.md](config.md)), and each installed agent's `firewall.allowlist` in its table
    (`[opencode]`: [config.md](config.md#agent-settings)),
 

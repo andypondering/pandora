@@ -55,7 +55,7 @@ volume, so each project asks once.
 and never needs to write to your file. The same goes for a `--settings` you pass to claude:
 claude keeps only the last `--settings` it is given, whole.
 
-To get the prompts back, in your machine config or the project's local file:
+To get the prompts back, in your user config or the project's local file:
 
 ```toml
 [claude]
@@ -74,7 +74,7 @@ Keep your files in a folder on your host:
 └── settings.json    # claude's user settings, with "skipDangerousModePermissionPrompt": true
 ```
 
-In your machine config (every project) or the project's local file, in the `[claude]`
+In your user config (every project) or the project's local file, in the `[claude]`
 table; the config files `pandora init` writes hold this example, commented out under
 `[claude]`: uncomment it and replace `/path/to/claude`.
 

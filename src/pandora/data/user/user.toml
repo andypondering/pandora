@@ -1,0 +1,5 @@
+# Pandora's user config: yours, for every project. It may hold every key; Pandora reads
+# /etc/pandora/config.toml, then this, then each project's .pandora/config.toml and
+# .pandora/config.local.toml.
+
+{body}

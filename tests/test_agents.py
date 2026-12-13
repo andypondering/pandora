@@ -81,7 +81,7 @@ def test_shipped_definitions_are_well_formed(name):
 @pytest.mark.parametrize("name", agents.names())
 def test_shipped_config_sections_load_uncommented(tmp_path, name):
     """A section's example lines (`# key = ...`, list entries `#     "x",`, a list's closing
-    `# ]`) load under the agent's header in the machine config."""
+    `# ]`) load under the agent's header in the user config."""
     snippet = agents.config_section(name)
     if not snippet:
         pytest.skip(f"{name} has no config-section.toml")  # optional
@@ -91,7 +91,7 @@ def test_shipped_config_sections_load_uncommented(tmp_path, name):
     lines = [f"[{name}]", *lines]
     path = tmp_path / "config.toml"
     path.write_text("\n".join(lines) + "\n")
-    config.load_file(path, "machine", {"HOME": "/h"}, tmp_path)
+    config.load_file(path, {"HOME": "/h"}, tmp_path)
 
 
 def test_missing_config_section_is_empty():
@@ -158,16 +158,16 @@ def test_allowlist_skips_comments_and_blanks(tmp_path, monkeypatch):
     assert agents.load("x").allowlist == ("a.example.com", "b.example.com")
 
 
-@pytest.mark.parametrize("kind", ["machine", "local"])
+@pytest.mark.parametrize("kind", ["user", "local"])
 def test_every_mounts_links_args_example_uncommented_together_loads(tmp_path, kind):
     """Each agent's example sets its own keys, so uncommenting them all with the generic
     ones sets no key twice."""
-    text = config.machine_template() if kind == "machine" else config.local_template()
+    text = config.user_template() if kind == "user" else config.local_template()
     example = re.compile(r"# ((\w+\.)?(mounts|links|args) = .*)")
     lines = [m[1] if (m := example.fullmatch(ln)) else ln for ln in text.splitlines()]
     path = tmp_path / "config.toml"
     path.write_text("\n".join(lines) + "\n")
-    cfg = config.load_file(path, kind, {"HOME": "/home/u"}, tmp_path)
+    cfg = config.load_file(path, {"HOME": "/home/u"}, tmp_path)
     names = agents.names()
     assert len(cfg.mounts_for(names)) == 1 + len(
         names

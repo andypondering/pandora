@@ -1,19 +1,25 @@
 # Configuration
 
-Three TOML files, merged in this order:
+Four TOML files, merged in this order; each takes every key:
 
-| File | Who writes it | May hold |
-|---|---|---|
-| machine: `~/.config/pandora/config.toml` | you | every key |
-| team: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) | every key |
-| local: `.pandora/config.local.toml`, gitignored | you | the same keys as the team file |
+| File | Who writes it |
+|---|---|
+| system: `/etc/pandora/config.toml` | the host's admin; optional, never written by Pandora |
+| user: `~/.config/pandora/config.toml` | you, for every project |
+| project: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) |
+| local: `.pandora/config.local.toml`, gitignored | you, for this project |
 
 `pandora init` writes the ones that are missing, with every key shown as a comment, plus
 `.pandora/Dockerfile` and `.pandora/.gitignore`. A teammate who clones the repo runs
 `pandora init` to get their own local file.
 
-- The machine config's dir is `$PANDORA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/pandora`, else
+- The system config's dir is `$PANDORA_SYSTEM_CONFIG_DIR`, else `/etc/pandora`.
+- The user config's dir is `$PANDORA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/pandora`, else
   `~/.config/pandora`.
+- Paths (`mounts` bind sources, `env_file`, `repos`, `log.dir`) take `~` and `$VAR`. A
+  relative path resolves from the file's dir in the system and user configs
+  (`env_file = ["agent.env"]` is `~/.config/pandora/agent.env`), and from the repo's main
+  worktree in the project and local files (with `-W`, from the current worktree).
 - Pandora reads `.pandora/` from your **main worktree**, whichever worktree you run it in,
   never from the agent's clone. With `-W`, it reads the current worktree's instead
   ([below](#try-a-config-change-in-a-worktree)).
@@ -52,10 +58,10 @@ suggests the other form:
 Use it to test a change to the allowlist or the `Dockerfile` on a branch, yours or the
 agent's, before merging it: [security.md](security.md#review-pandora-changes).
 
-## Team and local files
+## Project and local files
 
-Both take the same keys. Put in the team file what every teammate needs, and in your local
-file what is yours: your mounts, host env values, git identity. The team file is reviewed as
+Both take the same keys. Put in the project file what every teammate needs, and in your local
+file what is yours: your mounts, host env values, git identity. The project file is reviewed as
 code: the agent can change it through commits you merge, and so can a teammate
 ([security.md](security.md)).
 
@@ -68,10 +74,10 @@ accident; whether to commit it is yours.
 - **Allowlists and denylists** are each unioned. A denylist entry from any file takes that
   entry out of the result, an agent's own domains included. Nothing allows a denied entry
   again: remove it from the file that denies it.
-- **`mounts`, `env`, `env_file`** are passed to Docker in file order (machine, team, local).
+- **`mounts`, `env`, `env_file`** are passed to Docker in file order (system, user, project, local).
   For env, Docker keeps a name's last value, so local wins. A mount target given twice is
   Docker's error.
-- **`links`** are made in file order (machine, team, local): for a link path given twice,
+- **`links`** are made in file order (system, user, project, local): for a link path given twice,
   the last one wins.
 - **`repos`** from every file apply, in file order; two entries for one clone are refused.
 - **`git.*`, `log.*`, `firewall.check_hostnames` and `skip_permissions`**: the last file
@@ -114,7 +120,7 @@ firewall.allowlist = [
 ### `firewall.denylist`
 
 Entries taken out of the allowlist: from your config files' allowlists, and from installed
-agents' own. Use it to drop an entry you don't want, such as one in the team file. Same
+agents' own. Use it to drop an entry you don't want, such as one in the project file. Same
 form as the allowlist, without ports, and a domain covers its subdomains here too: `example.com` takes
 out `example.com`, `api.example.com` and the rest. A denied subdomain of an allowed domain
 gets no DNS answer, while the rest of that domain stays allowed: `github.com` allowed and
@@ -139,7 +145,7 @@ Whether the firewall checks the name in the agent's web traffic to allowlisted d
 TLS server name on port 443, the HTTP `Host` on port 80 must be an allowlisted domain.
 Default: `true`. With `false`, an allowlisted domain's addresses are open to every site
 they serve ([firewall.md](firewall.md#hostnames-the-relay)). Turn it off for tools that
-send TLS without a server name, or other traffic on those ports. The team file may set it
+send TLS without a server name, or other traffic on those ports. The project file may set it
 too: the last file that sets it wins.
 
 ```toml
@@ -158,7 +164,7 @@ env = ["NODE_ENV=development", "OPENAI_API_KEY"]
 ### `env_file`
 
 Files passed to `docker create --env-file`. `~` and `$VAR` expand; relative paths resolve
-from the main worktree. Pandora never parses them. The format is Docker's, not dotenv's:
+as [above](#configuration). Pandora never parses them. The format is Docker's, not dotenv's:
 `KEY=VAL` lines, values taken literally (no quotes stripped, no `export`, no multi-line
 values), `#` comments, a bare `KEY` for the host's value.
 
@@ -169,7 +175,7 @@ env_file = ["~/.config/pandora/myproject.env"]
 ### `mounts`
 
 Docker `--mount` strings, passed as written. For a bind mount, Pandora expands `~` and
-`$VAR` in the source and resolves a relative source from the main worktree; Docker checks
+`$VAR` in the source and resolves a relative source as [above](#configuration); Docker checks
 the rest. A missing source is Docker's error (`--mount` never creates it).
 
 ```toml
@@ -239,7 +245,7 @@ repos = [
 ```
 
 - `HOST_PATH`: a dir in a git repo; `~` and `$VAR` are expanded, and a relative path
-  resolves from the main worktree (with `-W`, from that worktree). A linked worktree means
+  resolves as [above](#configuration). A linked worktree means
   its repo's main worktree.
 - `DEST`, the clone's path under `/workspaces`, defaults to: the repo's path inside this
   repo when it is inside it, else its dir name. An absolute `DEST`, or one leaving
@@ -290,17 +296,17 @@ log.max_size = "20m"         # per file: a size with k, m or g; "-1": unlimited,
 log.max_file = 5             # files kept, the current one included
 ```
 
-- `pandora init` writes `log.dir` to a new machine config set to Pandora's state dir as it
+- `pandora init` writes `log.dir` to a new user config set to Pandora's state dir as it
   resolves then, so the path is in plain sight and stays put if `$XDG_STATE_HOME` changes
-  later. A machine config without it uses the state dir of the moment.
-- `log.dir` takes `~` and `$VAR`; a relative path resolves from the main worktree, so a
-  team file can keep each clone's logs inside it (gitignore that dir).
+  later. A user config without it uses the state dir of the moment.
+- `log.dir` takes `~` and `$VAR`; a relative path resolves as [above](#configuration),
+  so a project file can keep each clone's logs inside it (gitignore that dir).
 - Each project gets its own `<project-key>` dir, so projects can share one `log.dir`.
 - The firewall gets `max_size`/`max_file` when it is created; a change waits for the next
   create (`up --recreate`, or another change that recreates it). `"-1"` gives it Docker's
   `json-file` driver without a size limit: the `local` driver can't be unlimited.
 - The agent can't write the log unless `log.dir` is inside one of your `mounts`: keep it out.
-- A team file can set them too: a change there, like any to the team file, is yours to
+- A project file can set them too: a change there, like any to the project file, is yours to
   review before you merge it.
 
 ### Agent settings
@@ -317,15 +323,15 @@ firewall.allowlist = ["example.com"]  # as the top-level key
 ```
 
 An agent's `mounts`, `links` and `firewall.allowlist` are merged into the top-level keys
-(after them) while the agent is installed in the project's image: a machine config can hold
+(after them) while the agent is installed in the project's image: a user config can hold
 every agent's files and domains without applying them where the agent isn't installed. One
 firewall serves the agent container, so an agent's allowlist opens its entries to every
 agent in it; `firewall.denylist` still takes entries out of it. An agent's table takes no
 other `firewall` key. agy uses `args` to pass your own
 `settings.json`: [agents/agy.md](agents/agy.md#your-agy-settings).
 
-When the machine config and the local file both set an agent's keys, the local file's
-`skip_permissions` wins, and the lists from both apply, the machine config's first.
+When the user config and the local file both set an agent's keys, the local file's
+`skip_permissions` wins, and the lists from both apply, the user config's first.
 
 ## When a change takes effect
 

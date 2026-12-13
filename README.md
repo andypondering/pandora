@@ -47,8 +47,8 @@ In your repo (it needs at least one commit):
 pandora init
 ```
 
-This writes `.pandora/` (a Dockerfile, the team's `config.toml`, your gitignored
-`config.local.toml`) and, if missing, your machine config `~/.config/pandora/config.toml`.
+This writes `.pandora/` (a Dockerfile, the project's `config.toml`, your gitignored
+`config.local.toml`) and, if missing, your user config `~/.config/pandora/config.toml`.
 
 Enable an agent in `.pandora/Dockerfile` by uncommenting its line:
 
@@ -126,12 +126,17 @@ Details: [cli.md](docs/cli.md).
 
 ## Configuration
 
-| File | Who writes it | May hold |
-|---|---|---|
-| `~/.config/pandora/config.toml` | you | everything |
-| `.pandora/config.toml`, committed | your team | everything |
-| `.pandora/config.local.toml`, gitignored | you | the same keys, for you only |
-| `.pandora/Dockerfile`, committed | your team | the base image, the agents, your project's build steps |
+Four config files, each taking every key; a later one wins, lists are combined:
+
+| File | Who writes it |
+|---|---|
+| system: `/etc/pandora/config.toml` | the host's admin, optional |
+| user: `~/.config/pandora/config.toml` | you, every project |
+| project: `.pandora/config.toml`, committed | your team |
+| local: `.pandora/config.local.toml`, gitignored | you, this project |
+
+`.pandora/Dockerfile`, committed, holds the base image, the agents and your project's build
+steps.
 
 Details: [config.md](docs/config.md), [images.md](docs/images.md), [agents.md](docs/agents.md).
 

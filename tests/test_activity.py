@@ -46,15 +46,15 @@ def test_write_appends_in_utc(project, monkeypatch):
     assert abs(time.mktime(stamp) - time.mktime(time.gmtime())) < 60
 
 
-def machine_config(text: str, tmp_path: Path, monkeypatch) -> None:
-    d = tmp_path / "machine"
+def user_config(text: str, tmp_path: Path, monkeypatch) -> None:
+    d = tmp_path / "user"
     d.mkdir()
     (d / "config.toml").write_text(text)
     monkeypatch.setenv("PANDORA_CONFIG_DIR", str(d))
 
 
-def test_write_rotates_by_the_machine_config(project, tmp_path, monkeypatch):
-    machine_config('[log]\nmax_size = "100"\nmax_file = 3', tmp_path, monkeypatch)
+def test_write_rotates_by_the_user_config(project, tmp_path, monkeypatch):
+    user_config('[log]\nmax_size = "100"\nmax_file = 3', tmp_path, monkeypatch)
     for i in range(10):
         activity.write(project, "s", f"message {i}")  # 32 bytes a line: 3 a file
     d = activity.log_dir(project)
@@ -67,9 +67,9 @@ def test_write_rotates_by_the_machine_config(project, tmp_path, monkeypatch):
 
 
 def test_write_goes_to_the_projects_log_dir(project, tmp_path):
-    team = project.main_worktree / ".pandora" / "config.toml"
-    team.parent.mkdir()
-    team.write_text('log.dir = "logs"')
+    project_file = project.main_worktree / ".pandora" / "config.toml"
+    project_file.parent.mkdir()
+    project_file.write_text('log.dir = "logs"')
     activity.write(project, "up", "create agent")
     log = tmp_path / "logs" / project.key / activity.LOG
     assert log.read_text().endswith(" up: create agent\n")
@@ -77,9 +77,9 @@ def test_write_goes_to_the_projects_log_dir(project, tmp_path):
 
 def test_write_with_worktree_follows_its_log_dir(tmp_path):
     main, wt = tmp_path / "proj", tmp_path / "wt"
-    team = wt / ".pandora" / "config.toml"
-    team.parent.mkdir(parents=True)
-    team.write_text('log.dir = "logs"')
+    project_file = wt / ".pandora" / "config.toml"
+    project_file.parent.mkdir(parents=True)
+    project_file.write_text('log.dir = "logs"')
     p = Project(main_worktree=main, here=wt, key="k", state_dir=tmp_path, worktree=True)
     activity.write(p, "up", "create agent")
     assert (wt / "logs" / "k" / activity.LOG).read_text().endswith(" create agent\n")

@@ -34,7 +34,7 @@
 # git.email = "you@example.com"
 
 # The activity log (`pandora logs pandora`) is <dir>/<project key>/activity.log. Default dir:
-# Pandora's state dir, which `pandora init` writes to the machine config. Relative paths
+# Pandora's state dir, which `pandora init` writes to the user config. Relative paths
 # resolve from the project's main worktree.
 {log_dir}
 # It rotates as Docker's `local` log driver.

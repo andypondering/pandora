@@ -1,4 +1,0 @@
-# Pandora's machine config: yours, read only on this host. It may hold every key; each
-# project adds its .pandora/config.toml (team) and .pandora/config.local.toml (yours).
-
-{body}

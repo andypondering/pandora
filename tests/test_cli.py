@@ -480,7 +480,7 @@ def test_config_text_log_unlimited():
 
 @pytest.fixture
 def fresh(tmp_path, monkeypatch) -> tuple[Path, dict[str, str]]:
-    """A new repo with an isolated git config, and an env with no machine config yet."""
+    """A new repo with an isolated git config, and an env with no user config yet."""
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "host-gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     main = tmp_path / "proj"
@@ -496,9 +496,9 @@ def run_init(main: Path, env: dict[str, str]) -> list[str]:
 
 def test_init_writes_every_file(fresh):
     main, env = fresh
-    machine = Path(env["PANDORA_CONFIG_DIR"]) / "config.toml"
+    user = Path(env["PANDORA_CONFIG_DIR"]) / "config.toml"
     said = run_init(main, env)
-    assert machine.read_text() == config.machine_template()
+    assert user.read_text() == config.user_template()
     pandora = main / ".pandora"
     dockerfile = (pandora / "Dockerfile").read_text()
     assert dockerfile.startswith(f"FROM {images.DEFAULT_TAG}\n")
@@ -507,7 +507,7 @@ def test_init_writes_every_file(fresh):
     assert (pandora / "config.local.toml").read_text() == config.local_template()
     assert (pandora / ".gitignore").read_text() == "config.local.toml\n"
     assert said == [
-        f"wrote Pandora's machine config {machine}",
+        f"wrote your Pandora user config {user}",
         f"wrote {pandora / 'Dockerfile'} (uncomment an agent's line, then pandora up)",
         *(f"wrote {pandora / n}"
           for n in ("config.toml", "config.local.toml", ".gitignore")),
@@ -517,18 +517,18 @@ def test_init_writes_every_file(fresh):
 def test_init_result_loads(fresh):
     main, env = fresh
     run_init(main, env)
-    # the local file is gitignored; the machine file holds the log dir, written out
+    # the local file is gitignored; the user file holds the log dir, written out
     assert config.load(main, env) == config.Config(log_dir=project.state_home())
 
 
-def test_init_ignores_the_machine_config(fresh):
+def test_init_ignores_the_user_config(fresh):
     main, env = fresh
-    machine = Path(env["PANDORA_CONFIG_DIR"])
-    machine.mkdir()
-    (machine / "config.toml").write_text("nope = 1")  # init no longer reads it
+    user = Path(env["PANDORA_CONFIG_DIR"])
+    user.mkdir()
+    (user / "config.toml").write_text("nope = 1")  # init no longer reads it
     said = run_init(main, env)
     assert (main / ".pandora" / "Dockerfile").exists()
-    assert not any("machine config" in s for s in said)  # an existing one goes unnamed
+    assert not any("user config" in s for s in said)  # an existing one goes unnamed
 
 
 def test_init_skips_existing_files(fresh):
