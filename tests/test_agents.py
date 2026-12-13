@@ -6,7 +6,7 @@ from pandora import Error, agents, config
 
 
 def test_names_lists_shipped_agents():
-    assert agents.names() == ("agy", "claude", "codex", "copilot", "opencode", "qwen")
+    assert agents.names() == ("agy", "claude", "codex", "copilot", "opencode", "pi", "qwen")
 
 
 def test_config_knows_the_shipped_agents():
@@ -88,6 +88,16 @@ def test_opencode():
         "config": "/home/agent/.config/opencode",
     }
     assert a.allowlist == ("models.opencode.ai",)  # providers are the user's to allow
+
+
+def test_pi():
+    a = agents.load("pi")
+    assert a.command == "pi"
+    # pi has no approval prompts; its project-trust question stays (--approve would skip it)
+    assert a.skip_permissions == ()
+    assert a.env == {"PI_SKIP_VERSION_CHECK": "1"}
+    assert a.volumes == {"config": "/home/agent/.pi/agent"}
+    assert a.allowlist == ("pi.dev",)  # providers are the user's to allow
 
 
 def test_qwen():

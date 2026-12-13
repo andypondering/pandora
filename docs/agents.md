@@ -9,6 +9,7 @@ start to finish, with its own examples:
 - **[agy](agents/agy.md)**: Google's Antigravity CLI
 - **[copilot](agents/copilot.md)**: GitHub's Copilot CLI
 - **[opencode](agents/opencode.md)**: the open source coding agent, for any model provider
+- **[pi](agents/pi.md)**: Earendil's minimal coding agent, for any model provider
 - **[qwen](agents/qwen.md)**: Alibaba's Qwen Code
 
 ## Enabling an agent
@@ -26,6 +27,7 @@ RUN pandora-install-agent claude:latest
 # RUN pandora-install-agent codex:latest
 # RUN pandora-install-agent copilot:latest
 # RUN pandora-install-agent opencode:latest
+# RUN pandora-install-agent pi:latest
 # RUN pandora-install-agent qwen:latest
 
 # Project build steps
