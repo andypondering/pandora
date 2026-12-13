@@ -44,7 +44,7 @@ project directory is bind-mounted read-write. That setup has three holes:
 | `.pandora/` in your main worktree (with `-W`, the current one) | you and your team, through git | applied as-is: your responsibility (below) |
 | The agent's clone, in a Docker volume | the agent | untrusted; the host only receives git pack data from it |
 | The firewall container | Pandora only | trusted; the only container with `NET_ADMIN` |
-| The agent container | the agent | untrusted; no capabilities, no new privileges |
+| The agent container | the agent | untrusted; no capabilities, no new privileges (with `nested_containers`: see [docker-in-docker.md](docker-in-docker.md)) |
 
 How each hole closes:
 
@@ -52,10 +52,14 @@ How each hole closes:
    The agent container joins that namespace with `--cap-drop ALL` and
    `--security-opt no-new-privileges`: it cannot change a rule, and nothing in it can raise
    privileges (the base images have no `sudo`). See [firewall.md](firewall.md).
+   `nested_containers` trades some of this for rootless Podman: `SETUID` and `SETGID`, no
+   `no-new-privileges`, user namespaces and a wider seccomp profile
+   ([docker-in-docker.md](docker-in-docker.md)). The firewall's rules stay out of reach.
 2. **Pandora's config is read on the host.** Pandora reads `.pandora/` from your main
    worktree, never from the agent's copy: an agent's change to it applies only after you
    merge it and run `pandora up`, or check it out and run `pandora -W up` there.
-   Privileges and capabilities are never configurable. See [config.md](config.md).
+   Privileges and capabilities are never configurable, beyond `nested_containers`'s fixed
+   set. See [config.md](config.md).
 3. **Clone mode.** Your repo is never mounted. The agent works in its own clone, in a Docker
    volume; work comes back as commits you fetch through a git remote, and host git never
    opens the agent's repo. See [git.md](git.md).

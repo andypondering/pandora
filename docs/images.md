@@ -38,7 +38,8 @@ iproute2, unzip, gnupg, openssh-client, poppler for PDFs, socat), user `agent` (
 to `origin`) owned by `agent`, `pandora-install-agent`, every shipped agent's `install.sh`,
 and `pandora-origin`, the agent's git transport to your repo during a `pandora` session.
 There is no `sudo`: the agent container runs with no capabilities and `no-new-privileges`,
-so nothing in it could raise privileges. The images stay `USER root`, so project build
+so nothing in it could raise privileges (for `nested_containers`, see
+[docker-in-docker.md](docker-in-docker.md)). The images stay `USER root`, so project build
 steps install as root; containers run as `agent`. For system packages, see
 [dev-env.md](dev-env.md#system-packages-and-root).
 

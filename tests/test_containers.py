@@ -69,6 +69,35 @@ def test_agent_create_argv():
     ]  # fmt: skip
 
 
+def test_agent_create_argv_with_nested_containers():
+    """Rootless Podman's set: no no-new-privileges (newuidmap's file caps), SETUID and
+    SETGID, the nested seccomp profile, /proc unmasked for its mounts, a tun device."""
+    cfg = Config(nested_containers=True)
+    argv = containers.agent_create_argv(project(), "img", "sha256:1", [], cfg)
+    profile = containers.nested_profile()
+    i = argv.index("--cap-drop")
+    assert argv[i : argv.index("--init")] == [
+        "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID",
+        "--security-opt", f"seccomp={profile}",
+        "--security-opt", "systempaths=unconfined",
+        "--device", "/dev/net/tun",
+    ]  # fmt: skip
+    assert profile.is_file()
+
+
+def test_config_hash_covers_the_nested_profile_content(tmp_path, monkeypatch):
+    profile = tmp_path / "nested.json"
+    monkeypatch.setattr(containers, "nested_profile", lambda: profile)
+
+    def hash_with(text: str) -> str:
+        profile.write_text(text)
+        cfg = Config(nested_containers=True)
+        return hash_of(containers.agent_create_argv(project(), "img", "sha256:1", [], cfg))
+
+    assert hash_with("{}") == hash_with("{}")
+    assert hash_with("{}") != hash_with('{"x": 1}')
+
+
 def test_agent_create_argv_mounts_installed_agents_mounts_after_the_config_ones():
     cfg = Config(
         mounts=("type=volume,src=top,dst=/top",),

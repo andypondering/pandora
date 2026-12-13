@@ -101,7 +101,8 @@ They still need their registry's domains in the allowlist.
 
 ## System packages and root
 
-The agent container has no `sudo`, no capabilities and `no-new-privileges`, so neither the
+The agent container has no `sudo`, no capabilities and `no-new-privileges` (for
+`nested_containers`, see [docker-in-docker.md](docker-in-docker.md)), so neither the
 agent nor anything it runs can become a privileged root. A system package or a change under
 `/etc` is yours to make, in one of two ways.
 

@@ -23,6 +23,11 @@ GITCONFIG = "/home/agent/.gitconfig"
 SESSIONS = "/run/pandora"
 
 
+def nested_profile() -> Path:
+    """The agent's seccomp profile with nested_containers; docker reads it client-side."""
+    return images.data_dir() / "seccomp" / "nested.json"
+
+
 def agent_volume(project: Project, agent: str, what: str) -> str:
     return f"pandora-{project.key}-{agent}-{what}"
 
@@ -38,13 +43,14 @@ def agent_create_argv(
     """`docker create` of the agent container from image (whose ID is image_id), for the
     installed agents and the merged config; the hash also covers private (private_inputs)."""
     installed = list(installed)
+    nested = config.nested_containers is True
     argv = [
         "docker", "create", "--name", project.container,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
         *docker.worktree_label(project.config_root, project.main_worktree),
         "--label", "pandora.role=agent",
         "--network", f"container:{project.firewall}",
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--init",
+        *(_nested_security() if nested else _security()), "--init",
         # no -w: docker would make the missing clone dir root-owned, and the seed would fail;
         # execs pass -w
         "-u", USER,
@@ -53,8 +59,29 @@ def agent_create_argv(
         *(a for f in config.env_file for a in ("--env-file", str(f))),
     ]  # fmt: skip
     command = [image, "sleep", "infinity"]  # agents run through agent_exec_argv
-    label = docker.hash_label(argv + command, image_id, *private)
+    # argv names the profile's path only: its content must reach the hash too
+    profile = [_profile_digest()] if nested else []
+    label = docker.hash_label(argv + command, image_id, *private, *profile)
     return [*argv, *label, *command]
+
+
+def _profile_digest() -> str:
+    return "seccomp sha256:" + hashlib.sha256(nested_profile().read_bytes()).hexdigest()
+
+
+def _security() -> list[str]:
+    return ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+
+
+def _nested_security() -> list[str]:
+    """Rootless Podman's needs: newuidmap's file caps (so no no-new-privileges), SETUID
+    and SETGID to use them, namespace and mount calls, mounting /proc, pasta's tun."""
+    return [
+        "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID",
+        "--security-opt", f"seccomp={nested_profile()}",
+        "--security-opt", "systempaths=unconfined",
+        "--device", "/dev/net/tun",
+    ]  # fmt: skip
 
 
 def private_inputs(config: Config, environ: Mapping[str, str]) -> list[str]:

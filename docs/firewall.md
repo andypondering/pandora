@@ -107,7 +107,10 @@ agent container     pandora-<key>      --network container:<firewall>, --cap-dro
 - The agent container joins with `--network container:<firewall>`, `--cap-drop ALL` and
   `--security-opt no-new-privileges`. With no `NET_ADMIN` it cannot change a rule; with no
   `NET_RAW` it cannot send raw packets; with `no-new-privileges` and no `sudo` in the base
-  images, nothing in it can raise privileges.
+  images, nothing in it can raise privileges. With `nested_containers`, it gets `SETUID` and
+  `SETGID` instead of `no-new-privileges`, and user namespaces: capabilities in a namespace
+  it makes apply to that namespace's own network, never to the firewall's
+  ([docker-in-docker.md](docker-in-docker.md)).
 
 ### The ruleset
 
