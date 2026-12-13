@@ -22,7 +22,7 @@ from typing import Any
 
 from pandora import Error, activity, docker
 from pandora.agents import Agent, parse_allowlist
-from pandora.project import Project
+from pandora.project import Project, make_state_dir
 
 TABLE = "pandora"
 LOG_GROUP = 1  # nflog group the firewall's blocked-packet reader listens on
@@ -553,7 +553,7 @@ def _write_files(
         # runs with the check off too: one entrypoint path
         RELAY_CONF: relay_conf(domains),
     }
-    project.state_dir.mkdir(parents=True, exist_ok=True)
+    make_state_dir(project.state_dir)
     files = {}
     for dest, text in texts.items():
         files[dest] = project.state_dir / dest.rsplit("/", 1)[1]

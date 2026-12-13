@@ -157,6 +157,15 @@ def state_home() -> Path:
     return base / "pandora"
 
 
+def make_state_dir(state_dir: Path) -> Path:
+    """state_dir, made or tightened to 0700 with its parent (the state home): it holds the
+    create argv's env values and the firewall files."""
+    for d in (state_dir.parent, state_dir):
+        d.mkdir(mode=0o700, parents=True, exist_ok=True)
+        d.chmod(0o700)
+    return state_dir
+
+
 def _worktrees(cwd: Path) -> tuple[Path, Path]:
     here = Path(_git(cwd, "rev-parse", "--show-toplevel"))
     common = Path(_git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"))

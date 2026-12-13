@@ -15,7 +15,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 from pandora import HOST_GIT, Error, docker, images
-from pandora.project import REMOTE, Project, Repo, project_key, state_home
+from pandora.project import (
+    REMOTE, Project, Repo, make_state_dir, project_key, state_home,
+)
 
 SERVICES = ("git-upload-pack", "git-receive-pack")  # fetch, push
 HELPER = "git-remote-pandora"
@@ -38,8 +40,7 @@ def primary(project: Project) -> Repo:
 def save_repos(project: Project, repos: tuple[Repo, ...]) -> None:
     """Record the repos up clones: what the helper and the session accept."""
     data = [{"host": str(r.host), "dest": r.dest, "remote": r.remote} for r in repos]
-    path = project.state_dir / REPOS_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = make_state_dir(project.state_dir) / REPOS_FILE
     path.write_text(json.dumps({"repos": data}, indent=2) + "\n")
 
 

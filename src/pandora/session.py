@@ -19,7 +19,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from pandora import HOST_GIT, Error, activity, clone
-from pandora.project import Project, Repo
+from pandora.project import Project, Repo, make_state_dir
 
 SOCKET_DIR = "origin"  # in the state dir; mounted at /run/pandora/
 REQUEST_MAX = 4096  # bytes of the request line
@@ -39,7 +39,8 @@ def socket_dir(project: Project) -> Path:
 def make_socket_dir(project: Project) -> Path:
     """The socket dir, made 0700 if missing: the agent container's bind source."""
     d = socket_dir(project)
-    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_state_dir(project.state_dir)
+    d.mkdir(mode=0o700, exist_ok=True)
     d.chmod(0o700)
     return d
 

@@ -1,6 +1,7 @@
 """Tests for project identity: main worktree, project key, names, state dir."""
 
 import re
+import stat
 import subprocess
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from pandora.project import (
     Repo,
     RepoEntry,
     locate,
+    make_state_dir,
     project_key,
     resolve_repos,
     state_home,
@@ -259,3 +261,12 @@ def test_repos_refuses_two_clones_at_one_dest_naming_both(tmp_path):
     assert f"{a} and {b} would both be cloned at /workspaces/backend" in error
     error = refused_repos(locate(main), [entry(a, "proj")])
     assert f"{main} and {a} would both be cloned at /workspaces/proj" in error
+
+
+def test_make_state_dir_is_private_with_its_state_home(tmp_path):
+    home = tmp_path / "pandora"
+    home.mkdir(mode=0o755)  # made before: the state home is tightened too
+    d = make_state_dir(home / "key")
+    assert d == home / "key"
+    for path in (home, d):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o700

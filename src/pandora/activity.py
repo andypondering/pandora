@@ -68,7 +68,7 @@ def append(
 ) -> None:
     """Append entry's lines to the log name in log_dir, rotating first whenever the next
     line would pass max_size."""
-    log_dir.mkdir(parents=True, exist_ok=True)
+    log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = log_dir / name
     with (log_dir / LOCK).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
