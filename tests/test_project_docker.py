@@ -66,7 +66,9 @@ def test_build_project_without_agents(project_factory):
 def test_version_reaches_the_install(project_factory, capfd):
     p = project_factory(["agy"])
     dockerfile = p.main_worktree / ".pandora" / "Dockerfile"
-    pinned = dockerfile.read_text().replace("agent agy:latest\n", "agent agy:0.0.0\n")
+    text = dockerfile.read_text()
+    pinned = text.replace("pandora-install agy:latest\n", "pandora-install agy:0.0.0\n")
+    assert pinned != text  # a stale pattern would build :latest and pass the install
     dockerfile.write_text(pinned)
     # the line's version reaches install.sh, whose message reaches the user
     with pytest.raises(Error, match="project image"):
