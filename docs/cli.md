@@ -166,7 +166,9 @@ pandora ls -a                        # also stopped ones, and those down with vo
 allowlist the firewall gets. Each setting names the file it came from, as `git config
 --show-origin` does: `(user)`, `(project)`; `(default)` when no file sets it. A list entry
 names every file that lists it; one with no name comes from Pandora or an agent's
-definition. Before the first build it can't know the installed agents.
+definition. Before the first build it can't know the installed agents, so it shows every
+agent's settings, mounts, links and allowlist entries, including those of agents the image
+won't install.
 
 ```
 claude: skip_permissions = true (default)

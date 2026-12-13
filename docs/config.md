@@ -38,13 +38,24 @@ and lists from every file are combined ([Merging](#merging)):
 
 Types:
 
-- **path**: a string; `~` and `$VAR` expand, and a relative path resolves from the
-  file's dir in the system and user configs (`env_file = ["agent.env"]` is
-  `~/.config/pandora/agent.env`), from the repo's main worktree in the project and local
-  files (with `-W`, from the current worktree). `mounts` bind sources and `repos` host
-  paths are paths too.
-- **size**: a number with `k`, `m` or `g` (`"20m"`), Docker's syntax; `"-1"`: unlimited.
+- **path**: a string; `~`, `$VAR` and `${VAR}` expand (an unset variable is an error).
+  A relative path resolves:
+  - in the system and user configs, from the file's dir (`env_file = ["agent.env"]` is
+    `~/.config/pandora/agent.env`);
+  - in the project and local files, from the repo's main worktree, not from `.pandora/`
+    (with `-W`, from the current worktree).
+
+  `mounts` bind sources and `repos` host paths are paths too.
+- **size**: a string, Docker's syntax: a number with `k`, `m` or `g` (`"20m"`; no unit:
+  bytes); more than 0, or `"-1"` for unlimited.
 - **`<agent>`**: the agent's table, `[claude]`, `[codex]`: see [Agent settings](#agent-settings).
+
+Merge:
+
+- **last file wins**: a later file's value replaces an earlier one's.
+- **appended**: every file's entries apply, in file order (system, user, project, local).
+- **unioned**: as appended, duplicates dropped.
+- **final**: no file can allow a denied entry again.
 
 ## Files
 
@@ -55,8 +66,8 @@ writes no system or local file: create them when you need them. This page is the
 reference; the generated files don't repeat it.
 
 - The system config's dir is `$PANDORA_SYSTEM_CONFIG_DIR`, else `/etc/pandora`.
-- The user config's dir is `$PANDORA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/pandora`, else
-  `~/.config/pandora`.
+- The user config's dir is `$PANDORA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/pandora` (when
+  absolute), else `~/.config/pandora`.
 - Pandora reads `.pandora/` from your **main worktree**, whichever worktree you run it in,
   never from the agent's clone. With `-W`, it reads the current worktree's instead
   ([below](#try-a-config-change-in-a-worktree)).
@@ -95,7 +106,8 @@ allowlist entry. Any user's files override it: it is not a policy the user can't
 - **`git.*`, `log.*`, `firewall.check_hostnames` and `<agent>.skip_permissions`**: the last
   file that sets one wins.
 - **`<agent>.args`, `<agent>.mounts`, `<agent>.links`** from every file apply, in file
-  order.
+  order. An installed agent's `mounts` and `links` come after the top-level ones of every
+  file: for a link path in both, the agent's table wins, whichever file it is in.
 
 ## Keys
 
@@ -114,8 +126,8 @@ a model server on your host) are allowed like any other
 ([firewall.md](firewall.md#the-allowlist)); to keep a wide range off your LAN, deny its
 private part (`firewall.denylist = ["192.168.0.0/16"]`).
 
-`host-gateway` is your Docker host; the agent reaches it as `host.docker.internal`
-([firewall.md](firewall.md#the-host-host-gateway)).
+`host-gateway` is your Docker host; the agent reaches it as `host.docker.internal`, a name
+the lists refuse: write `host-gateway` ([firewall.md](firewall.md#the-host-host-gateway)).
 
 An address, range or `host-gateway` may name a port, so only that port (TCP and UDP) opens:
 `192.168.1.50:11434`, `10.0.0.0/8:22`, `host-gateway:11434`. An IPv6 one goes in brackets:
@@ -177,7 +189,8 @@ firewall.check_hostnames = false
 List of strings, default `[]`; appended across files, a name's last value wins.
 
 Docker's `-e` forms: `KEY=VAL`, or a bare `KEY` for the value in the environment you run
-`pandora` in.
+`pandora` in. `KEY` must be a valid variable name (letters, digits, `_`; not starting with a
+digit).
 
 ```toml
 env = ["NODE_ENV=development", "OPENAI_API_KEY"]
@@ -199,7 +212,8 @@ env_file = ["~/.config/pandora/myproject.env"]
 
 List of strings, default `[]`; appended across files.
 
-Docker `--mount` strings, passed as written. For a bind mount, Pandora expands `~` and
+Docker `--mount` strings (`type=bind,src=...,dst=...`, not `-v`'s `src:dst`), passed as
+written. For a bind mount, Pandora expands `~` and
 `$VAR` in the source and resolves a relative source as a [path](#quick-reference); Docker
 checks the rest. A missing source is Docker's error (`--mount` never creates it).
 
@@ -273,7 +287,7 @@ repos = [
 - `HOST_PATH`: a dir in a git repo, a [path](#quick-reference). A linked worktree means
   its repo's main worktree.
 - `DEST`, the clone's path under `/workspaces`, defaults to: the repo's path inside this
-  repo when it is inside it, else its dir name. An absolute `DEST`, or one leaving
+  repo when it is inside it, else its dir name. An absolute `DEST`, `.`, or one leaving
   `/workspaces` (`..`), is refused: for a fixed path, add a link
   (`links = ["/workspaces/backend:/opt/app"]`).
 - Refused before anything is created: a path that isn't in a git repo, this repo itself,
@@ -283,8 +297,8 @@ A `:` inside a path is not supported.
 
 ### `git.name`, `git.email`
 
-Strings, default your `user.name` and `user.email` as host git resolves them in the
-project (repo config, `includeIf`, global); the last file that sets one wins.
+Non-empty strings, default your `user.name` and `user.email` as host git resolves them in
+the project (repo config, `includeIf`, global); the last file that sets one wins.
 
 The agent's commit identity. Pandora refuses to start without one. Override it, for example
 to mark the agent's commits:
@@ -312,7 +326,8 @@ recipes: [git.md](git.md#signing-and-pushing).
 
 ### `log.dir`, `log.max_size`, `log.max_file`
 
-`log.dir`: path, default Pandora's state dir (`~/.local/state/pandora`). `log.max_size`:
+`log.dir`: non-empty path, default Pandora's state dir (`$XDG_STATE_HOME/pandora`, else
+`~/.local/state/pandora`). `log.max_size`:
 size, default `"20m"`. `log.max_file`: int, at least 1, default `5`. The last file that sets
 one wins.
 
