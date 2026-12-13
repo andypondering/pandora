@@ -37,8 +37,9 @@ Without the check, an allowlisted domain's addresses are open to every site on t
 
 **Allow a model server on your host or LAN.** On your Docker host, list `host-gateway`
 and its port; the agent reaches it as `host.docker.internal`. On your LAN, list its address
-and port. The server must listen on all addresses, not only on `127.0.0.1` (Ollama:
-`OLLAMA_HOST=0.0.0.0`):
+and port. A server on the host must listen on the address `host-gateway` stands for, by
+default `172.17.0.1`, not on `127.0.0.1` (Ollama: `OLLAMA_HOST=172.17.0.1:11434`); one on
+your LAN, on its LAN address:
 
 ```toml
 firewall.allowlist = ["host-gateway:11434", "192.168.1.50:8000"]
