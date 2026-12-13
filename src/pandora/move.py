@@ -93,18 +93,21 @@ def relocate(
     pairs = volume_pairs(_owned_volumes(old), old.key, new.key)
     moves = dest_moves(before, after)
     _tag_images(old, new)
+    # as up: from the cache when tagged; built when old had none (git and agent's UID)
+    images.ensure_base(new)
+    image = images.build_project(new)
     made: list[str] = []
     try:
         for src, dst in pairs:
             _create_volume(new, dst)
             made.append(dst)  # before the copy: a failed copy's volume goes too
-            docker.run(copy_argv(images.run_image(new), src, dst))
+            docker.run(copy_argv(image, src, dst))
         if moves:
             say(
                 "move "
                 + ", ".join(f"/workspaces/{a} -> /workspaces/{b}" for a, b in moves)
             )
-            docker.run(replace_argv(new, before, after, moves))
+            docker.run(replace_argv(new, image, before, after, moves))
     except Error:
         if made:
             docker.run(["docker", "volume", "rm", *made])
@@ -168,7 +171,8 @@ def _after(dest: str, moves: list[Move]) -> str:
 
 
 def replace_argv(
-    new: Project, before: tuple[Repo, ...], after: tuple[Repo, ...], moves: list[Move]
+    new: Project,
+    image: str, before: tuple[Repo, ...], after: tuple[Repo, ...], moves: list[Move]
 ) -> list[str]:
     """A throwaway container, as agent, that makes the moves in the clones' volume and
     points each moved clone's origin at its new dest. Rerun after a failure, it skips a
@@ -194,7 +198,7 @@ def replace_argv(
     return [
         "docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges", "-u", "agent", "--entrypoint", "sh",
-        "-v", f"{new.volume}:{ws}", images.run_image(new), "-c", "\n".join(lines),
+        "-v", f"{new.volume}:{ws}", image, "-c", "\n".join(lines),
     ]  # fmt: skip
 
 

@@ -50,6 +50,8 @@ def moved(tmp_path, monkeypatch, default_base):
     host.mkdir()
     git(host, "init", "-q", "-b", "main")
     git(host, "commit", "-q", "--allow-empty", "-m", "one")
+    (host / ".pandora").mkdir()
+    (host / ".pandora" / "Dockerfile").write_text(project_dockerfile(DEFAULT_TAG, []))
     old = locate(host)
     label = f"{PROJECT_LABEL}={old.main_worktree}"
     subprocess.run(["docker", "build", "-q", "-t", old.image, "-"],
@@ -108,9 +110,17 @@ def test_repair_carries_the_volumes_and_moves_the_clone(moved):
 def test_repair_then_dest_keeps_the_old_path(moved):
     _, new, _ = moved
     assert main(["repair"]) == 0
-    (new.main_worktree / ".pandora").mkdir()
     (new.main_worktree / ".pandora" / "config.toml").write_text('dest = "proj"\n')
     assert main(["repair"]) == 0
     got = in_volume(new.volume, run_image(new),
                     "ls /workspaces; git -C /workspaces/proj config remote.origin.url")  # fmt: skip
     assert got.split() == ["proj", "/pandora/origin/proj"]
+
+
+def test_repair_builds_the_image_old_no_longer_has(moved):
+    old, new, _ = moved
+    subprocess.run(["docker", "rmi", old.uid_image, old.image], check=False,
+                   capture_output=True)  # fmt: skip
+    assert main(["repair"]) == 0  # builds new's image: the copy and the clone move run it
+    got = in_volume(new.volume, run_image(new), "git -C /workspaces/app config remote.origin.url")
+    assert got == "/pandora/origin/app"

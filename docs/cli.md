@@ -136,7 +136,7 @@ to another filesystem (a rename, as git's). If carrying the project fails after 
 moved, run `pandora repair` in the new place.
 
 `repair` copies the volumes to the new path's names, then removes the old ones. It also
-re-tags the images, moves the state and log dirs, and points the `pandora` remotes of this
+re-tags the images (or builds them, as `up` does, when the old ones are gone), moves the state and log dirs, and points the `pandora` remotes of this
 repo and of its `repos` at the new path. It finds the old path from this repo's `pandora`
 remote; give it as `pandora repair OLD` if that remote is gone. After your own `mv`, linked
 worktrees are git's: `git worktree repair`.

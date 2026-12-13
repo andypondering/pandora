@@ -71,14 +71,13 @@ def git(cwd: Path, *args: str) -> str:
 
 def run_script(tmp_path: Path, before, after) -> subprocess.CompletedProcess:
     argv = move.replace_argv(
-        project(NEW, tmp_path), before, after, move.dest_moves(before, after)
+        project(NEW, tmp_path), "img", before, after, move.dest_moves(before, after)
     )
     script = argv[-1].replace("/workspaces/", f"{tmp_path}/ws/")
     return subprocess.run(["sh", "-c", script], check=False, capture_output=True, text=True)
 
 
-def test_replace_script_moves_clones_and_points_their_origin(tmp_path, monkeypatch):
-    monkeypatch.setattr(images, "run_image", lambda p: "img")
+def test_replace_script_moves_clones_and_points_their_origin(tmp_path):
     for d in ("proj", "proj/front"):
         git(tmp_path, "init", "-q", str(tmp_path / "ws" / d))
     before = (r("proj", "/p", "pandora"), r("proj/front", "/f"))
@@ -95,8 +94,7 @@ def test_replace_script_moves_clones_and_points_their_origin(tmp_path, monkeypat
     )  # rerun: moves already made
 
 
-def test_replace_script_refuses_a_taken_dest(tmp_path, monkeypatch):
-    monkeypatch.setattr(images, "run_image", lambda p: "img")
+def test_replace_script_refuses_a_taken_dest(tmp_path):
     for d in ("proj", "app"):
         git(tmp_path, "init", "-q", str(tmp_path / "ws" / d))
     got = run_script(
@@ -106,10 +104,9 @@ def test_replace_script_refuses_a_taken_dest(tmp_path, monkeypatch):
     assert "app exists" in got.stderr
 
 
-def test_replace_argv_runs_as_agent_without_network(tmp_path, monkeypatch):
-    monkeypatch.setattr(images, "run_image", lambda p: "img")
+def test_replace_argv_runs_as_agent_without_network(tmp_path):
     new = project(NEW, tmp_path)
-    argv = move.replace_argv(new, (), (), [])
+    argv = move.replace_argv(new, "img", (), (), [])
     assert argv[:-2] == [
         "docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges", "-u", "agent", "--entrypoint", "sh",
@@ -161,7 +158,13 @@ class Fake:
         monkeypatch.setattr(
             docker, "inspect_image", lambda i: {} if i in self.images else None
         )
-        monkeypatch.setattr(images, "run_image", lambda p: p.image)
+        monkeypatch.setattr(images, "ensure_base", lambda p: self.events.append("base"))
+
+        def build_project(p):  # as up: from the cache when tagged, else a build
+            self.events.append("build" if p.image in self.images else "build anew")
+            return p.image
+
+        monkeypatch.setattr(images, "build_project", build_project)
         monkeypatch.setattr(
             containers, "down", lambda p, **kw: self.events.append(f"down {p.key}")
         )
@@ -174,6 +177,8 @@ class Fake:
         self.events.append(what)
         if self.fail_on and self.fail_on in " ".join(argv):
             raise Error(f"failed: {what}")
+        if argv[1] == "tag":
+            self.images.add(argv[3])
         if argv[1:3] == ["volume", "ls"]:
             return "\n".join(sorted(self.volumes))
         return ""
@@ -212,7 +217,8 @@ def test_relocate_copies_then_removes_and_moves_the_state(world):
     said: list[str] = []
     move.relocate(old, new, Config(), say=said.append)
     assert fake.events == [
-        f"down {old.key}", "volume ls", "tag " + old.image, "volume create", "run --rm",
+        f"down {old.key}", "volume ls", "tag " + old.image, "base", "build",
+        "volume create", "run --rm",
         "run --rm",  # the replace: proj -> app
         "volume rm", "rmi " + old.image, "repoint app",
     ]  # fmt: skip
@@ -304,3 +310,10 @@ def test_move_repo_refuses(tmp_path, target, error):
     with pytest.raises(Error, match=error):
         move.move_repo(main, tmp_path / target)
     assert main.is_dir()
+
+
+def test_relocate_builds_the_image_when_old_has_none(world):
+    fake, old, new = world
+    fake.volumes |= {old.volume}
+    move.relocate(old, new, Config(), say=[].append)
+    assert fake.events[2:5] == ["base", "build anew", "volume create"]
