@@ -84,6 +84,9 @@ settings differs: [agents.md](agents.md#other-repos-in-the-project). In short:
 - a child repo's hooks, MCP servers and settings load only when the agent starts in it,
   or (Claude) moves there with `/cd`.
 
+`pandora exec` and `pandora cp` start there too: `pandora cp :backend/out.csv .` in a thin
+parent, `pandora cp :../backend/out.csv .` beside siblings.
+
 ## Gotchas
 
 - **Children the parent doesn't ignore** show as untracked in the parent's clone, as on

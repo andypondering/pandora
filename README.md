@@ -180,8 +180,8 @@ mounts = ["type=bind,src=~/.config/myproject,dst=/opt/config,readonly"]
 **Copy files in or out.**
 
 ```sh
-pandora cp ./data.json :/workspaces/myproject/data.json
-pandora cp :/workspaces/myproject/report.html .
+pandora cp ./data.json :data.json       # a relative :PATH is in the clone
+pandora cp :report.html .
 ```
 
 **Open a shell in the agent's container.** `pandora exec bash`.

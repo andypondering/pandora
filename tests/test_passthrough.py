@@ -61,6 +61,21 @@ def test_cp_out():
     ]  # fmt: skip
 
 
+@pytest.mark.parametrize(
+    "arg, path",
+    [
+        (":notes.md", "notes.md"),
+        (":", ""),
+        (":.", "."),
+        (":../backend/x", "../backend/x"),
+    ],
+)
+def test_cp_relative_path_is_in_the_clone(arg, path):
+    assert (
+        passthrough.cp_argv(P, [arg, "."])[2] == f"{P.container}:{P.workspace}/{path}"
+    )
+
+
 def test_top_and_ps():
     assert passthrough.top_argv(P, ["-o", "pid,args"]) == [
         "docker", "top", P.container, "-o", "pid,args",

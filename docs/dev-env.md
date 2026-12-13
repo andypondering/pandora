@@ -77,8 +77,8 @@ More gotchas:
 ## One-off copies
 
 ```sh
-pandora cp ./fixtures/big.json :/workspaces/myproject/fixtures/big.json
-pandora cp :/workspaces/myproject/report.html ./report.html
+pandora cp ./fixtures/big.json :fixtures/big.json
+pandora cp :report.html ./report.html
 ```
 
 A copy is not a sync. A file copied out was written by the agent: review it before you open

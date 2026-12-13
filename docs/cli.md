@@ -245,16 +245,17 @@ Every other word goes to Docker as-is, and Docker's exit code is Pandora's.
 pandora exec bash                    # a shell in the clone, as agent
 pandora exec -w /tmp bash            # your options come after Pandora's: docker keeps yours
 pandora exec git log --oneline
-pandora cp ./notes.md :/workspaces/myproject/notes.md   # copy in
-pandora cp :/workspaces/myproject/out.csv .             # copy out
+pandora cp ./notes.md :notes.md     # copy in, to /workspaces/myproject/notes.md
+pandora cp :out.csv .                # copy out
+pandora cp :/tmp/out.log .           # an absolute path, anywhere in the container
 ```
 
 - `exec` adds `-i`, `-t` (when stdin is a terminal), `-u agent` and `-w <clone>`. For a root
   shell, see [dev-env.md](dev-env.md#system-packages-and-root).
-- `cp`: `:PATH` names a path in the agent container. Container paths are Docker's: give them
-  absolute. A copy in adds `-a`, so the files keep your ownership, which is `agent`'s
-  ([images.md](images.md#the--uid-image)); without it they would be root's and the agent could
-  not edit them.
+- `cp`: `:PATH` names a path in the agent container; a relative one is in the clone, where
+  `exec` starts (Docker's own would be from `/`). A copy in adds `-a`, so the files keep your
+  ownership, which is `agent`'s ([images.md](images.md#the--uid-image)); without it they would
+  be root's and the agent could not edit them.
 - `ps` filters by the project's label; Docker's flags (`-a`, `--format`) work as usual.
 - For anything else (`docker logs`, `inspect`, `stats`, ...), use `docker` with the container name
   `pandora ps` shows.

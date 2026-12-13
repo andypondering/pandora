@@ -33,11 +33,18 @@ def exec_argv(project: Project, args: Sequence[str], *, tty: bool) -> list[str]:
 
 
 def cp_argv(project: Project, args: Sequence[str]) -> list[str]:
-    """`docker cp` with `:PATH` naming the agent container's PATH; a copy in keeps the
-    source's owner (-a), which is agent's in the `-uid` image."""
+    """`docker cp` with `:PATH` naming the agent container's PATH, a relative one in the clone;
+    a copy in keeps the source's owner (-a), which is agent's in the `-uid` image."""
     copy_in = bool(args) and args[-1].startswith(":")
-    named = [f"{project.container}{a}" if a.startswith(":") else a for a in args]
+    named = [_in_container(project, a[1:]) if a.startswith(":") else a for a in args]
     return ["docker", "cp", *(["-a"] if copy_in else []), *named]
+
+
+def _in_container(project: Project, path: str) -> str:
+    # docker reads a relative container path from `/`; Pandora's is from the clone, as exec's
+    if not path.startswith("/"):
+        path = f"{project.workspace}/{path}"
+    return f"{project.container}:{path}"
 
 
 def top_argv(project: Project, args: Iterable[str]) -> list[str]:
