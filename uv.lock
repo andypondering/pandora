@@ -30,7 +30,7 @@ wheels = [
 ]
 
 [[package]]
-name = "pandora-box"
+name = "pandora-agentbox"
 version = "0.1.0"
 source = { editable = "." }
 

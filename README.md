@@ -44,11 +44,11 @@ Python standard library.
 Or install Pandora from PyPI as a Python tool, which puts both commands in `~/.local/bin`:
 
 ```sh
-uv tool install pandora-box   # or: pipx install pandora-box
+uv tool install pandora-agentbox   # or: pipx install pandora-agentbox
 ```
 
-A tool install is a copy: after a release, upgrade it with `uv tool upgrade pandora-box`
-or `pipx upgrade pandora-box`.
+A tool install is a copy: after a release, upgrade it with `uv tool upgrade pandora-agentbox`
+or `pipx upgrade pandora-agentbox`.
 
 ## Quick start
 

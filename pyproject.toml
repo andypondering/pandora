@@ -1,5 +1,5 @@
 [project]
-name = "pandora-box"
+name = "pandora-agentbox"
 version = "0.1.0" # NOTE: bump src/pandora/__init__.py as well
 description = "Run coding agents YOLO in a firewalled container."
 readme = "README.md"
