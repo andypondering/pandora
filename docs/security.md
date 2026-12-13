@@ -123,6 +123,7 @@ credentials in its env and mounts. Your choices that weaken the sandbox, and are
 | a domain in the allowlist | the agent can send data there |
 | a private address or range in the allowlist, or a domain whose DNS answers with one | the agent reaches that host on your LAN, your Docker host or a cloud VM's metadata service |
 | a read-write mount | the agent writes that host path, as your user |
+| `nested_containers = true` | user namespaces and a wider seccomp profile: the agent reaches more of the host's kernel ([docker-in-docker.md](docker-in-docker.md#containers-inside-the-agent-container)) |
 | a mount of the Docker socket | root on the Docker host: the sandbox is gone ([docker-in-docker.md](docker-in-docker.md#the-hosts-docker-socket)) |
 | a token in `env` or `env_file` | the agent can do whatever the token allows, from anywhere its firewall allows ([git.md](git.md#signing-and-pushing)) |
 | a signing key, or your SSH agent's or gpg-agent's socket, in a mount | the agent signs anything as that key; through your SSH agent, it also logs in as you to any SSH server its firewall allows ([git.md](git.md#signing-and-pushing)) |

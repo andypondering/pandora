@@ -154,5 +154,6 @@ ones.
 
 ## Docker inside Pandora
 
-The agent container can't run Docker. To let the agent use your app running in Docker, or
-Docker itself, and what each way hands over: [docker-in-docker.md](docker-in-docker.md).
+By default the agent container can't run containers. To let the agent use your app running
+in Docker, run containers itself with `nested_containers`, or use Docker, and what each way
+hands over: [docker-in-docker.md](docker-in-docker.md).

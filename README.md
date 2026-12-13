@@ -228,6 +228,9 @@ scripts, test config, `.gitattributes`, CI files are code you will run.
 domain: give it dev-only, scoped credentials. And know what these choices give away:
 
 - a **read-write mount** lets the agent write that host path ([dev-env.md](docs/dev-env.md));
+- **`nested_containers`** lets the agent run containers behind the firewall, and reach more
+  of the host's kernel through user namespaces
+  ([docker-in-docker.md](docs/docker-in-docker.md#containers-inside-the-agent-container));
 - a **Docker socket mount** is root on the Docker host, and containers started through it
   bypass the firewall; running the app on your Docker keeps the sandbox
   ([docker-in-docker.md](docs/docker-in-docker.md));

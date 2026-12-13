@@ -315,8 +315,8 @@ containers share the agent's network, so the firewall's allowlist applies to the
 the podman extension in the project image: uncomment `RUN pandora-install podman` in
 `.pandora/Dockerfile` ([images.md](images.md#extensions)); without it, `up` refuses. This
 hands the agent more of the host's kernel: user namespaces, mounts, and a wider seccomp
-profile. Read [docker-in-docker.md](docker-in-docker.md) for what it needs in the image and
-what it costs before you turn it on.
+profile. Read [docker-in-docker.md](docker-in-docker.md#containers-inside-the-agent-container)
+for what it costs before you turn it on.
 
 ```toml
 nested_containers = true
