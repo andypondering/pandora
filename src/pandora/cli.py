@@ -1,9 +1,10 @@
 """Command-line interface: argument parsing and dispatch to subcommands.
 
-Errors print as `pandora: <message>` and exit 1. Progress goes to stderr, so stdout stays
-for output. Questions are [y/N] on a terminal; --force answers yes; with no terminal a
-question is refused, naming --force. Each agent is a command: `pandora [-e ...] AGENT ARGS`
-passes ARGS to the agent untouched. -W takes `.pandora/` from the current worktree.
+Errors print as `pandora: <message>` and exit 1 (agent and pass-through commands: 125,
+as docker). Progress goes to stderr, so stdout stays for output. Questions are [y/N] on a
+terminal; --force answers yes; with no terminal a question is refused, naming --force.
+Each agent is a command: `pandora [-e ...] AGENT ARGS` passes ARGS to the agent untouched.
+-W takes `.pandora/` from the current worktree.
 """
 
 import argparse
@@ -40,6 +41,9 @@ FW_LOGS_HELP = "the firewall's log: blocked packets, refused connections, reload
 FORCE = ("-f", "--force", "-y", "--yes")  # --yes, -y: compose's name for it
 # WARN: no global -f: `logs -f` follows, and compose's global -f names its file
 GLOBAL_FORCE = ("--force", "-y", "--yes")
+# The agent and pass-through commands' code for Pandora's own error, as docker's: then
+# their command's codes (1 above all) keep their meaning.
+OWN_FAILURE = 125
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -211,11 +215,13 @@ def _passthrough(
     # prefix_chars no option can start with: argparse sees no options
     parser = sub.add_parser(name, help=text, add_help=False, prefix_chars="\0")
     parser.add_argument("args", nargs=argparse.REMAINDER)
+    parser.set_defaults(failure=OWN_FAILURE)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     """Parse argv (default: sys.argv[1:]) and run the command; return the exit code."""
+    args = None
     try:
         parser = build_parser()
         args = parser.parse_args(argv)
@@ -230,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         return args.run(args) or 0
     except Error as e:
         print(f"pandora: {e}", file=sys.stderr)
-        return 1
+        return getattr(args, "failure", 1)
     except KeyboardInterrupt:
         return 130  # the shell's code for SIGINT, without a traceback
 
@@ -381,7 +387,7 @@ def _agent(args: argparse.Namespace) -> int:
     cfg = config.load(p.config_root, os.environ)
     # a question, not a notice: nothing may print before the fullscreen agent
     if not containers.check_worktree(p, args.agent, _ask(args), _say):
-        return 1
+        return OWN_FAILURE
     containers.ensure_running(p, cfg, say=_logged_say(p, args.agent))
     containers.check_installed(p, args.agent)
     agent = agents.load(args.agent)

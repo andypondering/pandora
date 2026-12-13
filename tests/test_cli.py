@@ -352,7 +352,7 @@ def test_agent_command_ends_the_session_when_the_child_fails(
 
     monkeypatch.setattr("sys.stdin", Tty("y\n"))
     monkeypatch.setattr(docker, "run_child", boom)
-    assert main(["fake"]) == 1
+    assert main(["fake"]) == 125  # Pandora's own failure, as docker's
     assert calls[-1] == ("served", PROJECT)
     assert logged[-1] == ("fake", "session failed: cannot run docker")
 
@@ -406,6 +406,18 @@ def replaced(monkeypatch, no_tty) -> list[list[str]]:
 def test_passthrough_commands(replaced, logged, argv, expected):
     assert main(argv) == 0
     assert replaced == [expected]
+
+
+@pytest.mark.parametrize("argv", [["exec", "id"], ["cp", "a", ":b"], ["top"], ["ps"]])
+def test_passthrough_commands_fail_with_125_on_pandoras_own_error(
+    monkeypatch, capsys, argv
+):
+    def outside(cwd, worktree=False):
+        raise Error("not in a git repo")
+
+    monkeypatch.setattr(project, "locate", outside)
+    assert main(argv) == 125  # docker's code for its own failure: not the command's
+    assert capsys.readouterr().err == "pandora: not in a git repo\n"
 
 
 @pytest.mark.parametrize(
@@ -762,14 +774,14 @@ def test_agent_command_checks_the_worktree_first(agent_run, calls, worktree, no_
     assert main(["--force", "fake"]) == 0
     assert worktree.checks == ["fake"]
     worktree.answer = False
-    assert main(["fake"]) == 1  # no terminal: the question is refused
+    assert main(["fake"]) == 125  # no terminal: the question is refused
     assert len(agent_run) == 1
 
 
 def test_agent_command_stops_on_no(agent_run, calls, worktree, monkeypatch):
     worktree.answer = False
     monkeypatch.setattr(containers, "check_worktree", lambda p, c, ask, say: False)
-    assert main(["fake"]) == 1
+    assert main(["fake"]) == 125
     assert agent_run == [] and calls == []
 
 

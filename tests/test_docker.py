@@ -36,6 +36,12 @@ def fake_docker(tmp_path, monkeypatch, script: str) -> None:
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
 
 
+def test_replace_without_the_program_is_an_error(monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(Error, match="cannot run docker"):
+        docker.replace(["docker", "ps"])
+
+
 def test_image_id(tmp_path, monkeypatch):
     fake_docker(tmp_path, monkeypatch, 'echo "$*" > "$0.args"; echo sha256:abc')
     assert docker.image_id("pandora:1") == "sha256:abc"

@@ -54,7 +54,8 @@ the containers run, without rebuilding or checking for config changes:
 Then it `docker exec`s the agent as user `agent` in the clone, with its skip-permissions
 flag unless you turned that off ([agents.md](agents.md)), then its `args` from your config
 ([config.md](config.md#agent-settings)), then yours. Several sessions can run side by
-side. The agent's exit code is Pandora's.
+side. The agent's exit code is Pandora's; 125 when Pandora itself fails before or around
+it ([Output and errors](#output-and-errors)).
 
 While the agent runs, Pandora stays in the foreground as its parent and serves the agent's
 `origin`: the agent can `git fetch`, `git pull` and `git push` as in any clone
@@ -282,7 +283,8 @@ project's state dir (`~/.local/state/pandora/<project-key>/`), one line each, ti
 ## Docker pass-through
 
 `exec`, `cp`, `top` and `ps` are Docker's commands with the project's container filled in.
-Every other word goes to Docker as-is, and Docker's exit code is Pandora's.
+Every other word goes to Docker as-is, and Docker's exit code is Pandora's; 125 when
+Pandora itself fails first.
 
 ```sh
 pandora exec bash                    # a shell in the clone, as agent
@@ -307,7 +309,9 @@ pandora cp :/tmp/out.log .           # an absolute path, anywhere in the contain
 
 ## Output and errors
 
-- Errors print as `pandora: <message>` on stderr, exit code 1.
+- Errors print as `pandora: <message>` on stderr, exit code 1; 125 for the agent and
+  pass-through commands (`exec`, `cp`, `top`, `ps`), as Docker's own failures, so a script
+  tells them from the command's exit 1.
 - Progress goes to stderr, so `config`, `ls` and `ps` output stays clean on stdout.
 - Each image build prints `build <image>`, then streams `docker build`'s output to stderr:
   BuildKit's live view on a terminal, plain lines when piped. A failed build's error names

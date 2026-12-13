@@ -150,7 +150,10 @@ def replace(argv: list[str]) -> NoReturn:
     """Replace Pandora with a docker argv: the terminal, signals and exit code are docker's."""
     sys.stdout.flush()
     sys.stderr.flush()
-    os.execvp(argv[0], argv)
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as e:
+        raise Error(f"cannot run {argv[0]}: {e.strerror}") from e
 
 
 FORWARDED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
