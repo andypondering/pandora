@@ -34,6 +34,7 @@ LOCAL_FILE = Path(".pandora/config.local.toml")
 SYSTEM_DIR = Path("/etc/pandora")
 
 T = TypeVar("T")
+Owned = tuple[tuple[str | None, T], ...]  # entries, each owned by an agent or None
 Layer = Literal["system", "user", "project", "local"]
 
 # Every key: tables' subkeys, then plain top-level keys; an agent's table takes _AGENT_KEYS
@@ -91,6 +92,10 @@ class Config:
     log_dir: Path | None = (
         None  # None: not set in this file, which means Pandora's state dir
     )
+    # merge's file order of mounts and links, each owned by an agent or None (top-level);
+    # None: one file's, top-level then agents'
+    mount_order: Owned[str] | None = field(default=None, compare=False)
+    link_order: Owned[tuple[str, str]] | None = field(default=None, compare=False)
 
     def log_size(self) -> int | None:
         """The activity log's file size in bytes, the default if unset; None: unlimited."""
@@ -109,10 +114,13 @@ class Config:
         return replace(s, skip_permissions=s.skip_permissions is not False)
 
     def mounts_for(self, installed: Iterable[str]) -> tuple[str, ...]:
-        """The top-level mounts, then each installed agent's."""
-        return self.mounts + tuple(
-            m for a in installed for m in self.agent_settings(a).mounts
-        )
+        """In file order, each file's top-level mounts, then its installed agents'."""
+        return _owned_by(self.ordered_mounts(), installed)
+
+    def ordered_mounts(self) -> Owned[str]:
+        if self.mount_order is not None:
+            return self.mount_order
+        return _own(self.mounts, {a: s.mounts for a, s in self.agents_settings.items()})
 
     def allowlist_for(self, installed: Iterable[str]) -> tuple[str, ...]:
         """The top-level allowlist, then each installed agent's."""
@@ -121,10 +129,26 @@ class Config:
         )
 
     def links_for(self, installed: Iterable[str]) -> tuple[tuple[str, str], ...]:
-        """The top-level links, then each installed agent's: the last one wins."""
-        return self.links + tuple(
-            lk for a in installed for lk in self.agent_settings(a).links
-        )
+        """As mounts_for: for a link path given twice, the last one wins."""
+        return _owned_by(self.ordered_links(), installed)
+
+    def ordered_links(self) -> Owned[tuple[str, str]]:
+        if self.link_order is not None:
+            return self.link_order
+        return _own(self.links, {a: s.links for a, s in self.agents_settings.items()})
+
+
+def _own(top: tuple[T, ...], agents: Mapping[str, tuple[T, ...]]) -> Owned[T]:
+    """top's entries owned by None, then each agent's by it."""
+    return tuple((None, e) for e in top) + tuple(
+        (a, e) for a, entries in agents.items() for e in entries
+    )
+
+
+def _owned_by(entries: Owned[T], installed: Iterable[str]) -> tuple[T, ...]:
+    """The top-level entries and those of an installed agent, in order."""
+    agents = set(installed)
+    return tuple(e for owner, e in entries if owner is None or owner in agents)
 
 
 def config_dir(env: Mapping[str, str]) -> Path:
@@ -194,6 +218,8 @@ def merge(configs: Iterable[Config]) -> Config:
         log_max_size=_last(c.log_max_size for c in files),
         log_max_file=_last(c.log_max_file for c in files),
         log_dir=_last(c.log_dir for c in files),
+        mount_order=tuple(e for c in files for e in c.ordered_mounts()),
+        link_order=tuple(e for c in files for e in c.ordered_links()),
     )
 
 

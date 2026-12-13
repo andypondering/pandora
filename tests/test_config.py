@@ -524,6 +524,23 @@ def test_merge_in_order_user_project_local():
     )
 
 
+def test_merge_agent_lists_follow_their_file():
+    """Each file's top-level mounts and links, then its agents': a later file's top-level
+    link beats an earlier file's agent link for the same path."""
+    user = Config(
+        mounts=("u",),
+        links=(("/u", "/home/agent/a"),),
+        agents_settings={"fake": AgentSettings(
+            mounts=("u-fake",), links=(("/u-fake", "/home/agent/f"),),
+        )},
+    )  # fmt: skip
+    local = Config(mounts=("l",), links=(("/l", "/home/agent/f"),))
+    merged = merge([user, Config(), local])
+    assert merged.mounts_for(["fake"]) == ("u", "u-fake", "l")
+    assert merged.links_for(["fake"])[-1] == ("/l", "/home/agent/f")  # the last one wins
+    assert merged.mounts_for([]) == ("u", "l")
+
+
 def test_merge_settings_last_file_wins():
     """git.* and skip_permissions: the last file that sets one wins; args append."""
     user = Config(

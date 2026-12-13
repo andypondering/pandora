@@ -32,8 +32,8 @@ and lists from every file are combined ([Merging](#merging)):
 | `log.max_file` | int | `5` | last file wins |
 | `<agent>.skip_permissions` | bool | `true` | last file wins |
 | `<agent>.args` | list of strings | `[]` | appended |
-| `<agent>.mounts` | list of strings | `[]` | appended, after `mounts` |
-| `<agent>.links` | list of strings | `[]` | appended, after `links` |
+| `<agent>.mounts` | list of strings | `[]` | appended, after the same file's `mounts` |
+| `<agent>.links` | list of strings | `[]` | appended, after the same file's `links` |
 | `<agent>.firewall.allowlist` | list of strings | `[]` | unioned with `firewall.allowlist` |
 
 Types:
@@ -106,8 +106,8 @@ allowlist entry. Any user's files override it: it is not a policy the user can't
 - **`git.*`, `log.*`, `firewall.check_hostnames` and `<agent>.skip_permissions`**: the last
   file that sets one wins.
 - **`<agent>.args`, `<agent>.mounts`, `<agent>.links`** from every file apply, in file
-  order. An installed agent's `mounts` and `links` come after the top-level ones of every
-  file: for a link path in both, the agent's table wins, whichever file it is in.
+  order. Within a file, an installed agent's `mounts` and `links` come after the file's
+  top-level ones: a later file's link wins over an earlier file's, table or not.
 
 ## Keys
 
@@ -375,7 +375,7 @@ firewall.allowlist = ["example.com"]
 ```
 
 An agent's `mounts`, `links` and `firewall.allowlist` are merged into the top-level keys
-(after them) while the agent is installed in the project's image: a user config can hold
+(after the same file's) while the agent is installed in the project's image: a user config can hold
 every agent's files and domains without applying them where the agent isn't installed. One
 firewall serves the agent container, so an agent's allowlist opens its entries to every
 agent in it; `firewall.denylist` still takes entries out of it. An agent's table takes no
