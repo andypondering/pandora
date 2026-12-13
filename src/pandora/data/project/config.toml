@@ -1,18 +1,5 @@
-# Pandora container config, committed: what every teammate needs. It takes every key
-# config.local.toml does; personal ones (mounts, host env values, git identity) go there.
-
-# Other git repos the agent works on, cloned under /workspaces: "HOST_PATH[:DEST]"; a
-# relative HOST_PATH is from this repo. Default DEST: the path inside this repo, else the
-# dir name.
-# repos = ["frontend", "../backend"]
-
-# Environment variables for the agent container: KEY=value entries.
-# Recommendation: keep secrets out (this file is committed).
-# env = ["KEY=value"]
-
-# Domains, IP addresses and ranges the agent may reach, added to the other files' and the
-# agents' own. A domain covers its subdomains; an address or range may name a port
-# ("192.168.1.50:11434", "[fd00::1]:443").
+{header}
+# Domains, IP addresses and ranges the agent may reach, added to the agents' own.
 # Example: allow GitHub (git over HTTPS/SSH, the API, release and raw downloads):
 # firewall.allowlist = [
 #     "github.com",
@@ -20,10 +7,3 @@
 #     "raw.githubusercontent.com",
 # ]
 firewall.allowlist = []
-# Entries taken out of every allowlist (every file's, agents' own), final. A domain
-# covers its subdomains.
-# firewall.denylist = ["example.org"]
-# Web traffic (ports 80 and 443) to an allowlisted domain's addresses must name an
-# allowlisted domain: an address a CDN shares with other sites opens only those.
-# Default: true; false opens the address to every site on it.
-# firewall.check_hostnames = false

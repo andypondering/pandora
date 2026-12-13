@@ -1,6 +1,5 @@
 """Tests for agent definitions: the shipped ones load and hold what Pandora relies on."""
 
-import re
 
 import pytest
 
@@ -78,26 +77,6 @@ def test_shipped_definitions_are_well_formed(name):
     assert agents.install_script(name).read_text().startswith("#!/bin/bash")
 
 
-@pytest.mark.parametrize("name", agents.names())
-def test_shipped_config_sections_load_uncommented(tmp_path, name):
-    """A section's example lines (`# key = ...`, list entries `#     "x",`, a list's closing
-    `# ]`) load under the agent's header in the user config."""
-    snippet = agents.config_section(name)
-    if not snippet:
-        pytest.skip(f"{name} has no config-section.toml")  # optional
-    example = re.compile(r"# ([\w.-]+ = .*|    \".*|\])")
-    lines = [m[1] for m in map(example.fullmatch, snippet.splitlines()) if m]
-    assert lines, f"{name}'s config-section.toml has no example line"
-    lines = [f"[{name}]", *lines]
-    path = tmp_path / "config.toml"
-    path.write_text("\n".join(lines) + "\n")
-    config.load_file(path, {"HOME": "/h"}, tmp_path)
-
-
-def test_missing_config_section_is_empty():
-    assert agents.config_section("no-such-agent") == ""
-
-
 def test_unknown_agent_is_refused():
     with pytest.raises(Error, match="unknown agent 'nope'"):
         agents.load("nope")
@@ -156,20 +135,3 @@ def test_allowlist_skips_comments_and_blanks(tmp_path, monkeypatch):
     (d / "allowlist").write_text("# c\n\na.example.com  # trailing\nB.example.com\n")
     monkeypatch.setattr(agents, "_DIR", tmp_path)
     assert agents.load("x").allowlist == ("a.example.com", "b.example.com")
-
-
-@pytest.mark.parametrize("kind", ["user", "local"])
-def test_every_mounts_links_args_example_uncommented_together_loads(tmp_path, kind):
-    """Each agent's example sets its own keys, so uncommenting them all with the generic
-    ones sets no key twice."""
-    text = config.user_template() if kind == "user" else config.local_template()
-    example = re.compile(r"# ((\w+\.)?(mounts|links|args) = .*)")
-    lines = [m[1] if (m := example.fullmatch(ln)) else ln for ln in text.splitlines()]
-    path = tmp_path / "config.toml"
-    path.write_text("\n".join(lines) + "\n")
-    cfg = config.load_file(path, {"HOME": "/home/u"}, tmp_path)
-    names = agents.names()
-    assert len(cfg.mounts_for(names)) == 1 + len(
-        names
-    )  # the generic one, then each agent's
-    assert all(cfg.agent_settings(n).links for n in names)

@@ -12,8 +12,8 @@ start to finish, with its own examples:
 ## Enabling an agent
 
 Agents are installed at build time, in the project's committed `.pandora/Dockerfile`.
-`pandora init` writes one line per known agent, each commented. **The line is the switch**: uncommented, the agent is installed;
-commented, it isn't.
+`pandora init` writes one line per known agent, each commented. **The line is the switch**:
+uncommented, the agent is installed; commented, it isn't.
 
 ```dockerfile
 FROM pandora:1
@@ -70,8 +70,7 @@ It applies from the next agent run.
 
 Bring your own agent files: mount the folder that holds them, then link each file where the
 agent looks for it, or pass it with an agent flag, in the agent's own table. Each agent's
-page has a full example; the config files `pandora init` writes hold it, commented out under
-the agent's header. For claude:
+page has a full example. For claude:
 
 ```toml
 [claude]
@@ -145,6 +144,5 @@ Definitions are data, in `src/pandora/data/agents/<name>/`:
 | `agent.toml` | `command`, `skip_permissions` (the args that skip its prompts), `[skip_permissions_after]` (subcommand -> its own skip args, for an agent that refuses them before a subcommand), `[env]`, `[volumes]` (name -> path in the container) |
 | `install.sh` | run as root at image build with the version: `install.sh <version\|latest>`; installs any distro packages it needs itself, and removes the ones needed only at build |
 | `allowlist` | runtime domains, one per line; read on the host, never in the image |
-| `config-section.toml` | optional: the commented keys of the agent's table, which `init` puts under its `[name]` header in the generated config files |
 
 Adding an agent to Pandora means adding such a directory; the CLI needs no change.

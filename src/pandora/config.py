@@ -546,38 +546,28 @@ def _expand(value: str, env: Mapping[str, str], what: str) -> str:
     return expanded
 
 
-def user_template() -> str:
-    """The user config `init` writes when missing: the log dir set, the rest commented."""
+def user_template(env: Mapping[str, str]) -> str:
+    """The user config `init` writes when missing: the header and the log dir."""
     # written out, so the user sees the path and a later state home leaves it where it is
     log_dir = f"log.dir = {json.dumps(str(state_home()), ensure_ascii=False)}"  # a TOML string
-    return _template("user.toml").format(body=_user_body(log_dir))
-
-
-def local_template() -> str:
-    """The `.pandora/config.local.toml` `init` writes: every key commented out."""
-    return _template("local.toml").format(
-        body=_user_body('# log.dir = "~/logs/pandora"')
+    system, user = (d / "config.toml" for d in (system_config_dir(env), config_dir(env)))
+    return _data("user", "user.toml").format(
+        header=_header(str(system), str(user)), log_dir=log_dir
     )
-
-
-def _user_body(log_dir: str) -> str:
-    """The keys the user and local files share, commented, with each agent's snippets;
-    log_dir is the file's log.dir line."""
-    # headers uncommented: uncommenting a key under one is enough; an empty table is no-op
-    sections = "".join(
-        f"\n[{a}]\n{agents.config_section(a)}" for a in KNOWN_AGENTS
-    )
-    body = _template("body.toml").format(
-        agent_sections=sections,
-        log_dir=log_dir,
-    )
-    return body.rstrip("\n")  # the including template ends the file
-
-
-def _template(name: str) -> str:
-    return (files("pandora") / "data" / "user" / name).read_text()
 
 
 def project_template() -> str:
-    """The `.pandora/config.toml` `init` writes: allows nothing, a GitHub example commented out."""
-    return (files("pandora") / "data" / "project" / "config.toml").read_text()
+    """The `.pandora/config.toml` `init` writes: the header, allows nothing, a GitHub
+    example commented out."""
+    # committed: the default paths, not this host's
+    header = _header(str(SYSTEM_DIR / "config.toml"), "~/.config/pandora/config.toml")
+    return _data("project", "config.toml").format(header=header)
+
+
+def _header(system: str, user: str) -> str:
+    """The files' opening comment, naming the four files."""
+    return _data("user", "header.toml").format(system=system, user=user)
+
+
+def _data(*parts: str) -> str:
+    return files("pandora").joinpath("data", *parts).read_text()

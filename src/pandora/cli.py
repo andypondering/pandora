@@ -250,13 +250,12 @@ def init_files(root: Path, env: Mapping[str, str], say: Callable[[str], None]) -
     """Write each missing config file; says what it wrote and skipped."""
     user = config.config_dir(env) / "config.toml"
     if not user.exists():
-        _write(user, config.user_template())
+        _write(user, config.user_template(env))
         say(f"wrote your Pandora user config {user}")
     pandora = root / ".pandora"
     for name, text in (
         ("Dockerfile", images.project_dockerfile(images.DEFAULT_TAG, ())),
         ("config.toml", config.project_template()),
-        ("config.local.toml", config.local_template()),
         (".gitignore", f"{config.LOCAL_FILE.name}\n"),
     ):
         path = pandora / name

@@ -29,17 +29,6 @@ MAIN = Path("/repo")  # the dir relative paths resolve from
 def fake_agent(monkeypatch):
     """A test-only agent, so agent keys are tested without real agent definitions."""
     monkeypatch.setattr(config, "KNOWN_AGENTS", ("fake",))
-    monkeypatch.setattr(config.agents, "config_section", lambda n: SECTION)
-
-
-SECTION = (  # the fake agent's config-section.toml: its keys, under its [fake] header
-    "# skip_permissions = false  # fake's own note\n"
-    "# fake: your fake files\n"
-    '# mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]\n'
-    '# links = ["/mnt/fake/rc:~/.fakerc"]\n'
-    '# args = ["--settings", "/mnt/fake/settings.json"]\n'
-    '# firewall.allowlist = ["fake.example"]  # fake: its provider\n'
-)
 
 
 def write(tmp_path: Path, text: str) -> Path:
@@ -755,7 +744,42 @@ def test_gitconfig_empty_identity_refused(tmp_path, repo):
         write_gitconfig(tmp_path / "gitconfig", repo, Config())
 
 
-# The project config template `init` writes
+# The files `init` writes
+
+
+def header(system: str, user: str) -> str:
+    return f"""# Pandora configuration. Keys and examples: docs/config.md in Pandora's repo
+#
+# Pandora reads four files, in this order:
+#   {system}
+#   {user}
+#   <repo>/.pandora/config.toml
+#   <repo>/.pandora/config.local.toml
+# A setting in a later file wins; lists from every file are combined.
+"""
+
+
+def test_user_template_names_the_resolved_files(monkeypatch):
+    env = {**ENV, "PANDORA_SYSTEM_CONFIG_DIR": "/s", "PANDORA_CONFIG_DIR": "/u"}
+    text = config.user_template(env)
+    assert text.startswith(header("/s/config.toml", "/u/config.toml") + "\n")
+
+
+def test_user_template_loads_with_the_log_dir_written_out(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / 'st "q"'))  # quoted as TOML
+    text = config.user_template(ENV)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "moved"))
+    c = load_text(tmp_path, text)
+    assert c == Config(log_dir=tmp_path / 'st "q"' / "pandora")  # frozen at init
+    assert c.log_dir_for("k") == tmp_path / 'st "q"' / "pandora" / "k"
+
+
+def test_project_template_names_the_default_files():
+    """Committed: the default paths, not this host's."""
+    text = config.project_template()
+    assert text.startswith(
+        header("/etc/pandora/config.toml", "~/.config/pandora/config.toml") + "\n"
+    )
 
 
 def load_project(tmp_path: Path, text: str) -> Config:
@@ -779,136 +803,6 @@ def test_project_template_github_example(tmp_path):
         "objects.githubusercontent.com",
         "raw.githubusercontent.com",
     )
-
-
-def test_project_template_env_example(tmp_path):
-    text = config.project_template().replace(
-        '# env = ["KEY=value"]', 'env = ["KEY=value"]'
-    )
-    assert load_project(tmp_path, text).env == ("KEY=value",)
-
-
-# The user and local templates `init` writes
-
-
-def test_project_template_check_hostnames_example(tmp_path):
-    text = uncomment(config.project_template(), "firewall.check_hostnames = false")
-    assert load_project(tmp_path, text).check_hostnames is False
-
-
-def uncomment(text: str, line: str) -> str:
-    assert f"# {line}\n" in text
-    return text.replace(f"# {line}\n", f"{line}\n")
-
-
-def test_user_template_loads_as_defaults_with_the_log_dir_written_out(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / 'st "q"'))  # quoted as TOML
-    text = config.user_template()
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "moved"))
-    c = load_text(tmp_path, text)
-    assert c == Config(log_dir=tmp_path / 'st "q"' / "pandora")  # frozen at init
-    assert c.log_dir_for("k") == tmp_path / 'st "q"' / "pandora" / "k"
-
-
-def test_local_template_comments_the_log_dir_out():
-    assert '\n# log.dir = "~/logs/pandora"\n' in config.local_template()
-
-
-@pytest.mark.parametrize("kind", ["user", "local"])
-def test_template_log_examples_are_the_defaults(tmp_path, kind):
-    text = config.user_template() if kind == "user" else config.local_template()
-    for line in ('log.max_size = "20m"', "log.max_file = 5"):
-        text = uncomment(text, line)
-    c = load_text(tmp_path, text)
-    assert (c.log_size(), c.log_files()) == (Config().log_size(), Config().log_files())
-
-
-def test_user_template_has_no_init_key():
-    assert "init." not in config.user_template()
-
-
-def test_local_template_loads_as_empty(tmp_path):
-    assert load_text(tmp_path, config.local_template()) == Config()
-
-
-@pytest.mark.parametrize("kind", ["user", "local"])
-def test_user_template_examples_load(tmp_path, kind):
-    text = config.user_template() if kind == "user" else config.local_template()
-    for line in (
-        'mounts = ["type=bind,src=~/x,dst=/opt/x,readonly"]',
-        'env = ["KEY=value", "KEY"]',
-        'env_file = ["~/.config/pandora/agent.env"]',
-        'links = ["/opt/x/settings.json:~/.config/x/settings.json"]',
-        "skip_permissions = false  # fake's own note",
-    ):
-        text = uncomment(text, line)
-    cfg = load_text(tmp_path, text)
-    assert cfg.mounts == ("type=bind,src=/home/u/x,dst=/opt/x,readonly",)
-    assert cfg.env == ("KEY=value", "KEY")
-    assert cfg.env_file == (Path("/home/u/.config/pandora/agent.env"),)
-    assert cfg.links == (
-        ("/opt/x/settings.json", "/home/agent/.config/x/settings.json"),
-    )
-    assert cfg.agent_settings("fake") == AgentSettings(skip_permissions=False)
-
-
-@pytest.mark.parametrize("kind", ["user", "local"])
-def test_user_template_agent_files_example_loads(tmp_path, kind):
-    """An agent's mounts + links + args example, uncommented with the generic ones and the
-    agent's section: each key is set once, so any combination loads."""
-    text = config.user_template() if kind == "user" else config.local_template()
-    for line in (
-        'mounts = ["type=bind,src=~/x,dst=/opt/x,readonly"]',
-        'links = ["/opt/x/settings.json:~/.config/x/settings.json"]',
-        'mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]',
-        'links = ["/mnt/fake/rc:~/.fakerc"]',
-        'args = ["--settings", "/mnt/fake/settings.json"]',
-        "skip_permissions = false  # fake's own note",
-    ):
-        text = uncomment(text, line)
-    cfg = load_text(tmp_path, text)
-    assert cfg.mounts_for(["fake"]) == (
-        "type=bind,src=/home/u/x,dst=/opt/x,readonly",
-        "type=bind,src=/path/to/fake,dst=/mnt/fake,readonly",
-    )
-    assert cfg.links_for(["fake"]) == (
-        ("/opt/x/settings.json", "/home/agent/.config/x/settings.json"),
-        ("/mnt/fake/rc", "/home/agent/.fakerc"),
-    )
-    assert cfg.agent_settings("fake").args == ("--settings", "/mnt/fake/settings.json")
-
-
-@pytest.mark.parametrize("kind", ["user", "local"])
-def test_user_template_firewall_and_git_examples_load(tmp_path, kind):
-    text = config.user_template() if kind == "user" else config.local_template()
-    for line in ("firewall.allowlist = [", '    "example.com",', "]",
-                 'git.name = "Your Name (agent)"', 'git.email = "you@example.com"'):  # fmt: skip
-        text = uncomment(text, line)
-    text = uncomment(text, "firewall.check_hostnames = false")
-    cfg = load_text(tmp_path, text)
-    assert cfg.allowlist == ("example.com",)
-    assert cfg.check_hostnames is False
-    assert (cfg.git_name, cfg.git_email) == ("Your Name (agent)", "you@example.com")
-
-
-def test_user_template_agent_allowlist_example_loads_with_the_top_level_one(tmp_path):
-    text = config.local_template()
-    for line in ("firewall.allowlist = [", '    "example.com",', "]",
-                 'firewall.allowlist = ["fake.example"]  # fake: its provider'):  # fmt: skip
-        text = uncomment(text, line)
-    cfg = load_text(tmp_path, text)
-    assert cfg.allowlist_for([]) == ("example.com",)
-    assert cfg.allowlist_for(["fake"]) == ("example.com", "fake.example")
-
-
-@pytest.mark.parametrize("template", ["user_template", "local_template"])
-def test_user_templates_paste_agent_sections(template):
-    text = getattr(config, template)()
-    # the header stays uncommented, after every top-level key: uncommenting a key is enough
-    assert text.endswith("\n[fake]\n" + SECTION)
-    assert text.index("# git.email") < text.index("\n[fake]\n")
 
 
 def test_an_empty_agent_table_sets_nothing(tmp_path):

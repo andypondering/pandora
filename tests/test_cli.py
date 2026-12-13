@@ -498,19 +498,19 @@ def test_init_writes_every_file(fresh):
     main, env = fresh
     user = Path(env["PANDORA_CONFIG_DIR"]) / "config.toml"
     said = run_init(main, env)
-    assert user.read_text() == config.user_template()
+    assert user.read_text() == config.user_template(env)
     pandora = main / ".pandora"
     dockerfile = (pandora / "Dockerfile").read_text()
     assert dockerfile.startswith(f"FROM {images.DEFAULT_TAG}\n")
     assert "\nRUN " not in dockerfile  # every agent line commented
     assert (pandora / "config.toml").read_text() == config.project_template()
-    assert (pandora / "config.local.toml").read_text() == config.local_template()
+    assert not (pandora / "config.local.toml").exists()  # yours to create
     assert (pandora / ".gitignore").read_text() == "config.local.toml\n"
     assert said == [
         f"wrote your Pandora user config {user}",
         f"wrote {pandora / 'Dockerfile'} (uncomment an agent's line, then pandora up)",
         *(f"wrote {pandora / n}"
-          for n in ("config.toml", "config.local.toml", ".gitignore")),
+          for n in ("config.toml", ".gitignore")),
     ]  # fmt: skip
 
 

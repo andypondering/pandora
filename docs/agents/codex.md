@@ -88,8 +88,7 @@ Keep your files in a folder on your host:
 ```
 
 In your user config (every project) or the project's local file, in the `[codex]`
-table; the config files `pandora init` writes hold this example, commented out under
-`[codex]`: uncomment it and replace `/path/to/codex`.
+table; replace `/path/to/codex`.
 
 ```toml
 [codex]

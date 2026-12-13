@@ -75,8 +75,7 @@ Keep your files in a folder on your host:
 ```
 
 In your user config (every project) or the project's local file, in the `[claude]`
-table; the config files `pandora init` writes hold this example, commented out under
-`[claude]`: uncomment it and replace `/path/to/claude`.
+table; replace `/path/to/claude`.
 
 ```toml
 [claude]

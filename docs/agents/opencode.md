@@ -29,8 +29,7 @@ install picks the glibc or musl build to match the image.
 
 Pandora allows no model provider, opencode's own included: allow your provider's domains
 in the `[opencode]` table of your user config or the project's local file. They join the
-allowlist while opencode is installed in the project's image. The config files
-`pandora init` writes list these, commented out, in `[opencode]`'s `firewall.allowlist`:
+allowlist while opencode is installed in the project's image:
 
 | Provider | Allow |
 |---|---|
@@ -116,8 +115,7 @@ Keep your files in a folder on your host:
 ```
 
 In your user config (every project) or the project's local file, in the `[opencode]`
-table; the config files `pandora init` writes hold this example, commented out under
-`[opencode]`: uncomment it and replace `/path/to/opencode`.
+table; replace `/path/to/opencode`.
 
 ```toml
 [opencode]

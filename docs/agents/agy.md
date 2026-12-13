@@ -64,8 +64,7 @@ Keep your files in a folder on your host:
 ```
 
 In your user config (every project) or the project's local file, in the `[agy]` table;
-the config files `pandora init` writes hold this example, commented out under `[agy]`:
-uncomment it and replace `/path/to/agy`.
+replace `/path/to/agy`.
 
 ```toml
 [agy]

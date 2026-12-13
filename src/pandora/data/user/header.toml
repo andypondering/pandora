@@ -1,0 +1,8 @@
+# Pandora configuration. Keys and examples: docs/config.md in Pandora's repo
+#
+# Pandora reads four files, in this order:
+#   {system}
+#   {user}
+#   <repo>/.pandora/config.toml
+#   <repo>/.pandora/config.local.toml
+# A setting in a later file wins; lists from every file are combined.

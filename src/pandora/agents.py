@@ -1,8 +1,6 @@
 """Agent definitions: package data in `data/agents/<name>/`.
 
-Each holds `agent.toml`, its runtime `allowlist` and its `install.sh`;
-optionally `config-section.toml`, the commented keys `init` pastes under its `[<name>]`
-header in the config templates.
+Each holds `agent.toml`, its runtime `allowlist` and its `install.sh`.
 """
 
 import tomllib
@@ -62,12 +60,6 @@ def install_script(name: str) -> Path:
     """Run as root at image build by `pandora-install-agent`, with the line's version
     (empty for a bare name)."""
     return _DIR / name / "install.sh"
-
-
-def config_section(name: str) -> str:
-    """The agent's commented `config-section.toml` for the config templates; "" when absent."""
-    path = _DIR / name / "config-section.toml"
-    return path.read_text() if path.is_file() else ""
 
 
 def _skip_args(value: Any) -> tuple[str, ...]:

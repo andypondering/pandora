@@ -9,9 +9,11 @@ Four TOML files, merged in this order; each takes every key:
 | project: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) |
 | local: `.pandora/config.local.toml`, gitignored | you, for this project |
 
-`pandora init` writes the ones that are missing, with every key shown as a comment, plus
-`.pandora/Dockerfile` and `.pandora/.gitignore`. A teammate who clones the repo runs
-`pandora init` to get their own local file.
+`pandora init` writes, when missing: the user config (a header naming the four files, and
+`log.dir`), the project config (the header and an empty `firewall.allowlist` with a GitHub
+example), `.pandora/Dockerfile`, and `.pandora/.gitignore`, which lists the local file.
+It writes no system or local file: create them when you need them. Every key is on this
+page; the generated files don't repeat them.
 
 - The system config's dir is `$PANDORA_SYSTEM_CONFIG_DIR`, else `/etc/pandora`.
 - The user config's dir is `$PANDORA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/pandora`, else
@@ -26,9 +28,8 @@ Four TOML files, merged in this order; each takes every key:
 - Unknown keys are refused, naming the file.
 - Top-level keys are written in full, as TOML dotted keys: `firewall.allowlist = [...]`.
   Each agent's settings go in its own table, `[claude]`, after them: a key below a header
-  belongs to that table. The files `pandora init` writes end with every agent's header,
-  uncommented, its keys commented out under it. One file can't use both `[claude]` and
-  `claude.args = ...`.
+  belongs to that table, so keep agent tables at the end of a file. One file can't use
+  both `[claude]` and `claude.args = ...`.
 
 ## Try a config change in a worktree
 

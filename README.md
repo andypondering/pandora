@@ -47,8 +47,8 @@ In your repo (it needs at least one commit):
 pandora init
 ```
 
-This writes `.pandora/` (a Dockerfile, the project's `config.toml`, your gitignored
-`config.local.toml`) and, if missing, your user config `~/.config/pandora/config.toml`.
+This writes `.pandora/` (a Dockerfile, the project's `config.toml`, a `.gitignore` for your
+own `config.local.toml`) and, if missing, your user config `~/.config/pandora/config.toml`.
 
 Enable an agent in `.pandora/Dockerfile` by uncommenting its line:
 
