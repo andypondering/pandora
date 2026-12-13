@@ -31,15 +31,36 @@ any model provider) and qwen (Alibaba's Qwen Code). Runs on Linux with rootful D
 ## Installation
 
 ```sh
-git clone https://github.com/andypondering/pandora.git
-cd pandora
-ln -s "$PWD/pandora" ~/.local/bin/pandora
-ln -s "$PWD/git-remote-pandora" ~/.local/bin/git-remote-pandora
+curl -fsSL https://github.com/andypondering/pandora/releases/latest/download/install.sh | sh
 ```
 
-Both must be on your `PATH`: `git-remote-pandora` is the git remote helper that moves
-commits between your repo and the agent's clone. Pandora has no dependencies beyond the
-Python standard library.
+The script installs the latest release to `~/.local/share/pandora/<version>` and links
+`pandora` and `git-remote-pandora` into `~/.local/bin` (`XDG_DATA_HOME` and `XDG_BIN_HOME`
+move them). Both must be on your `PATH`: `git-remote-pandora` is the git remote helper that
+moves commits between your repo and the agent's clone. The script doesn't edit your shell
+profile; if `~/.local/bin` is not on your `PATH`, it prints the line to add.
+
+- It needs `curl`, `sha256sum` and Python >= 3.11. Pandora has no dependencies beyond the
+  Python standard library.
+- It checks the download against the release's `SHA256SUMS`.
+- Pandora runs with the `python3` that was on your `PATH` at install time: run the script
+  again to switch.
+- Run it again to upgrade; it keeps one version. `sh -s -- --version 0.1.0` instead of `sh`
+  installs a given release.
+- It refuses to replace a `pandora` or `git-remote-pandora` it didn't install: remove that
+  file first.
+- To uninstall: `rm ~/.local/bin/pandora ~/.local/bin/git-remote-pandora` and
+  `rm -r ~/.local/share/pandora`.
+
+To read and check the script before running it:
+
+```sh
+curl -fsSLO https://github.com/andypondering/pandora/releases/latest/download/install.sh
+curl -fsSLO https://github.com/andypondering/pandora/releases/latest/download/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+# or: gh attestation verify install.sh -R andypondering/pandora
+sh install.sh
+```
 
 Or install Pandora from PyPI as a Python tool, which puts both commands in `~/.local/bin`:
 
@@ -49,6 +70,15 @@ uv tool install pandora-agentbox   # or: pipx install pandora-agentbox
 
 A tool install is a copy: after a release, upgrade it with `uv tool upgrade pandora-agentbox`
 or `pipx upgrade pandora-agentbox`.
+
+Or run Pandora from a checkout:
+
+```sh
+git clone https://github.com/andypondering/pandora.git
+cd pandora
+ln -s "$PWD/pandora" ~/.local/bin/pandora
+ln -s "$PWD/git-remote-pandora" ~/.local/bin/git-remote-pandora
+```
 
 ## Quick start
 
@@ -279,6 +309,7 @@ Layout:
 | Path | Holds |
 |---|---|
 | `pandora`, `git-remote-pandora` | sh wrappers that run the Python package from the checkout |
+| `install.sh` | the release installer ([Installation](#installation)), a release asset |
 | `src/pandora/cli.py` | argument parsing, dispatch |
 | `src/pandora/project.py` | the project: main worktree, key, names, state dir |
 | `src/pandora/config.py` | config files: load, validate, merge; templates |

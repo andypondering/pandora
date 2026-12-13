@@ -57,12 +57,15 @@ jobs:
           echo "compatible=$compatible" >> "$GITHUB_OUTPUT"
       - run: uv build
       - name: Create checksums
-        run: sha256sum dist/*.whl dist/*.tar.gz > SHA256SUMS
+        run: | # bare names: `sha256sum -c` next to the downloaded release assets
+          (cd dist && sha256sum *.whl *.tar.gz) > SHA256SUMS
+          sha256sum install.sh >> SHA256SUMS
       - uses: actions/attest@v4
         with:
           subject-path: |
             dist/*.whl
             dist/*.tar.gz
+            install.sh
       - uses: actions/upload-artifact@v4
         with:
           name: distributions
@@ -155,7 +158,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist/* checksums/SHA256SUMS --clobber
+            gh release upload "$RELEASE_TAG" dist/* checksums/SHA256SUMS install.sh --clobber
           else
-            gh release create "$RELEASE_TAG" dist/* checksums/SHA256SUMS --generate-notes --verify-tag
+            gh release create "$RELEASE_TAG" dist/* checksums/SHA256SUMS install.sh --generate-notes --verify-tag
           fi
