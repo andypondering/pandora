@@ -256,6 +256,27 @@ def test_published_fetches_into_pandora_refs(project, tmp_path):
     assert not (host / ".git" / "FETCH_HEAD").exists()
 
 
+def test_published_refuses_malformed_objects(project, tmp_path):
+    host = project.main_worktree
+    pushed = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", str(host), str(pushed))
+    tree = git(pushed, "rev-parse", "HEAD^{tree}").stdout.strip()
+    bad = f"tree {tree}\nauthor A a.at.a 0 +0000\ncommitter A <a@a> 0 +0000\n\nbad\n"
+    commit = subprocess.run(
+        ["git", "hash-object", "-t", "commit", "-w", "--literally", "--stdin"],
+        cwd=pushed, input=bad, check=True, capture_output=True, text=True,
+    ).stdout.strip()  # fmt: skip
+    git(pushed, "update-ref", "refs/heads/main", commit)
+    git(host, "remote", "add", "pandora", str(pushed))
+    git(host, "config", "remote.pandora.fetch", "+refs/heads/*:refs/remotes/pandora/*")
+    with session.serving(project) as sock:
+        with connect(sock) as c:
+            c.sendall(b"published proj\n")
+        failed = "agent push [proj]: fetch failed: "
+        assert wait_for(lambda: any(m.startswith(failed) for m in logged(project)))
+    assert git(host, "cat-file", "-e", commit, check=False).returncode != 0
+
+
 def logged(project: Project) -> list[str]:
     """The activity log's messages, timestamps cut."""
     return [ln[20:] for ln in activity.read(activity.log_dir(project))]

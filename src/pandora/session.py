@@ -207,7 +207,8 @@ class _Server:
 
     def fetch_published(self, repo: Repo) -> None:
         # --no-write-fetch-head: a `git pull` of the user's may be reading it
-        argv = [*HOST_GIT, "-C", str(repo.host)]
+        # fsck: objects crafted against git's parsers never enter the user's object store
+        argv = [*HOST_GIT, "-C", str(repo.host), "-c", "transfer.fsckObjects=true"]
         # not -q: hides it
         argv += ["fetch", "--porcelain", "--no-write-fetch-head", repo.remote]
         event = f"agent push [{repo.dest}]"
