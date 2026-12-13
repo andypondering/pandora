@@ -22,7 +22,6 @@ from pandora.project import Project
 BASE_IDS = (1000, 1000)  # agent's UID/GID in the base images
 
 
-
 def compatible_version(release: str) -> str:
     """The SemVer-compatible part of release, as Cargo's caret: `0.Y` in 0.x, else `X`."""
     major, minor = release.split(".")[:2]
@@ -181,13 +180,7 @@ def build_project(project: Project, *, no_cache: bool = False) -> str:
 def firewall_build_argv(*, pull: bool = True) -> list[str]:
     """`docker build` of the firewall image from its dir; pull for Debian's updates."""
     context = data_dir() / "images" / "firewall"
-    return [
-        *BUILD,
-        *(["--pull"] if pull else []),
-        "-t",
-        FIREWALL_TAG,
-        str(context),
-    ]
+    return [*BUILD, *(["--pull"] if pull else []), "-t", FIREWALL_TAG, str(context)]
 
 
 def build_firewall(*, pull: bool = True) -> str:

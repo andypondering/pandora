@@ -11,8 +11,8 @@ Ref behaviour: agent cloning host machine repo ~= human cloning remote repo.
 import json
 import shutil
 import subprocess
-from pathlib import Path
 from collections.abc import Callable
+from pathlib import Path
 
 from pandora import HOST_GIT, Error, docker, images
 from pandora.project import Project, Repo, project_key, state_home
@@ -204,9 +204,7 @@ def seed(project: Project, repo: Repo) -> None:
     """Fill repo's new, empty clone: init, push the host's branches and tags, check out the
     HEAD of the primary's config root, or of another repo's main worktree."""
     root = project.config_root if repo.host == project.main_worktree else repo.host
-    head = host_git(
-        root, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False
-    )
+    head = host_git(root, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False)
     if not head:
         raise Error(f"{root} has no commits; commit first, then start pandora")
     branch = host_git(root, "symbolic-ref", "-q", "--short", "HEAD", check=False)
@@ -251,16 +249,8 @@ def ensure_outbox(project: Project, dest: str) -> None:
 def exec_argv(project: Project, service: str, dest: str) -> list[str]:
     """Run service on the clone at dest in the running agent container."""
     _check_service(service)
-    return [
-        "docker",
-        "exec",
-        "-i",
-        "-u",
-        "agent",
-        project.container,
-        service,
-        f"{WORKSPACES}/{dest}",
-    ]
+    return ["docker", "exec", "-i", "-u", "agent", project.container, service,
+            f"{WORKSPACES}/{dest}"]  # fmt: skip
 
 
 def run_argv(project: Project, service: str, dest: str) -> list[str]:
@@ -273,7 +263,7 @@ def run_argv(project: Project, service: str, dest: str) -> list[str]:
         "--security-opt", "no-new-privileges",
         "-u", "agent",
         "--entrypoint", service,
-        "-v", f"{project.volume}:/workspaces",
+        "-v", f"{project.volume}:{WORKSPACES}",
         images.run_image(project), f"{WORKSPACES}/{dest}",
     ]  # fmt: skip
 
@@ -288,13 +278,8 @@ def _check_service(service: str) -> None:
 def host_git(cwd: Path, *args: str, check: bool = True) -> str:
     """Run host git in cwd; stdout, or "" on failure when not check."""
     r = subprocess.run(
-        [*HOST_GIT, "-C", str(cwd), *args],
-        check=False,
-        capture_output=True,
-        text=True,
+        [*HOST_GIT, "-C", str(cwd), *args], check=False, capture_output=True, text=True
     )
     if r.returncode and check:
-        raise Error(
-            f"git {' '.join(args)} failed in {cwd}: {r.stderr.strip()}"
-        )
+        raise Error(f"git {' '.join(args)} failed in {cwd}: {r.stderr.strip()}")
     return r.stdout.strip() if not r.returncode else ""

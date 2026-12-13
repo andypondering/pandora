@@ -56,6 +56,8 @@ def key_names() -> set[str]:
         | {f"{t}.{k}" for t, keys in _TABLES.items() for k in keys}
         | {f"<agent>.{k}" for k in agent}
     )
+
+
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
@@ -91,9 +93,8 @@ class Config:
     git_email: str | None = None
     log_max_size: str | None = None  # None: not set in this file; "-1": unlimited
     log_max_file: int | None = None
-    log_dir: Path | None = (
-        None  # None: not set in this file, which means Pandora's state dir
-    )
+    # None: not set in this file, which means Pandora's state dir
+    log_dir: Path | None = None
     # merge's file order of mounts and links, each owned by an agent or None (top-level);
     # None: one file's, top-level then agents'
     mount_order: Owned[str] | None = field(default=None, compare=False)
@@ -258,9 +259,8 @@ def write_gitconfig(path: Path, main_worktree: Path, cfg: Config) -> None:
     name = cfg.git_name or _host_git_config(main_worktree, "user.name", "name")
     email = cfg.git_email or _host_git_config(main_worktree, "user.email", "email")
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(
-        path.name + ".tmp"
-    )  # a failed git call leaves the old gitconfig
+    # a failed git call leaves the old gitconfig
+    tmp = path.with_name(path.name + ".tmp")
     tmp.unlink(missing_ok=True)
     # git quotes ; # " \ in values, unlike a hand-written file
     for key, value in (("user.name", name), ("user.email", email)):
@@ -277,10 +277,8 @@ def _host_git_config(main_worktree: Path, key: str, override: str) -> str:
     """key as host git resolves it in main_worktree (repo config, includeIf, global)."""
     r = subprocess.run(
         [*HOST_GIT, "-C", str(main_worktree), "config", key],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+        check=False, capture_output=True, text=True,
+    )  # fmt: skip
     value = r.stdout.strip()
     if r.returncode or not value:  # an empty value fails later, at commit
         raise Error(
@@ -563,9 +561,8 @@ def _agent_settings(
 
 def _mount(spec: str, path: Callable[[str, str], Path]) -> str:
     """spec with a bind's source made a path; the rest is Docker's to check."""
-    fields = next(
-        csv.reader([spec])
-    )  # Docker's --mount is CSV, as encoding/csv reads it
+    # Docker's --mount is CSV, as encoding/csv reads it
+    fields = next(csv.reader([spec]))
     pairs = [f.partition("=") for f in fields]
     if not any(k.lower() == "type" and v.lower() == "bind" for k, _, v in pairs):
         return spec

@@ -257,19 +257,13 @@ def _rename_dirs(old: Project, new: Project, cfg: Config) -> None:
 def _repoint(old: Project, b: Repo, new: Project, a: Repo) -> None:
     """b's host remote, when it still reaches old, renamed to a's and pointed at new."""
     url = f"{clone.REMOTE}::{clone.address(old, b)}"
-    if (
-        clone.host_git(a.host, "config", "--get", f"remote.{b.remote}.url", check=False)
-        != url
-    ):
+    key = f"remote.{b.remote}.url"
+    if clone.host_git(a.host, "config", "--get", key, check=False) != url:
         return  # removed or changed by the user: up adds or refuses it
     if a.remote != b.remote:
         clone.host_git(a.host, "remote", "rename", b.remote, a.remote)
-    clone.host_git(
-        a.host,
-        "config",
-        f"remote.{a.remote}.url",
-        f"{clone.REMOTE}::{clone.address(new, a)}",
-    )
+    new_url = f"{clone.REMOTE}::{clone.address(new, a)}"
+    clone.host_git(a.host, "config", f"remote.{a.remote}.url", new_url)
 
 
 def _remind(was: str, now: str, say: Callable[[str], None]) -> None:
