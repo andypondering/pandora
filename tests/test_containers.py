@@ -1,6 +1,7 @@
 """The agent container's docker arguments: create (with its config-hash label) and exec."""
 
 import hashlib
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -384,3 +385,44 @@ def test_create_argvs_label_the_worktree_only_with_w():
     plain = containers.agent_create_argv(p, "img", "sha256:1", [], Config())
     assert not any(a.startswith(docker.WORKTREE_LABEL) for a in plain)
     assert hash_of(plain) != hash_of(agent)
+
+
+# the nested_containers seccomp profile
+
+NESTED_SYSCALLS = {
+    "unshare", "clone", "setns", "mount", "umount", "umount2", "pivot_root", "chroot",
+    "mount_setattr", "move_mount", "open_tree", "fsopen", "fsconfig", "fsmount", "fspick",
+    "sethostname", "setdomainname",
+}  # fmt: skip
+
+
+def _profile() -> dict:
+    path = Path(__file__).parents[1] / "src/pandora/data/seccomp/nested.json"
+    return json.loads(path.read_text())
+
+
+def _unconditional_allows() -> set[str]:
+    """The syscalls the shipped profile allows whatever the container's caps or args."""
+    profile = _profile()
+    assert profile["defaultAction"] == "SCMP_ACT_ERRNO"
+    return {
+        n
+        for r in profile["syscalls"]
+        if r["action"] == "SCMP_ACT_ALLOW" and not r.get("includes") and not r.get("args")
+        for n in r["names"]
+    }
+
+
+def test_nested_profile_adds_the_nested_rule():
+    rule = _profile()["syscalls"][-1]
+    assert rule == {"names": rule["names"], "action": "SCMP_ACT_ALLOW"}
+    assert sorted(rule["names"]) == sorted(NESTED_SYSCALLS)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["io_uring_setup", "io_uring_enter", "io_uring_register", "keyctl", "add_key",
+     "request_key", "bpf", "perf_event_open", "clone3"],
+)  # fmt: skip
+def test_nested_profile_keeps_blocking(name):
+    assert name not in _unconditional_allows()

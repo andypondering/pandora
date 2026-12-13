@@ -278,6 +278,7 @@ Layout:
 | `src/pandora/docker.py` | every docker call, and the labels Pandora sets |
 | `src/pandora/agents.py`, `data/agents/` | agent definitions, as data ([agents.md](docs/agents.md#how-a-definition-is-built)) |
 | `src/pandora/data/` | Dockerfiles, the firewall's entrypoint, config templates |
+| `src/pandora/data/seccomp/nested.json`, `tools/seccomp_nested.py` | the agent's seccomp profile with `nested_containers`: Docker's default plus the namespace and mount calls; the script regenerates it from a pinned upstream commit |
 
 Keep `__version__` in `src/pandora/__init__.py` in step with `pyproject.toml`'s version (a
 test checks it).
