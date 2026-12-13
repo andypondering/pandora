@@ -31,7 +31,7 @@ RUN eval $(sed -n "s/^agent:[^:]*:\([^:]*\):\([^:]*\):[^:]*:\([^:]*\).*/OLD_UID=
         if [ "$OLD_GID" != "$NEW_GID" ]; then \
             sed -i -e "s/^\([^:]*:[^:]*:\)${OLD_GID}:/\1${NEW_GID}:/" /etc/group; \
         fi; \
-        chown -R "$NEW_UID:$NEW_GID" "$HOME_DIR" /workspaces; \
+        chown -R "$NEW_UID:$NEW_GID" "$HOME_DIR" /workspaces /var/lib/pandora/outbox; \
     fi
 
 USER agent

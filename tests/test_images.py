@@ -62,6 +62,7 @@ def test_uid_dockerfile_ships_as_package_data():
     assert text.startswith("#")
     assert "ARG BASE_IMAGE" in text
     assert "/workspaces" in text
+    assert "/var/lib/pandora/outbox" in text
 
 
 @pytest.mark.parametrize(

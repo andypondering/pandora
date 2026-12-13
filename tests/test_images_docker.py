@@ -74,6 +74,12 @@ def test_new_volume_takes_the_new_owner(project):
     )
 
 
+def test_outbox_is_writable_by_the_new_agent(project):
+    build(project, (1001, 1002))
+    assert run(project, "stat", "-c", "%u:%g", "/var/lib/pandora/outbox") == "1001:1002"
+    run(project, "mkdir", "/var/lib/pandora/outbox/test.git")
+
+
 def test_taken_uid_changes_nothing(project):
     build(project, (1500, 1001))
     assert run(project, "bash", "-c", "id -u; id -g") == "1000\n1000"
