@@ -98,6 +98,23 @@ shows it. An agent's `args` go before your own on every run.
 - A link added later only needs `pandora up`; a new mount needs `up` to recreate the agent
   container (it asks).
 
+## Other repos in the project
+
+With `repos` ([multi-repo.md](multi-repo.md)), the agent starts in the primary's clone.
+What each agent loads from the other clones is its own behaviour; Pandora passes nothing
+extra:
+
+| | from a repo inside the start dir | from a repo beside it |
+|---|---|---|
+| **claude** | its `CLAUDE.md`, `AGENTS.md` and skills once Claude reads a file there (the Read tool, not `cat`); never its settings, hooks or `.mcp.json` | with `--add-dir`: its skills, commands and subagents; its `CLAUDE.md` only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` |
+| **codex** | nothing: instructions and `.codex/` load from the project root down to the start dir, once | nothing: `--add-dir` grants write access only |
+| **agy** | nothing: `AGENTS.md` and `.agents/` load from the start dir up to its repo root | with `--add-dir`: its `.agents/` config, but agy's shell then runs in the folder that sorts first |
+
+To work with all of a repo's own config, start the agent there: Claude's `/cd <path>` moves
+the session and loads that repo's settings, hooks and MCP servers; Codex takes
+`pandora codex --cd /workspaces/<dest>`. What every agent loads is the start dir's:
+shared instructions belong in the primary, a thin parent's `CLAUDE.md` or `AGENTS.md`.
+
 ## Updates
 
 Agents in Pandora are updated by rebuilding the project image, never by updating

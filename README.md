@@ -150,6 +150,10 @@ them again.
 **See what the firewall blocked.** `pandora logs firewall -f`. **See what the agent fetched
 and pushed.** `pandora logs pandora`.
 
+**Work on several repos at once.** List the others in `repos`
+(`repos = ["../backend"]`), then `pandora up`: each gets its own clone under `/workspaces`,
+for the same agent: [multi-repo.md](docs/multi-repo.md).
+
 **Use your own agent settings.** Mount the folder that holds them, and link each file where
 the agent looks with `links`: [agents.md](docs/agents.md#your-agent-settings).
 

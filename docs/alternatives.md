@@ -71,6 +71,13 @@ getting secrets into the sandbox). It is not yet a full comparison.
 Tools that mount the host tree keep the host path; tools working on their own copy use a
 fixed neutral path. Pandora uses `/workspaces/<name>`.
 
+### Several repos for one agent
+
+Cloud agents and sandboxes that take several repos clone each under one root, and most
+let one repo lead (its setup, its start dir). Pandora does the same: the repo you run it in
+lists the others, each cloned under `/workspaces`. Table and placement:
+[multi-repo.md](multi-repo.md#alternatives-solutions).
+
 ### Lifecycle commands
 
 - **docker compose**: `up` creates, starts or recreates on a config change (a config-hash

@@ -226,7 +226,8 @@ You may skip `links` for custom behaviour.
 ### `repos`
 
 Other git repos the agent works on in this project, each cloned beside or inside this one
-under `/workspaces`. An entry is `"HOST_PATH[:DEST]"`, as Docker's `-v`:
+under `/workspaces` ([multi-repo.md](multi-repo.md)). An entry is `"HOST_PATH[:DEST]"`, as
+Docker's `-v`:
 
 ```toml
 repos = [
