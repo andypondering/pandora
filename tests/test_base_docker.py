@@ -180,6 +180,30 @@ QWEN_PINNED = "0.29.9"  # an older release, in tests/data/qwen-releases
 
 
 @pytest.fixture(scope="session")
+def with_kimi(base, tmp_path_factory):
+    """The base image plus kimi: `latest` (bare), then pinned to KIMI_PINNED (the last install
+    wins; its release metadata from FAKE_CURL); removed after."""
+    tag = f"pandora-test-{base.replace(':', '-')}-kimi"
+    ctx = tmp_path_factory.mktemp("kimi")
+    (ctx / "fake.sh").write_text(FAKE_CURL)
+    (ctx / "Dockerfile").write_text(
+        f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
+        "RUN pandora-install-agent kimi && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install-agent kimi:{KIMI_PINNED}' "
+        "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
+    )
+    subprocess.run(
+        ["docker", "build", "-q", "-t", tag, str(ctx)],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    yield tag
+    subprocess.run(["docker", "rmi", tag], check=False, capture_output=True)
+
+
+KIMI_PINNED = "2.9.1"  # an older release, in tests/data/kimi-releases
+
+
+@pytest.fixture(scope="session")
 def with_pi(base, tmp_path_factory):
     """The base image plus pi: `latest` (bare), then pinned to PI_PINNED (the last install
     wins; its release metadata from FAKE_CURL); removed after."""
@@ -212,7 +236,7 @@ def stable() -> str:
 
 
 CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
-# codex's, opencode's, copilot's, pi's and qwen's release metadata from GitHub's API, trimmed to what install.sh
+# codex's, opencode's, copilot's, kimi's, pi's and qwen's release metadata from GitHub's API, trimmed to what install.sh
 # reads: tests other than the `latest` installs spare the API's rate limit (60 calls an hour
 # per IP)
 RELEASES = Path(__file__).parent / "data"
@@ -264,15 +288,16 @@ def fake_release_script() -> str:
     )
 
 
-# A curl ahead of the real one: codex's, opencode's, copilot's, pi's and qwen's API calls for a tagged release get
+# A curl ahead of the real one: codex's, opencode's, copilot's, kimi's, pi's and qwen's API calls for a tagged release get
 # /tmp/releases' copy (404 when none), and TAMPER=ratelimit a refusal; codex's downloads come
 # from there when it has them (FAKE_RELEASE). TAMPER=manifest edits claude's downloaded
 # manifest (its signature no longer matches), TAMPER=binary serves a fake claude binary (not
 # its checksum); for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake
 # package, TAMPER=signature serves the signature of another release's package (another signer
 # tag too); for opencode, TAMPER=ocsums edits the checksum list, TAMPER=ocpackage serves a
-# fake tarball; for copilot, TAMPER=cpsums and TAMPER=cppackage do the same; for pi,
-# TAMPER=pisums and TAMPER=pipackage; for qwen, TAMPER=qwsums and TAMPER=qwpackage.
+# fake tarball; for copilot, TAMPER=cpsums and TAMPER=cppackage do the same; for kimi,
+# TAMPER=kmpackage; for pi, TAMPER=pisums and TAMPER=pipackage; for qwen, TAMPER=qwsums and
+# TAMPER=qwpackage.
 FAKE_CURL = releases_script() + fake_release_script() + r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
 #!/bin/bash
 out=$3 url=$4
@@ -283,6 +308,9 @@ ratelimit:https://api.github.com/*) echo '{"message":"API rate limit exceeded"}'
   if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
 *:https://api.github.com/repos/anomalyco/opencode/releases/tags/v*)
   f=/tmp/releases/opencode/${url##*/v}.json
+  if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
+*:https://api.github.com/repos/MoonshotAI/kimi-code/releases/tags/*)
+  f=/tmp/releases/kimi/${url##*%40}.json
   if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
 *:https://api.github.com/repos/earendil-works/pi/releases/tags/v*)
   f=/tmp/releases/pi/${url##*/v}.json
@@ -305,6 +333,7 @@ ocsums:*/opencode/*/SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
 ocpackage:*/opencode-linux-*.tar.gz) echo fake > "$out" ;;
 cpsums:*/copilot-cli/*/SHA256SUMS.txt) /usr/bin/curl "$@" && echo extra >> "$out" ;;
 cppackage:*/copilot-linux*.tar.gz) echo fake > "$out" ;;
+kmpackage:*/kimi-code-linux-*.tar.gz) echo fake > "$out" ;;
 pisums:*/earendil-works/pi/*/SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
 pipackage:*/pi-linux-*.tar.gz) echo fake > "$out" ;;
 qwsums:*/qwen-code/*/SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
@@ -456,6 +485,7 @@ def test_agents_runtime_data_stays_out(base):
         "/opt/pandora/agents/claude/install.sh",
         "/opt/pandora/agents/codex/install.sh",
         "/opt/pandora/agents/copilot/install.sh",
+        "/opt/pandora/agents/kimi/install.sh",
         "/opt/pandora/agents/opencode/install.sh",
         "/opt/pandora/agents/pi/install.sh",
         "/opt/pandora/agents/qwen/install.sh",
@@ -838,4 +868,52 @@ def test_pi_refuses_a_tampered_download(default_base, tamper, message):
     r = pi_with_fake_curl(default_base, f"pi:{PI_PINNED}", tamper)
     assert r.returncode != 0
     assert f"pi: {message}" in r.stderr
+    assert "INSTALLED" not in r.stderr
+
+
+@pytest.mark.agents
+def test_kimi_installed(with_kimi):
+    version = out(with_kimi, "kimi", "--version", opts=("-u", "agent", *SAFE))
+    assert version == KIMI_PINNED  # the pinned install replaced latest
+    assert out(with_kimi, "stat", "-c", "%U %a", "/usr/local/bin/kimi") == "root 755"
+    assert out(with_kimi, "cat", "/etc/pandora/agents") == "kimi"
+    assert out(with_kimi, "stat", "-c", "%U", "/home/agent/.kimi-code") == "agent"
+    # the distro's ripgrep and fd, so kimi downloads neither (Debian's fd is fdfind)
+    assert run(with_kimi, "rg", "--version").returncode == 0
+    assert run(with_kimi, "sh", "-c", "command -v fd || command -v fdfind").returncode == 0
+    # the build's smoke run kept its state out of the image
+    assert run(with_kimi, "ls", "/root/.kimi-code").returncode != 0
+
+
+def kimi_with_fake_curl(base: str, spec: str, tamper: str = "") -> subprocess.CompletedProcess:
+    script = FAKE_CURL + (
+        f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}; s=$?\n"
+        "[ ! -e /usr/local/bin/kimi ] || echo INSTALLED >&2\n"
+        "exit $s\n"
+    )
+    return run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
+
+
+def test_kimi_refuses_a_missing_release(default_base):
+    r = kimi_with_fake_curl(default_base, "kimi:0.0.1")
+    assert r.returncode != 0
+    assert "kimi: no release 0.0.1" in r.stderr
+
+
+def test_kimi_refuses_a_channel(default_base):
+    r = kimi_with_fake_curl(default_base, "kimi:canary")
+    assert r.returncode != 0
+    assert "kimi: bad version 'canary'" in r.stderr
+
+
+def test_kimi_tells_a_refusal_from_a_missing_release(default_base):
+    r = kimi_with_fake_curl(default_base, f"kimi:{KIMI_PINNED}", "ratelimit")
+    assert r.returncode != 0
+    assert "kimi: GitHub's API refused (HTTP 403), likely its rate limit" in r.stderr
+
+
+def test_kimi_refuses_a_tampered_download(default_base):
+    r = kimi_with_fake_curl(default_base, f"kimi:{KIMI_PINNED}", "kmpackage")
+    assert r.returncode != 0
+    assert f"kimi: checksum mismatch for {KIMI_PINNED}" in r.stderr
     assert "INSTALLED" not in r.stderr

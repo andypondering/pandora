@@ -6,7 +6,9 @@ from pandora import Error, agents, config
 
 
 def test_names_lists_shipped_agents():
-    assert agents.names() == ("agy", "claude", "codex", "copilot", "opencode", "pi", "qwen")
+    assert agents.names() == (
+        "agy", "claude", "codex", "copilot", "kimi", "opencode", "pi", "qwen",
+    )  # fmt: skip
 
 
 def test_config_knows_the_shipped_agents():
@@ -73,6 +75,18 @@ def test_copilot():
         "api.business.githubcopilot.com",
         "api.enterprise.githubcopilot.com",
     )
+
+
+def test_kimi():
+    a = agents.load("kimi")
+    assert a.command == "kimi"
+    assert a.skip_permissions == ("--auto",)
+    # kimi refuses --auto beside a prompt; a prompt run never asks anyway
+    assert a.skip_permissions_unless == ("-p", "--prompt")
+    assert a.skip_args(["-p", "hi"]) == ((), ())
+    assert a.env == {"KIMI_DISABLE_TELEMETRY": "1"}
+    assert a.volumes == {"config": "/home/agent/.kimi-code"}
+    assert a.allowlist == ("auth.kimi.com", "auth.kimi.ai", "api.kimi.com", "api.kimi.ai")
 
 
 def test_opencode():

@@ -111,6 +111,7 @@ def test_project_dockerfile_enables_chosen_agents():
         "# RUN pandora-install-agent claude:latest\n"
         "# RUN pandora-install-agent codex:latest\n"
         "# RUN pandora-install-agent copilot:latest\n"
+        "# RUN pandora-install-agent kimi:latest\n"
         "# RUN pandora-install-agent opencode:latest\n"
         "# RUN pandora-install-agent pi:latest\n"
         "# RUN pandora-install-agent qwen:latest\n"

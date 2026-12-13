@@ -140,6 +140,7 @@ The firewall's allowlist is the union of:
    agy: `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com`;
    copilot: `github.com`, `api.githubcopilot.com` and its per-plan
    `api.{individual,business,enterprise}.githubcopilot.com`;
+   kimi: `auth.kimi.com`, `auth.kimi.ai`, `api.kimi.com`, `api.kimi.ai`;
    opencode: `models.opencode.ai`, its model list; pi: `pi.dev`, its model list; your model
    provider's are yours to allow: [agents/opencode.md](agents/opencode.md#choosing-a-provider),
    [agents/pi.md](agents/pi.md#choosing-a-provider);

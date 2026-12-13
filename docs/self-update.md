@@ -16,7 +16,7 @@ out of the agent's reach. Self-update needs two things a sandbox would otherwise
   `PATH`.
 - **The release host on the allowlist.** Images are built without the egress firewall;
   updates would run behind it. Claude Code needs `downloads.claude.ai`; agy needs its release
-  manifest host and `storage.googleapis.com`; Codex, Copilot and pi need GitHub; opencode needs `opencode.ai` and npm's registry; Qwen Code needs
+  manifest host and `storage.googleapis.com`; Codex, Copilot and pi need GitHub; Kimi Code needs `code.kimi.com`; opencode needs `opencode.ai` and npm's registry; Qwen Code needs
   npm's registry and its release host, GitHub or Alibaba Cloud's object storage.
 
 ## Security holes
@@ -41,7 +41,7 @@ out of the agent's reach. Self-update needs two things a sandbox would otherwise
 ## What self-update would not open
 
 - **A foothold.** The agent already runs any code as its user, and can already leave code
-  that every later session runs: its config folder (`~/.claude`, `~/.gemini`, `~/.codex`, `~/.copilot`, `~/.config/opencode`, `~/.pi/agent`, `~/.qwen`), kept across
+  that every later session runs: its config folder (`~/.claude`, `~/.gemini`, `~/.codex`, `~/.copilot`, `~/.kimi-code`, `~/.config/opencode`, `~/.pi/agent`, `~/.qwen`), kept across
   sessions for sign-in, holds settings with hooks, MCP servers, plugins and instruction files
   that load at each start. The holes above are about commands and network, not persistence.
 - **A weaker download check, for Claude Code.** Its updater verifies each release manifest
@@ -90,6 +90,10 @@ definition turns the updater off as well. Tested in December 2026:
 8. **pi can't update its own binary.** `pi update` refuses an install it didn't make ("cannot
    self-update"). `PI_SKIP_VERSION_CHECK=1` turns its new-version notice off; Pandora sets it
    (pi 1.10.0).
+9. **Kimi Code can't reach its update host.** `kimi upgrade` fails with "failed to check for
+   updates: fetch failed": `code.kimi.com` is not allowed (kimi 2.9.1). It has a config
+   switch, no env one: Pandora recommends `[upgrade] auto_install = false`
+   ([agents/kimi.md](agents/kimi.md#recommended-settings)).
 
 The gain self-update would bring is skipping a rebuild. To update, rebuild
 ([agents.md](agents.md#updates)).

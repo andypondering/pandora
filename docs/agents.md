@@ -8,6 +8,7 @@ start to finish, with its own examples:
 - **[codex](agents/codex.md)**: OpenAI's Codex CLI
 - **[agy](agents/agy.md)**: Google's Antigravity CLI
 - **[copilot](agents/copilot.md)**: GitHub's Copilot CLI
+- **[kimi](agents/kimi.md)**: Moonshot AI's Kimi Code
 - **[opencode](agents/opencode.md)**: the open source coding agent, for any model provider
 - **[pi](agents/pi.md)**: Earendil's minimal coding agent, for any model provider
 - **[qwen](agents/qwen.md)**: Alibaba's Qwen Code
@@ -26,6 +27,7 @@ FROM pandora:1
 RUN pandora-install-agent claude:latest
 # RUN pandora-install-agent codex:latest
 # RUN pandora-install-agent copilot:latest
+# RUN pandora-install-agent kimi:latest
 # RUN pandora-install-agent opencode:latest
 # RUN pandora-install-agent pi:latest
 # RUN pandora-install-agent qwen:latest

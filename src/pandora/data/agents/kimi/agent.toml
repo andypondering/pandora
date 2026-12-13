@@ -1,0 +1,15 @@
+# kimi, Moonshot AI's Kimi Code: how Pandora installs and runs it.
+command = "kimi"
+# --auto is Never Ask; --yolo still asks before risky actions
+skip_permissions = ["--auto"]
+# NOTE: kimi refuses --auto beside a prompt ("Cannot combine --prompt with --auto"), and a
+# prompt run never asks anyway
+skip_permissions_unless = ["-p", "--prompt"]
+
+[env]
+KIMI_DISABLE_TELEMETRY = "1"
+
+# Per-project volume `pandora-<key>-kimi-config`; install.sh creates the mount point.
+# NOTE: no env switch for the update check: the docs recommend `[upgrade] auto_install`.
+[volumes]
+config = "/home/agent/.kimi-code" # config.toml, tui.toml, credentials/, sessions/, logs/

@@ -1,0 +1,15 @@
+{
+  "tag_name": "@moonshot-ai/kimi-code@2.9.1",
+  "assets": [
+    {
+      "name": "kimi-code-linux-arm64.tar.gz",
+      "digest": "sha256:7fe4185d6a7f1a6a685242212d91bb36a87320b0ad1e85ed940d46697bd9a8a5",
+      "browser_download_url": "https://github.com/MoonshotAI/kimi-code/releases/download/%40moonshot-ai/kimi-code%402.9.1/kimi-code-linux-arm64.tar.gz"
+    },
+    {
+      "name": "kimi-code-linux-x64.tar.gz",
+      "digest": "sha256:a7200042b866fb4612fb57e4dfc93fb543206b09dd58ecfcf78609521add4f88",
+      "browser_download_url": "https://github.com/MoonshotAI/kimi-code/releases/download/%40moonshot-ai/kimi-code%402.9.1/kimi-code-linux-x64.tar.gz"
+    }
+  ]
+}
