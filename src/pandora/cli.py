@@ -193,8 +193,9 @@ def _logs_parser(
     logs = sub.add_parser("logs", help=text)
     logs.add_argument("-f", "--follow", action="store_true", help="wait for more")
     logs.add_argument(
-        "-n", "--lines", type=int, metavar="N", help="only the last N lines"
-    )
+        "-n", "--tail", type=_tail, metavar="N",
+        help='only the last N lines ("all": every line)',
+    )  # fmt: skip
     logs.set_defaults(run=_logs)
     return logs
 
@@ -457,13 +458,23 @@ def _fw_reload(args: argparse.Namespace) -> int | None:
     containers.reload_firewall(p, cfg, say=_logged_say(p, "fw reload"))
 
 
+def _tail(value: str) -> int | None:
+    """--tail's N, as docker's: a count, or "all" (None)."""
+    if value == "all":
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f'{value!r} is not a number or "all"') from None
+
+
 def _logs(args: argparse.Namespace) -> None:
     p = _locate(args)
     log_dir = config.load(p.config_root, os.environ).log_dir_for(p.key)
     if args.source != "pandora" and not _running(p.firewall):
         _say("the firewall is not running: its log so far is shown")
     passthrough.show(
-        p, log_dir, source=args.source, follow=args.follow, lines=args.lines
+        p, log_dir, source=args.source, follow=args.follow, lines=args.tail
     )
 
 

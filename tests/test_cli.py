@@ -681,7 +681,8 @@ def shown(monkeypatch, no_tty) -> list[tuple]:
         (["logs", "-f", "-n", "5"], (None, True, 5)),
         (["logs", "pandora"], ("pandora", False, None)),
         (["logs", "firewall", "-f"], ("firewall", True, None)),
-        (["fw", "logs", "-n", "5"], ("firewall", False, 5)),
+        (["fw", "logs", "--tail", "5"], ("firewall", False, 5)),
+        (["logs", "--tail", "all"], (None, False, None)),
         (["firewall", "logs"], ("firewall", False, None)),
     ],
 )

@@ -195,7 +195,7 @@ pandora ps                           # docker ps of the project's containers
 pandora ps -a --format '{{.Names}} {{.Status}}'
 pandora top                          # processes in the agent container (running sessions)
 pandora logs -f                      # follow both logs, each line prefixed with its source
-pandora logs firewall -n 20          # the firewall's last 20 lines (also: pandora fw logs)
+pandora logs firewall -n 20          # the firewall's last 20 lines (-n, --tail: as docker's)
 pandora logs pandora                 # the activity log: what the agent and Pandora did
 pandora ls                           # every project with running containers, from any dir
 pandora ls -a                        # also stopped ones, and those down with volumes kept
