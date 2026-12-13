@@ -76,6 +76,7 @@ Everything worth keeping lives in volumes, which `down` keeps unless given `-v`:
 |---|---|
 | `pandora-<key>-repo` | the clone, at `/workspaces/<name>` |
 | `pandora-<key>-<agent>-<what>` | an agent's sign-in, settings and sessions |
+| `pandora-<key>-containers` | with `nested_containers`: the agent's own images and containers |
 
 `down` (without `-v`) loses what `stop` keeps: tools you installed by hand in the agent
 container, its caches, and the addresses the firewall's resolver allowed.

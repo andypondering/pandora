@@ -39,3 +39,8 @@ done
 install -d /etc/containers/containers.conf.d
 printf '[containers]\nkeyring = false\n' >/etc/containers/containers.conf.d/pandora.conf
 printf '[storage]\ndriver = "overlay"\n' >/etc/containers/storage.conf
+touch /etc/containers/nodocker # podman-docker's `docker` stops announcing itself
+
+# Podman's storage: Pandora mounts a volume here, which takes this dir's owner when new
+install -d -o agent -g agent /home/agent/.local /home/agent/.local/share \
+  /home/agent/.local/share/containers

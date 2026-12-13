@@ -537,6 +537,8 @@ def test_podman_installed(with_podman):
     assert out(with_podman, "cat", "/etc/pandora/agents") == ""
     assert out(with_podman, "grep", "^agent:", "/etc/subuid") == "agent:100000:65536"
     assert out(with_podman, "grep", "^agent:", "/etc/subgid") == "agent:100000:65536"
+    storage = "/home/agent/.local/share/containers"  # containers.CONTAINERS_STORAGE
+    assert out(with_podman, "stat", "-c", "%U:%G", storage) == "agent:agent"
 
 
 def test_podman_id_maps_have_file_caps_not_setuid(with_podman):

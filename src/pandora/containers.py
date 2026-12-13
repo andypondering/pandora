@@ -21,6 +21,9 @@ WORKSPACES = "/workspaces"  # the clones' volume; the primary's is clone.workspa
 GITCONFIG = "/home/agent/.gitconfig"
 # Read-only: the agent connects to the sessions' sockets but can't write in a host dir.
 SESSIONS = "/run/pandora"
+# nested_containers: Podman's storage, in a volume: its overlay can't stack on the container's
+# overlayfs root (the extension makes the dir agent's, so a new volume takes that owner)
+CONTAINERS_STORAGE = "/home/agent/.local/share/containers"
 
 
 def nested_profile() -> Path:
@@ -54,7 +57,7 @@ def agent_create_argv(
         # no -w: docker would make the missing clone dir root-owned, and the seed would fail;
         # execs pass -w
         "-u", USER,
-        *_mounts(project, installed, config.mounts_for(a.name for a in installed)),
+        *_mounts(project, installed, config.mounts_for(a.name for a in installed), nested),
         *_env(installed, config.env),
         *(a for f in config.env_file for a in ("--env-file", str(f))),
     ]  # fmt: skip
@@ -129,20 +132,27 @@ def agent_exec_argv(
 
 
 def _mounts(
-    project: Project, installed: list[Agent], mounts: Iterable[str]
+    project: Project, installed: list[Agent], mounts: Iterable[str], nested: bool
 ) -> list[str]:
     specs = [
         _mount("volume", project.volume, WORKSPACES),
         _mount("bind", project.state_dir / "gitconfig", GITCONFIG, readonly=True),
         _mount("bind", session.socket_dir(project), SESSIONS, readonly=True),
         *mounts,  # as the user wrote them, bind sources made absolute
-        *(
-            _mount("volume", agent_volume(project, a.name, what), path)
-            for a in installed
-            for what, path in a.volumes.items()
-        ),
+        *(_mount("volume", n, path) for n, path in _own_volumes(project, installed, nested)),
     ]
     return [arg for spec in specs for arg in ("--mount", spec)]
+
+
+def _own_volumes(
+    project: Project, installed: Iterable[Agent], nested: bool
+) -> list[tuple[str, str]]:
+    """The agents' volumes, and with nested Podman's storage: (name, container path)."""
+    return [
+        *((agent_volume(project, a.name, what), path)
+          for a in installed for what, path in a.volumes.items()),
+        *([(f"pandora-{project.key}-containers", CONTAINERS_STORAGE)] if nested else []),
+    ]  # fmt: skip
 
 
 def _mount(
@@ -309,7 +319,7 @@ def up(
         fw, agent = _find_both(project, specs["firewall"].argv, specs["agent"].argv)
     else:
         fw, agent = _find_both(project, None, None)
-    volumes = _volumes(project, installed)
+    volumes = _volumes(project, installed, cfg.nested_containers is True)
     hint = worktree_mismatch(project, "up")
     recreate_fw, recreate_agent = _decide(
         project, specs, fw, agent, recreate, ask, say, hint
@@ -418,11 +428,10 @@ def _inspect_owned(project: Project, container: str) -> dict | None:
     return data
 
 
-def _volumes(project: Project, installed: Iterable[Agent]) -> list[str]:
-    """The missing volumes of the clone and the agents; refuses one of another project."""
-    names = [project.volume] + [
-        agent_volume(project, a.name, what) for a in installed for what in a.volumes
-    ]
+def _volumes(project: Project, installed: Iterable[Agent], nested: bool) -> list[str]:
+    """The missing volumes of the clone, the agents and nested Podman; refuses one of
+    another project."""
+    names = [project.volume] + [n for n, _ in _own_volumes(project, installed, nested)]
     missing = []
     for name in names:
         data = docker.inspect_volume(name)

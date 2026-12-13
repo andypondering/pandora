@@ -215,6 +215,7 @@ def test_up_takes_nested_containers_with_the_podman_extension(fake, p, monkeypat
     up(p, cfg=dataclasses.replace(CONFIG, nested_containers=True))
     agent = next(a for a in runs if a[1] == "create" and a[3] == p.container)
     assert "/dev/net/tun" in agent
+    assert volume_create(p, f"pandora-{p.key}-containers") in fake.events
 
 
 def test_up_makes_the_session_socket_dir(fake, p):

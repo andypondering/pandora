@@ -83,6 +83,13 @@ def test_agent_create_argv_with_nested_containers():
         "--device", "/dev/net/tun",
     ]  # fmt: skip
     assert profile.is_file()
+    # Podman's storage: its overlay can't stack on the container's overlayfs root
+    assert (
+        f"type=volume,src=pandora-{project().key}-containers,"
+        "dst=/home/agent/.local/share/containers"
+    ) in argv
+    assert not any("-containers," in a for a in containers.agent_create_argv(
+        project(), "img", "sha256:1", [], Config()))
 
 
 def test_config_hash_covers_the_nested_profile_content(tmp_path, monkeypatch):
