@@ -200,6 +200,23 @@ def test_up_creates_everything_then_seeds_a_new_clone(fake, p):
     assert fw_record and fw_record["inputs"] == [FW_ID, "agy.example.com", "github.com"]
 
 
+def test_up_refuses_nested_containers_without_the_podman_extension(fake, p, monkeypatch):
+    monkeypatch.setattr(images, "installed_extensions", lambda i: ())
+    cfg = dataclasses.replace(CONFIG, nested_containers=True)
+    with pytest.raises(Error, match="uncomment `RUN pandora-install podman`"):
+        up(p, cfg=cfg)
+    assert not fake.containers
+
+
+def test_up_takes_nested_containers_with_the_podman_extension(fake, p, monkeypatch):
+    monkeypatch.setattr(images, "installed_extensions", lambda i: ("podman",))
+    runs: list[list[str]] = []
+    monkeypatch.setattr(docker, "run", lambda argv: runs.append(argv) or fake.run(argv))
+    up(p, cfg=dataclasses.replace(CONFIG, nested_containers=True))
+    agent = next(a for a in runs if a[1] == "create" and a[3] == p.container)
+    assert "/dev/net/tun" in agent
+
+
 def test_up_makes_the_session_socket_dir(fake, p):
     up(p)
     # the agent's /run/pandora: a bind source must exist

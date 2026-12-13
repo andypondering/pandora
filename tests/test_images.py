@@ -265,6 +265,23 @@ def test_ensure_firewall_builds_it_only_when_missing(monkeypatch):
     assert len(fake.built) == 1
 
 
+def test_installed_extensions_reads_the_image_and_takes_none_from_an_older_base(
+    monkeypatch,
+):
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        return "podman\n"
+
+    monkeypatch.setattr(images.docker, "run", run)
+    assert images.installed_extensions("img") == ("podman",)
+    assert calls == [
+        ["docker", "run", "--rm", "--network", "none", "--entrypoint", "sh", "img",
+         "-c", "cat /etc/pandora/extensions 2>/dev/null || true"],
+    ]  # fmt: skip
+
+
 def test_installed_agents_reads_the_image(monkeypatch):
     calls = []
 

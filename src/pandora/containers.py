@@ -255,6 +255,16 @@ def _entry(entry: str) -> str:
 # up: build, inspect, plan, ask, act; then the clone's remote and seed
 
 
+def _check_nested(cfg: Config, image: str) -> None:
+    """Refuse nested_containers when image lacks the podman extension."""
+    if cfg.nested_containers is not True or "podman" in images.installed_extensions(image):
+        return
+    raise Error(
+        "nested_containers needs the podman extension: uncomment "
+        "`RUN pandora-install podman` in .pandora/Dockerfile, then run `pandora up`"
+    )
+
+
 @dataclass(frozen=True)
 class _Spec:
     name: str  # firewall or agent
@@ -285,6 +295,7 @@ def up(
     run_image = images.build_project(project)
     fw_image = images.ensure_firewall()
     installed = images.installed_agents(run_image)
+    _check_nested(cfg, run_image)
     fw_id, run_id = docker.image_id(fw_image), docker.image_id(run_image)
     fw_spec, allowlist, check = _fw_spec(project, cfg, installed, fw_image, fw_id)
     specs = {

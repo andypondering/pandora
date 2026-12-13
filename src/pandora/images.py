@@ -86,6 +86,16 @@ def installed_agents(image: str) -> tuple[agents.Agent, ...]:
     return tuple(agents.load(name) for name in out.split())
 
 
+def installed_extensions(image: str) -> tuple[str, ...]:
+    """The extensions installed in image, from its /etc/pandora/extensions."""
+    # an image from an older base has no such file: it has no extensions
+    out = docker.run([
+        "docker", "run", "--rm", "--network", "none", "--entrypoint", "sh", image,
+        "-c", "cat /etc/pandora/extensions 2>/dev/null || true",
+    ])  # fmt: skip
+    return tuple(out.split())
+
+
 def project_dockerfile(base_image: str, enabled: Iterable[str]) -> str:
     """The project Dockerfile `init` writes: FROM base_image, the enabled agents uncommented."""
     enabled = set(enabled)
