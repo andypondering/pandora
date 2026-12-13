@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 from pandora import Error, clone, containers, docker, images
 from pandora.config import Config
 from pandora.project import (
-    Project, Repo, project_key, repos_remote, resolve_repos, state_home,
+    REMOTE, Project, Repo, project_key, repos_remote, resolve_repos, state_home,
 )  # fmt: skip
 
 Move = tuple[str, str]  # a clone's dir under /workspaces: from, to
@@ -198,7 +198,7 @@ def replace_argv(
             )
     return [
         "docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL",
-        "--security-opt", "no-new-privileges", "-u", "agent", "--entrypoint", "sh",
+        "--security-opt", "no-new-privileges", "-u", docker.USER, "--entrypoint", "sh",
         "-v", f"{new.volume}:{ws}", image, "-c", "\n".join(lines),
     ]  # fmt: skip
 
@@ -256,13 +256,13 @@ def _rename_dirs(old: Project, new: Project, cfg: Config) -> None:
 
 def _repoint(old: Project, b: Repo, new: Project, a: Repo) -> None:
     """b's host remote, when it still reaches old, renamed to a's and pointed at new."""
-    url = f"{clone.REMOTE}::{clone.address(old, b)}"
+    url = f"{REMOTE}::{clone.address(old, b)}"
     key = f"remote.{b.remote}.url"
     if clone.host_git(a.host, "config", "--get", key, check=False) != url:
         return  # removed or changed by the user: up adds or refuses it
     if a.remote != b.remote:
         clone.host_git(a.host, "remote", "rename", b.remote, a.remote)
-    new_url = f"{clone.REMOTE}::{clone.address(new, a)}"
+    new_url = f"{REMOTE}::{clone.address(new, a)}"
     clone.host_git(a.host, "config", f"remote.{a.remote}.url", new_url)
 
 

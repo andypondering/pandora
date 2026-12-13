@@ -15,9 +15,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from pandora import HOST_GIT, Error, docker, images
-from pandora.project import Project, Repo, project_key, state_home
+from pandora.project import REMOTE, Project, Repo, project_key, state_home
 
-REMOTE = "pandora"
 SERVICES = ("git-upload-pack", "git-receive-pack")  # fetch, push
 HELPER = "git-remote-pandora"
 WORKSPACES = "/workspaces"  # the clones' volume
@@ -249,7 +248,7 @@ def ensure_outbox(project: Project, dest: str) -> None:
 def exec_argv(project: Project, service: str, dest: str) -> list[str]:
     """Run service on the clone at dest in the running agent container."""
     _check_service(service)
-    return ["docker", "exec", "-i", "-u", "agent", project.container, service,
+    return ["docker", "exec", "-i", "-u", docker.USER, project.container, service,
             f"{WORKSPACES}/{dest}"]  # fmt: skip
 
 
@@ -261,7 +260,7 @@ def run_argv(project: Project, service: str, dest: str) -> list[str]:
         "docker", "run", "--rm", "-i",
         "--network", "none", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges",
-        "-u", "agent",
+        "-u", docker.USER,
         "--entrypoint", service,
         "-v", f"{project.volume}:{WORKSPACES}",
         images.run_image(project), f"{WORKSPACES}/{dest}",

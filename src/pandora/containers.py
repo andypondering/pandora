@@ -16,7 +16,6 @@ from pandora.agents import Agent
 from pandora.config import AgentSettings, Config
 from pandora.project import Project, Repo, resolve_repos
 
-USER = "agent"
 WORKSPACES = clone.WORKSPACES  # the clones' volume; the primary's is clone.workspace
 GITCONFIG = "/home/agent/.gitconfig"
 # Read-only: the agent connects to the sessions' sockets but can't write in a host dir.
@@ -56,7 +55,7 @@ def agent_create_argv(
         *(_nested_security() if nested else _security()), "--init",
         # no -w: docker would make the missing clone dir root-owned, and the seed would fail;
         # execs pass -w
-        "-u", USER,
+        "-u", docker.USER,
         *_mounts(project, installed, config.mounts_for(a.name for a in installed), nested),
         *_env(installed, config.env),
         *(a for f in config.env_file for a in ("--env-file", str(f))),
@@ -126,7 +125,7 @@ def agent_exec_argv(
         "docker", "exec", "-i", *(["-t"] if tty else []),
         *(a for e in env for a in ("-e", e)),
         *(a for f in env_files for a in ("--env-file", f)),
-        "-u", USER, "-w", clone.workspace(project), project.container,
+        "-u", docker.USER, "-w", clone.workspace(project), project.container,
         agent.command, *before, *settings.args, *args[:1], *after, *args[1:],
     ]  # fmt: skip
 

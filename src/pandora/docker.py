@@ -16,6 +16,7 @@ from typing import NoReturn
 
 from pandora import Error
 
+USER = "agent"  # the agent's user in the images, at the host's UID in the -uid image
 LOG_LINES = 10  # of an exited container's output, in its error
 # the main worktree's path; decides which project owns the object
 PROJECT_LABEL = "pandora.project"
@@ -103,7 +104,7 @@ def exec_in(
     container: str,
     argv: list[str],
     *,
-    user: str = "agent",
+    user: str = USER,
     stdin: str | None = None,
     what: str | None = None,
 ) -> str:

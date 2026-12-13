@@ -17,6 +17,8 @@ from pathlib import Path
 
 from pandora import HOST_GIT, Error
 
+REMOTE = "pandora"  # the primary's remote in its host repo, and the helper's URL scheme
+
 
 @dataclass(frozen=True)
 class Project:
@@ -84,7 +86,7 @@ def resolve_repos(
     """The primary at dest (config's; None: its dir name), then each entry: its main
     worktree, placed; refuses what can't be cloned (missing, not git, the primary, listed
     twice, a DEST taken)."""
-    repos = [Repo(project.main_worktree, dest or project.dest, "pandora")]
+    repos = [Repo(project.main_worktree, dest or project.dest, REMOTE)]
     remote = repos_remote(project)
     for e in entries:
         host = _entry_main_worktree(e)
@@ -104,7 +106,7 @@ def resolve_repos(
 
 def repos_remote(project: Project) -> str:
     """The remote that reaches the project's clone of another repo, named for the primary."""
-    return f"pandora-{_key_name(project.main_worktree)}"
+    return f"{REMOTE}-{_key_name(project.main_worktree)}"
 
 
 def _entry_main_worktree(e: RepoEntry) -> Path:

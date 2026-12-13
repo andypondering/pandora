@@ -10,7 +10,6 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
 from pandora import Error, activity, clone, docker
-from pandora.containers import USER
 from pandora.project import Project
 
 POLL = 0.5  # seconds between checks for new activity lines, when following
@@ -27,7 +26,7 @@ def exec_argv(project: Project, args: Sequence[str], *, tty: bool) -> list[str]:
         i += 2 if args[i] in _EXEC_VALUED else 1
     return [
         "docker", "exec", "-i", *(["-t"] if tty else []),
-        "-u", USER, "-w", clone.workspace(project),
+        "-u", docker.USER, "-w", clone.workspace(project),
         *args[:i], project.container, *args[i:],
     ]  # fmt: skip
 
