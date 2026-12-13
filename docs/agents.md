@@ -79,8 +79,7 @@ links = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
 ```
 
 An agent's `mounts`, `links` and `firewall.allowlist` are merged into the top-level keys
-while the agent is installed in the project's image, so every agent's example can be
-uncommented at once.
+while the agent is installed in the project's image, so one config can hold every agent's.
 `links` is shorthand for a short `ln -s` script `up` runs; [config.md](config.md#links)
 shows it. An agent's `args` go before your own on every run.
 
