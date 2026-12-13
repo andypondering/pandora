@@ -41,6 +41,15 @@ Both must be on your `PATH`: `git-remote-pandora` is the git remote helper that 
 commits between your repo and the agent's clone. Pandora has no dependencies beyond the
 Python standard library.
 
+Or install the checkout as a Python tool, which puts both commands in `~/.local/bin`:
+
+```sh
+uv tool install /path/to/pandora   # or: pipx install /path/to/pandora
+```
+
+A tool install is a copy: after a `git pull`, run it again with `--reinstall` (pipx:
+`--force`).
+
 ## Quick start
 
 In your repo (it needs at least one commit):

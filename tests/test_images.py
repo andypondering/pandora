@@ -1,5 +1,6 @@
 """Tests for Pandora's images: base and `-uid` builds, the project Dockerfile."""
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -392,6 +393,16 @@ def test_image_scripts_are_bash(script):
 def test_host_wrappers_are_bash(wrapper):
     # env: bash isn't at /bin/bash on every host (NixOS)
     assert (ROOT / wrapper).read_text().startswith("#!/usr/bin/env bash\n")
+
+
+def test_package_installs_both_wrappers():
+    # a pip/pipx/uv tool install needs git-remote-pandora too, or `up` refuses
+    with open(ROOT / "pyproject.toml", "rb") as f:
+        scripts = tomllib.load(f)["project"]["scripts"]
+    assert scripts == {
+        "pandora": "pandora.cli:main",
+        "git-remote-pandora": "pandora.remote:main",
+    }
 
 
 def test_uid_dockerfile_runs_bash():

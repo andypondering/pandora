@@ -12,6 +12,7 @@ dependencies = []
 # for installed use (uv run, pipx); ./pandora runs without install
 [project.scripts]
 pandora = "pandora.cli:main"
+git-remote-pandora = "pandora.remote:main"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
