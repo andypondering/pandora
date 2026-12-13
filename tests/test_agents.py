@@ -1,6 +1,5 @@
 """Tests for agent definitions: the shipped ones load and hold what Pandora relies on."""
 
-
 import pytest
 
 from pandora import Error, agents, config
@@ -136,8 +135,36 @@ def test_skip_permissions_after_loads_per_subcommand_args(tmp_path, monkeypatch)
     assert agents.load("x").skip_permissions_after == {"run": ("--auto", "-q")}
 
 
+@pytest.mark.parametrize(
+    ("table", "args", "expected"),
+    [
+        ("", ["mcp", "list"], (("--yolo",), ())),  # no table: always before the args
+        ("[skip_permissions_after]\n", [], (("--yolo",), ())),
+        ("[skip_permissions_after]\n", ["-p", "hi"], (("--yolo",), ())),
+        (
+            "[skip_permissions_after]\n",
+            ["mcp", "list"],
+            ((), ()),
+        ),  # empty: bare command only
+    ],
+)
+def test_empty_skip_permissions_after_means_the_bare_command_only(
+    tmp_path, monkeypatch, table, args, expected
+):
+    d = tmp_path / "x"
+    d.mkdir()
+    (d / "agent.toml").write_text(
+        f'command = "x"\nskip_permissions = ["--yolo"]\n{table}'
+    )
+    (d / "allowlist").write_text("")
+    monkeypatch.setattr(agents, "_DIR", tmp_path)
+    assert agents.load("x").skip_args(args) == expected
+
+
 @pytest.mark.parametrize("value", ['"--auto"', '{ run = "--auto" }', "{ run = [1] }"])
-def test_skip_permissions_after_must_map_to_lists_of_strings(tmp_path, monkeypatch, value):
+def test_skip_permissions_after_must_map_to_lists_of_strings(
+    tmp_path, monkeypatch, value
+):
     d = tmp_path / "x"
     d.mkdir()
     (d / "agent.toml").write_text(
