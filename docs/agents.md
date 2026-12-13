@@ -7,6 +7,7 @@ start to finish, with its own examples:
 - **[claude](agents/claude.md)**: Anthropic's Claude Code
 - **[codex](agents/codex.md)**: OpenAI's Codex CLI
 - **[agy](agents/agy.md)**: Google's Antigravity CLI
+- **[copilot](agents/copilot.md)**: GitHub's Copilot CLI
 - **[opencode](agents/opencode.md)**: the open source coding agent, for any model provider
 
 ## Enabling an agent
@@ -22,6 +23,7 @@ FROM pandora:1
 # RUN pandora-install-agent agy:latest
 RUN pandora-install-agent claude:latest
 # RUN pandora-install-agent codex:latest
+# RUN pandora-install-agent copilot:latest
 # RUN pandora-install-agent opencode:latest
 
 # Project build steps

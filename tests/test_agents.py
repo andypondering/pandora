@@ -7,7 +7,7 @@ from pandora import Error, agents, config
 
 
 def test_names_lists_shipped_agents():
-    assert agents.names() == ("agy", "claude", "codex", "opencode")
+    assert agents.names() == ("agy", "claude", "codex", "copilot", "opencode")
 
 
 def test_config_knows_the_shipped_agents():
@@ -53,6 +53,27 @@ def test_codex():
     assert a.env == {}  # no env switches: the docs recommend config.toml keys
     assert a.volumes == {"config": "/home/agent/.codex"}
     assert a.allowlist == ("chatgpt.com", "auth.openai.com", "api.openai.com")
+
+
+def test_copilot():
+    a = agents.load("copilot")
+    assert a.command == "copilot"
+    # --yolo is taken before any subcommand; folder trust is still asked once per project
+    assert a.skip_permissions == ("--yolo",)
+    assert a.env == {
+        "COPILOT_AUTO_UPDATE": "false",
+        "COPILOT_CLI_DIST_DIR": "/usr/local/lib/copilot/pkg",
+        "COPILOT_TELEMETRY_DISABLED": "true",
+    }
+    assert a.volumes == {"config": "/home/agent/.copilot"}
+    # telemetry.*.githubcopilot.com and copilot-telemetry.githubusercontent.com stay out
+    assert a.allowlist == (
+        "github.com",
+        "api.githubcopilot.com",
+        "api.individual.githubcopilot.com",
+        "api.business.githubcopilot.com",
+        "api.enterprise.githubcopilot.com",
+    )
 
 
 def test_opencode():

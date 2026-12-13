@@ -18,7 +18,8 @@ It closes three holes of the usual "firewall inside a dev container" setup:
   works in its own clone, and host git never opens it.
 
 Status: alpha. Supported agents: claude (Anthropic's Claude Code), codex (OpenAI's
-Codex CLI), agy (Google's Antigravity CLI) and opencode (open source, any model provider). Runs on Linux with rootful Docker Engine.
+Codex CLI), agy (Google's Antigravity CLI), copilot (GitHub's Copilot CLI) and opencode
+(open source, any model provider). Runs on Linux with rootful Docker Engine.
 
 ## Requirements
 
@@ -56,6 +57,7 @@ Enable an agent in `.pandora/Dockerfile` by uncommenting its line:
 # RUN pandora-install-agent agy:latest
 RUN pandora-install-agent claude:latest
 # RUN pandora-install-agent codex:latest
+# RUN pandora-install-agent copilot:latest
 # RUN pandora-install-agent opencode:latest
 ```
 
@@ -234,7 +236,7 @@ domain: give it dev-only, scoped credentials. And know what these choices give a
   deleted since.
 - **Only commits travel** between your repo and the clone; other files are copied by hand.
 - **Moving or renaming your repo** gives it a new, empty clone: fetch first.
-- **Four agents so far** (claude, codex, agy, opencode); Linux with rootful Docker Engine only.
+- **Five agents so far** (claude, codex, agy, copilot, opencode); Linux with rootful Docker Engine only.
 - **Sign-in is per project.**
 - **Submodules are not seeded** into the clone.
 
@@ -287,6 +289,6 @@ cannot run them.
 
 Each of `--distros`, `--agents` and `--full` implies `-m docker`. Agent installs on a distro
 other than Debian (such as codex's cosign through pacman) run only with `--full`.
-`-m agents --agents` runs the agent installs alone. Tests that install a pinned codex or
-opencode release read its GitHub release metadata from `tests/data/<agent>-releases/`, sparing
+`-m agents --agents` runs the agent installs alone. Tests that install a pinned codex,
+opencode or copilot release read its GitHub release metadata from `tests/data/<agent>-releases/`, sparing
 GitHub's API rate limit (60 calls an hour per IP); only the `latest` installs (`--agents`) call the API.

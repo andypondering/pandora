@@ -138,6 +138,8 @@ The firewall's allowlist is the union of:
 2. each installed agent's own domains (claude: `api.anthropic.com`, `platform.claude.com`;
    codex: `chatgpt.com`, `auth.openai.com`, `api.openai.com`;
    agy: `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com`;
+   copilot: `github.com`, `api.githubcopilot.com` and its per-plan
+   `api.{individual,business,enterprise}.githubcopilot.com`;
    opencode: `models.opencode.ai`, its model list; your model provider's are yours to allow:
    [agents/opencode.md](agents/opencode.md#choosing-a-provider));
 3. your config files' `firewall.allowlist` entries (system, user, project, local: see

@@ -1,0 +1,25 @@
+{
+  "tag_name": "v1.0.124",
+  "assets": [
+    {
+      "name": "copilot-linux-arm64.tar.gz",
+      "digest": "sha256:907e281424fec5e6cf892a814aef4389a997cf329a36252aed2e7accc4ff0c4a"
+    },
+    {
+      "name": "copilot-linux-x64.tar.gz",
+      "digest": "sha256:144d5c25764c14ee4b43ce821da5078952e126be15bcdc5ccb67d13f04a2e080"
+    },
+    {
+      "name": "copilot-linuxmusl-arm64.tar.gz",
+      "digest": "sha256:ad9fd89809b15d5d339acf0aca21b21bc92d9fc064099c2f904980670086cc13"
+    },
+    {
+      "name": "copilot-linuxmusl-x64.tar.gz",
+      "digest": "sha256:8f0fb0a8e071b9a94636a5c6d568d5fce7130ba77f1a4fcc13ec03c609441342"
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:e5a406565423d63617047ae2b3fbe3983ba4924d650f21d5464ebde881f0f421"
+    }
+  ]
+}

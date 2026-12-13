@@ -1,0 +1,18 @@
+# copilot, GitHub's Copilot CLI: how Pandora installs and runs it.
+command = "copilot"
+# NOTE: --yolo = --allow-all; copilot takes it before any subcommand. It still asks once per
+# project whether to trust the folder (docs/agents/copilot.md)
+skip_permissions = ["--yolo"]
+
+[env]
+# Updates come by rebuilding (docs/self-update.md). Also makes launches ignore newer versions
+# left in a writable package cache.
+COPILOT_AUTO_UPDATE = "false"
+# the package install.sh unpacked at build: root-owned, and no unpacking at each start
+COPILOT_CLI_DIST_DIR = "/usr/local/lib/copilot/pkg"
+# sign-in telemetry; its other telemetry hosts are not on the allowlist
+COPILOT_TELEMETRY_DISABLED = "true"
+
+# Per-project volume `pandora-<key>-copilot-config`; install.sh creates the mount point.
+[volumes]
+config = "/home/agent/.copilot" # settings, sign-in, trusted folders, sessions

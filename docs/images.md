@@ -57,6 +57,7 @@ FROM pandora:1
 # RUN pandora-install-agent agy:latest
 RUN pandora-install-agent claude:latest
 # RUN pandora-install-agent codex:latest
+# RUN pandora-install-agent copilot:latest
 # RUN pandora-install-agent opencode:latest
 
 # Project build steps

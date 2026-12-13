@@ -130,6 +130,31 @@ def with_opencode(base, tmp_path_factory):
 OPENCODE_PINNED = "2.4.6"  # an older release, in tests/data/opencode-releases
 
 
+@pytest.fixture(scope="session")
+def with_copilot(base, tmp_path_factory):
+    """The base image plus copilot: `latest` (bare), then pinned to COPILOT_PINNED (the last
+    install wins; its release metadata from FAKE_CURL); removed after."""
+    tag = f"pandora-test-{base.replace(':', '-')}-copilot"
+    ctx = tmp_path_factory.mktemp("copilot")
+    (ctx / "fake.sh").write_text(FAKE_CURL)
+    (ctx / "Dockerfile").write_text(
+        f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
+        "RUN pandora-install-agent copilot && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install-agent copilot:{COPILOT_PINNED}' "
+        "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
+    )
+    subprocess.run(
+        ["docker", "build", "-q", "-t", tag, str(ctx)],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    yield tag
+    subprocess.run(["docker", "rmi", tag], check=False, capture_output=True)
+
+
+COPILOT_PINNED = "1.0.124"  # an older release, in tests/data/copilot-releases
+PKG = "/usr/local/lib/copilot/pkg"  # copilot's package, unpacked at build
+
+
 def stable() -> str:
     return subprocess.run(
         ["curl", "-fsSL", f"{CLAUDE_RELEASES}/stable"],
@@ -138,7 +163,7 @@ def stable() -> str:
 
 
 CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
-# codex's and opencode's release metadata from GitHub's API, trimmed to what install.sh
+# codex's, opencode's and copilot's release metadata from GitHub's API, trimmed to what install.sh
 # reads: tests other than the `latest` installs spare the API's rate limit (60 calls an hour
 # per IP)
 RELEASES = Path(__file__).parent / "data"
@@ -190,14 +215,14 @@ def fake_release_script() -> str:
     )
 
 
-# A curl ahead of the real one: codex's and opencode's API calls for a tagged release get
+# A curl ahead of the real one: codex's, opencode's and copilot's API calls for a tagged release get
 # /tmp/releases' copy (404 when none), and TAMPER=ratelimit a refusal; codex's downloads come
 # from there when it has them (FAKE_RELEASE). TAMPER=manifest edits claude's downloaded
 # manifest (its signature no longer matches), TAMPER=binary serves a fake claude binary (not
 # its checksum); for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake
 # package, TAMPER=signature serves the signature of another release's package (another signer
 # tag too); for opencode, TAMPER=ocsums edits the checksum list, TAMPER=ocpackage serves a
-# fake tarball.
+# fake tarball; for copilot, TAMPER=cpsums and TAMPER=cppackage do the same.
 FAKE_CURL = releases_script() + fake_release_script() + r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
 #!/bin/bash
 out=$3 url=$4
@@ -209,6 +234,9 @@ ratelimit:https://api.github.com/*) echo '{"message":"API rate limit exceeded"}'
 *:https://api.github.com/repos/anomalyco/opencode/releases/tags/v*)
   f=/tmp/releases/opencode/${url##*/v}.json
   if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
+*:https://api.github.com/repos/github/copilot-cli/releases/tags/v*)
+  f=/tmp/releases/copilot/${url##*/v}.json
+  if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
 manifest:*/manifest.json) /usr/bin/curl "$@" && sed -i 's/"buildDate"/"buildDatE"/' "$out" ;;
 binary:*/claude) echo fake > "$out" ;;
 sums:*/codex-package_SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
@@ -219,6 +247,8 @@ signature:*.sigstore) exec /usr/bin/curl -fsSL -o "$out" "$(sed 's#/rust-v[^/]*/
   if [ -e "$f" ]; then exec cp "$f" "$out"; fi; exec /usr/bin/curl "$@" ;;
 ocsums:*/opencode/*/SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
 ocpackage:*/opencode-linux-*.tar.gz) echo fake > "$out" ;;
+cpsums:*/copilot-cli/*/SHA256SUMS.txt) /usr/bin/curl "$@" && echo extra >> "$out" ;;
+cppackage:*/copilot-linux*.tar.gz) echo fake > "$out" ;;
 *) exec /usr/bin/curl "$@" ;;
 esac
 EOF
@@ -365,6 +395,7 @@ def test_agents_runtime_data_stays_out(base):
         "/opt/pandora/agents/agy/install.sh",
         "/opt/pandora/agents/claude/install.sh",
         "/opt/pandora/agents/codex/install.sh",
+        "/opt/pandora/agents/copilot/install.sh",
         "/opt/pandora/agents/opencode/install.sh",
     ]
     assert out(base, "cat", "/etc/pandora/agents") == ""
@@ -583,4 +614,63 @@ def test_opencode_refuses_a_tampered_download(default_base, tamper, message):
     r = opencode_with_fake_curl(default_base, f"opencode:{OPENCODE_PINNED}", tamper)
     assert r.returncode != 0
     assert f"opencode: {message}" in r.stderr
+    assert "INSTALLED" not in r.stderr
+
+
+@pytest.mark.agents
+def test_copilot_installed(with_copilot):
+    env = ("-e", "COPILOT_AUTO_UPDATE=false", "-e", f"COPILOT_CLI_DIST_DIR={PKG}")
+    version = out(with_copilot, "copilot", "--version", opts=("-u", "agent", *env, *SAFE))
+    # the pinned install replaced latest, and runs the package unpacked at build
+    assert version.splitlines()[0] == f"GitHub Copilot CLI {COPILOT_PINNED}."
+    assert out(with_copilot, "stat", "-c", "%U %a", "/usr/local/bin/copilot") == "root 755"
+    assert out(with_copilot, "stat", "-c", "%U %a", PKG) == "root 755"
+    writable = out(with_copilot, "find", PKG, "-perm", "/022", opts=("-u", "agent"))
+    assert writable == ""
+    assert out(with_copilot, "cat", "/etc/pandora/agents") == "copilot"
+    assert out(with_copilot, "stat", "-c", "%U", "/home/agent/.copilot") == "agent"
+    # the build's first launch kept its logs and cache out of the image
+    assert run(with_copilot, "ls", "/root/.copilot", "/root/.cache/copilot").returncode != 0
+
+
+def copilot_with_fake_curl(
+    base: str, spec: str, tamper: str = ""
+) -> subprocess.CompletedProcess:
+    script = FAKE_CURL + (
+        f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}; s=$?\n"
+        "[ ! -e /usr/local/bin/copilot ] || echo INSTALLED >&2\n"
+        "exit $s\n"
+    )
+    return run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
+
+
+def test_copilot_refuses_a_missing_release(default_base):
+    r = copilot_with_fake_curl(default_base, "copilot:0.0.1")
+    assert r.returncode != 0
+    assert "copilot: no release 0.0.1" in r.stderr
+
+
+def test_copilot_refuses_a_channel(default_base):
+    r = copilot_with_fake_curl(default_base, "copilot:prerelease")
+    assert r.returncode != 0
+    assert "copilot: bad version 'prerelease'" in r.stderr
+
+
+def test_copilot_tells_a_refusal_from_a_missing_release(default_base):
+    r = copilot_with_fake_curl(default_base, f"copilot:{COPILOT_PINNED}", "ratelimit")
+    assert r.returncode != 0
+    assert "copilot: GitHub's API refused (HTTP 403), likely its rate limit" in r.stderr
+
+
+@pytest.mark.parametrize(
+    ("tamper", "message"),
+    [
+        ("cpsums", f"checksum mismatch for the {COPILOT_PINNED} checksum list"),
+        ("cppackage", f"checksum mismatch for {COPILOT_PINNED}"),
+    ],
+)
+def test_copilot_refuses_a_tampered_download(default_base, tamper, message):
+    r = copilot_with_fake_curl(default_base, f"copilot:{COPILOT_PINNED}", tamper)
+    assert r.returncode != 0
+    assert f"copilot: {message}" in r.stderr
     assert "INSTALLED" not in r.stderr
