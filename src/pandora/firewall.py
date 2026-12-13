@@ -64,11 +64,13 @@ def compose(
     config_allowlist: Iterable[str],
     installed: Iterable[Agent],
     denylist: Iterable[str] = (),
+    private_dns: Iterable[str] = (),
 ) -> tuple[str, ...]:
     """The firewall's entries: base, then each installed agent's, then the config's,
     less the denylist, then a CARVE_OUT entry per denied subdomain of an allowed domain and
-    per denied address or range. A denied domain covers its subdomains, as an allowed one
-    does; a denied range covers the addresses and ranges inside it."""
+    per denied address or range, then a PRIVATE_DNS entry per private_dns domain. A denied
+    domain covers its subdomains, as an allowed one does; a denied range covers the
+    addresses and ranges inside it."""
     entries = [*base_allowlist()]
     for agent in installed:
         entries += agent.allowlist
@@ -77,12 +79,16 @@ def compose(
     kept = [e for e in dict.fromkeys(entries) if not any(_covers(d, e) for d in denied)]
     # never d itself; every denied address: the ruleset rejects it, whatever resolves to it
     carved = [d for d in denied if is_net(d) or any(_covers(k, d) for k in kept)]
-    return (*kept, *(CARVE_OUT + d for d in carved))
+    private = (PRIVATE_DNS + d for d in dict.fromkeys(private_dns))
+    return (*kept, *(CARVE_OUT + d for d in carved), *private)
 
 
 # marks a denied name under an allowed domain (dnsmasq answers it nothing) or a denied
 # address or range (the ruleset rejects it)
 CARVE_OUT = "!"
+# marks a domain whose answers may hold private addresses (dnsmasq's rebind check skips it)
+PRIVATE_DNS = "~"
+MARKS = (CARVE_OUT, PRIVATE_DNS)
 
 
 def _covers(entry: str, name: str) -> bool:
@@ -123,12 +129,17 @@ _PORTED = re.compile(r"(?:\[(?P<v6>[^]]+)\]|(?P<v4>[^:[\]]+)):(?P<port>\d+)")
 def split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(domains, addresses and ranges) of the firewall's entries, each in order, the
     host-gateway entries with the addresses; no carve-outs."""
-    return _split(e for e in entries if not e.startswith(CARVE_OUT))
+    return _split(e for e in entries if not e.startswith(MARKS))
 
 
 def carve_outs(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(domains, addresses and ranges) of the firewall's carve-out entries, each in order."""
     return _split(e.removeprefix(CARVE_OUT) for e in entries if e.startswith(CARVE_OUT))
+
+
+def private_dns(entries: Iterable[str]) -> tuple[str, ...]:
+    """The domains of the firewall's private_dns entries, in order."""
+    return tuple(e.removeprefix(PRIVATE_DNS) for e in entries if e.startswith(PRIVATE_DNS))
 
 
 def _split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -139,9 +150,12 @@ def _split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return tuple(domains), tuple(nets)
 
 
-def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
+def dnsmasq_conf(
+    domains: Iterable[str], carved: Iterable[str] = (), private: Iterable[str] = ()
+) -> str:
     """dnsmasq's config: add the domains' (and subdomains') answers to the allowed sets. Their
-    upstream servers come from SERVERS; any other name, and each carved name, gets none."""
+    upstream servers come from SERVERS; any other name, and each carved name, gets none. An
+    answer with a private address is dropped whole, unless its domain is under private."""
     sets = f"4#inet#{TABLE}#resolved_v4,6#inet#{TABLE}#resolved_v6"
     lines = [
         "# Pandora's firewall: the agent's resolver; pandora-firewall runs it",
@@ -158,6 +172,9 @@ def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
         "log-facility=-",  # stderr: docker logs
         # no ECH configs for clients: they send the server name in clear, for the relay
         "filter-rr=HTTPS,SVCB",
+        # private, loopback, link-local, CG-NAT and test-net answers: dropped (and logged)
+        # before they reach the sets, so a domain's DNS can't open the LAN or the host
+        "stop-dns-rebind",
     ]
     for domain in domains:
         _check_domain(domain)  # the config's syntax uses / and #
@@ -168,6 +185,9 @@ def dnsmasq_conf(domains: Iterable[str], carved: Iterable[str] = ()) -> str:
         # local only (no-hosts: NXDOMAIN); dnsmasq takes the most specific domain's servers,
         # so this beats the allowed parent's server= line in SERVERS
         lines.append(f"local=/{name}/")
+    for domain in private:
+        _check_domain(domain)
+        lines.append(f"rebind-domain-ok=/{domain}/")
     return "".join(f"{line}\n" for line in lines)
 
 
@@ -549,7 +569,7 @@ def _write_files(
     carved, denied = carve_outs(allowlist)
     texts = {
         RULES: ruleset(addresses, denied, check_hostnames),
-        DNSMASQ_CONF: dnsmasq_conf(domains, carved),
+        DNSMASQ_CONF: dnsmasq_conf(domains, carved, private_dns(allowlist)),
         # runs with the check off too: one entrypoint path
         RELAY_CONF: relay_conf(domains),
     }

@@ -345,6 +345,13 @@ def test_describe_change_names_carve_outs_as_denied():
     assert lines == ["+ denylist docs.github.com"]
 
 
+def test_describe_change_names_private_dns_entries():
+    saved = {"argv": ["img"], "inputs": ["sha256:1", "github.com"]}
+    inputs = ["sha256:1", "github.com", "~corp.example.com"]
+    lines = containers.describe_change(saved, ["img"], inputs)
+    assert lines == ["+ private_dns corp.example.com"]
+
+
 def test_describe_change_of_private_inputs_only():
     saved = {"argv": ["create", "img"], "inputs": ["sha256:1"]}
     lines = containers.describe_change(saved, ["create", "img"], ["sha256:1"])

@@ -522,7 +522,7 @@ def _config(args: argparse.Namespace) -> None:
     installed = images.installed_agents(image) if built else None
     agents_in = installed or ()
     config_allowlist = cfg.allowlist_for(a.name for a in agents_in)
-    allowlist = firewall.compose(config_allowlist, agents_in, cfg.denylist)
+    allowlist = firewall.compose(config_allowlist, agents_in, cfg.denylist, cfg.private_dns)
     repos = project.resolve_repos(p, cfg.repos, cfg.dest)
     print(config_text(p, layers, cfg, installed, allowlist, repos))
 
@@ -574,9 +574,11 @@ def config_text(
         + _set_in(layers, lambda c: c.session_max_connections),
         *_listed("allowlist (base, agents', config's)",
                  (e + _from(layers, e, lambda c: c.allowlist_for(names))
-                  for e in allowlist if not e.startswith(firewall.CARVE_OUT))),
+                  for e in allowlist if not e.startswith(firewall.MARKS))),
         *_listed("denylist (taken out of the allowlist)",
                  (e + _from(layers, e, lambda c: c.denylist) for e in cfg.denylist)),
+        *_listed("private_dns (may answer with private addresses)",
+                 (e + _from(layers, e, lambda c: c.private_dns) for e in cfg.private_dns)),
         *_listed("mounts (config's, installed agents')",
                  (m + _from(layers, m, lambda c: c.mounts_for(names))
                   for m in cfg.mounts_for(names))),

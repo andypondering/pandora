@@ -564,6 +564,21 @@ def test_config_text_before_a_build():
         in text.splitlines()
     )
     assert "denylist (taken out of the allowlist): -" in text.splitlines()
+    assert "private_dns (may answer with private addresses): -" in text.splitlines()
+
+
+def test_config_text_lists_private_dns_apart_from_the_allowlist():
+    cfg = config.Config(allowlist=("corp.example.com",), private_dns=("corp.example.com",))
+    allowlist = ("corp.example.com", "~corp.example.com")
+    layers: list[tuple[config.Layer, Path, config.Config]] = [("project", Path("/c"), cfg)]
+    lines = cli.config_text(PROJECT, layers, cfg, None, allowlist, ()).splitlines()
+    i = lines.index("allowlist (base, agents', config's):")
+    assert lines[i + 1 : i + 3] == [
+        "  corp.example.com (project)",
+        "denylist (taken out of the allowlist): -",
+    ]
+    i = lines.index("private_dns (may answer with private addresses):")
+    assert lines[i + 1] == "  corp.example.com (project)"
 
 
 def test_config_text_log_unlimited():

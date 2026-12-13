@@ -30,7 +30,7 @@ Global options, before the command:
 | `build [--no-cache]` | builds the project image |
 | `config` | prints the effective config |
 | `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
-| `firewall reload` (or `fw reload`) | applies the allowlist, denylist and `check_hostnames` to the running firewall; the agent keeps running |
+| `firewall reload` (or `fw reload`) | applies the `firewall.*` settings to the running firewall; the agent keeps running |
 | `logs [-f] [-n N] [firewall\|pandora]` | the firewall's log (blocked packets, refused connections, reloads) and Pandora's activity log, merged; one of them by name |
 | `fw logs [-f] [-n N]` | `logs firewall` |
 | `exec`, `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
@@ -162,8 +162,8 @@ config. Linked worktrees the agent made inside a moved clone still point at the 
 
 ### `firewall reload`
 
-`pandora firewall reload` (or `fw reload`) applies the allowlist, denylist and
-`firewall.check_hostnames` to the running firewall, which keeps its network namespace: the
+`pandora firewall reload` (or `fw reload`) applies the allowlist, denylist,
+`firewall.check_hostnames` and `firewall.private_dns` to the running firewall, which keeps its network namespace: the
 agent container and its sessions keep running. It says what changed, or that nothing did.
 A stopped or missing firewall, or one made from an older firewall image, is refused: run
 `pandora up`. Details: [firewall.md](firewall.md#reloading).

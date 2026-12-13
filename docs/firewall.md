@@ -173,7 +173,8 @@ port, TCP and UDP: `192.168.1.50:11434`, `[fd00::1]:443`, `10.0.0.0/8:22`,
 Addresses and ranges go into the ruleset as is, private and local ones too: what you list
 is reachable, whatever its range, and `0.0.0.0/0` includes your host and LAN. Nothing
 unlisted is: your host, LAN and other containers stay out of reach until you allowlist
-them, or a domain you allowlist answers with their addresses.
+them. A domain's DNS answer with such an address is dropped, unless you list the domain in
+[`firewall.private_dns`](config.md#firewallprivate_dns).
 
 A domain **covers its subdomains**, in both lists: `github.com` allowed also allows
 `api.github.com` and `gist.github.com`; `github.com` denied takes all of them out. A denied
@@ -208,6 +209,9 @@ only resolver (the agent's container reads the firewall's `/etc/resolv.conf`, wh
 - a name under an allowlisted domain goes to the upstream nameservers (the ones Docker gave
   the firewall); dnsmasq adds each address in the answer to the allowed sets, then answers.
   Whatever address a CDN hands out is the one allowed, so rotation breaks nothing;
+- an answer holding a private, loopback, link-local or CG-NAT address is dropped whole
+  (dnsmasq's `stop-dns-rebind`): the agent gets no address and none is allowed. Domains in
+  [`firewall.private_dns`](config.md#firewallprivate_dns) are exempt;
 - any other name has no upstream nameserver in dnsmasq's config: dnsmasq answers REFUSED,
   and no DNS query leaves with it.
 
@@ -264,8 +268,8 @@ keep connections from reaching the relay, which skips the hostname check. Only t
 
 ### Reloading
 
-`pandora fw reload` applies a changed allowlist, denylist or `firewall.check_hostnames`
-without recreating the firewall, so the agent keeps the network namespace and its sessions:
+`pandora fw reload` applies a changed allowlist, denylist, `firewall.check_hostnames` or
+`firewall.private_dns` without recreating the firewall, so the agent keeps the network namespace and its sessions:
 
 1. Pandora writes the three files to its state dir, as at create, and copies them into the
    firewall beside the current ones (`*.new`).
@@ -319,9 +323,12 @@ rather than an unfiltered one. A restarted firewall doesn't reconnect a running 
   network), run `pandora restart`.
 - **Allowed domains accept anything** the agent sends them: see
   [security.md](security.md#what-pandora-does-not-protect-against).
-- **Allowed domains choose their addresses**: an allowlisted domain whose DNS answers with a
-  private address (your LAN, your host) opens that address. Allowlist only domains whose DNS
-  you trust: not names anyone can point anywhere (`nip.io`-style, dynamic DNS).
+- **Allowed domains choose their public addresses**: an allowlisted domain's DNS opens
+  whatever public address it answers with. Answers with a private, loopback, link-local or
+  CG-NAT address are dropped whole, with a `possible DNS-rebind attack detected: <name>`
+  line in the firewall log; a domain in `firewall.private_dns` may answer with them, so
+  list only domains whose DNS you trust there, never names anyone can point anywhere
+  (`nip.io`-style, dynamic DNS).
 - **Build steps** in `.pandora/Dockerfile` run with the build's network, not the firewall.
 - **The denylist removes entries, not addresses**: on ports other than 80 and 443, or with
   the hostname check off, a denied domain stays reachable through any address it shares

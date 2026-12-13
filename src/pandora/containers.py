@@ -258,6 +258,8 @@ def _entry(entry: str) -> str:
     """A firewall entry as describe_change names it."""
     if entry.startswith(firewall.CARVE_OUT):
         return f"denylist {entry.removeprefix(firewall.CARVE_OUT)}"
+    if entry.startswith(firewall.PRIVATE_DNS):
+        return f"private_dns {entry.removeprefix(firewall.PRIVATE_DNS)}"
     return f"allowlist {entry}"
 
 
@@ -393,7 +395,9 @@ def _firewall(
     """The firewall for cfg (merged) and the installed agents."""
     installed = tuple(installed)
     config_allowlist = cfg.allowlist_for(a.name for a in installed)
-    allowlist = list(firewall.compose(config_allowlist, installed, cfg.denylist))
+    allowlist = list(
+        firewall.compose(config_allowlist, installed, cfg.denylist, cfg.private_dns)
+    )
     check = cfg.check_hostnames is not False  # unset: on
     log = firewall.log_opts(cfg.log_size(), cfg.log_files())
     argv = firewall.create_argv(

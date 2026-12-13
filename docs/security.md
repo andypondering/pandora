@@ -121,7 +121,7 @@ credentials in its env and mounts. Your choices that weaken the sandbox, and are
 | You configure | Effect |
 |---|---|
 | a domain in the allowlist | the agent can send data there |
-| a private address or range in the allowlist, or a domain whose DNS answers with one | the agent reaches that host on your LAN, your Docker host or a cloud VM's metadata service |
+| a private address or range in the allowlist, or a domain in `firewall.private_dns` | the agent reaches that host on your LAN, your Docker host or a cloud VM's metadata service |
 | a read-write mount | the agent writes that host path, as your user |
 | `nested_containers = true` | user namespaces and a wider seccomp profile: the agent reaches more of the host's kernel ([docker-in-docker.md](docker-in-docker.md#containers-inside-the-agent-container)) |
 | a mount of the Docker socket | root on the Docker host: the sandbox is gone ([docker-in-docker.md](docker-in-docker.md#the-hosts-docker-socket)) |

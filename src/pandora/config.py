@@ -40,7 +40,7 @@ Layer = Literal["system", "user", "project", "local"]
 
 # Every key: tables' subkeys, then plain top-level keys; an agent's table takes _AGENT_KEYS
 _TABLES = {
-    "firewall": {"allowlist", "denylist", "check_hostnames"},
+    "firewall": {"allowlist", "denylist", "check_hostnames", "private_dns"},
     "git": {"name", "email"},
     "log": {"dir", "max_size", "max_file"},
     "session": {"request_timeout", "max_connections"},
@@ -85,6 +85,7 @@ class Config:
     allowlist: tuple[str, ...] = ()
     denylist: tuple[str, ...] = ()  # taken out of every allowlist, agents' included
     check_hostnames: bool | None = None  # None: not set in this file, which means true
+    private_dns: tuple[str, ...] = ()  # domains whose answers may hold private addresses
     nested_containers: bool | None = None  # None: not set in this file, which means false
     mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
     # (target, link), absolute in the container
@@ -228,6 +229,7 @@ def merge(configs: Iterable[Config]) -> Config:
         allowlist=tuple(dict.fromkeys(e for c in files for e in c.allowlist)),
         denylist=tuple(dict.fromkeys(e for c in files for e in c.denylist)),
         check_hostnames=_last(c.check_hostnames for c in files),
+        private_dns=tuple(dict.fromkeys(e for c in files for e in c.private_dns)),
         nested_containers=_last(c.nested_containers for c in files),
         mounts=tuple(m for c in files for m in c.mounts),
         # in order: the last one wins
@@ -322,6 +324,7 @@ def _parse(
         allowlist=_firewall_list(data, "allowlist"),
         denylist=_firewall_list(data, "denylist"),
         check_hostnames=_bool(_table(data, "firewall"), "check_hostnames", "firewall."),
+        private_dns=_private_dns(_table(data, "firewall")),
         nested_containers=_bool(data, "nested_containers"),
         mounts=tuple(
             _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
@@ -367,6 +370,19 @@ def _firewall_list(data: dict[str, Any], key: str) -> tuple[str, ...]:
     _check_keys(firewall, _TABLES["firewall"], "firewall.")
     entries = _str_list(firewall.get(key, []), key)
     return tuple(_firewall_entry(e, key) for e in entries)
+
+
+def _private_dns(firewall: dict[str, Any]) -> tuple[str, ...]:
+    entries = _str_list(firewall.get("private_dns", []), "private_dns")
+    return tuple(_private_dns_entry(e) for e in entries)
+
+
+def _private_dns_entry(value: str) -> str:
+    domain = value.lower()
+    # an all-digit last label: an IPv4 address, as in _firewall_entry
+    if not _DOMAIN.fullmatch(domain) or domain.rsplit(".", 1)[1].isdigit():
+        raise Error(f"private_dns entry {value!r} is not a domain name")
+    return domain
 
 
 def _bool(table: dict[str, Any], key: str, prefix: str = "") -> bool | None:

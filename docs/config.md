@@ -20,6 +20,7 @@ and lists from every file are combined ([Merging](#merging)):
 | `firewall.allowlist` | string[] | `[]` | unioned |
 | `firewall.denylist` | string[] | `[]` | unioned; final |
 | `firewall.check_hostnames` | bool | `true` | last file wins |
+| `firewall.private_dns` | string[] | `[]` | unioned |
 | `mounts` | string[] | `[]` | appended |
 | `symlinks` | string[] | `[]` | appended; a link path's last entry wins |
 | `repos` | string[] | `[]` | appended |
@@ -100,7 +101,7 @@ allowlist entry. Any user's files override it: it is not a policy the user can't
 
 ## Merging
 
-- **Allowlists and denylists** are each unioned. A denylist entry from any file takes that
+- **Allowlists, denylists and `firewall.private_dns`** are each unioned. A denylist entry from any file takes that
   entry out of the result, an agent's own domains included. Nothing allows a denied entry
   again: remove it from the file that denies it.
 - **`mounts`, `env`, `env_file`** are passed to Docker in file order (system, user,
@@ -187,6 +188,23 @@ without a server name, or other traffic on those ports.
 
 ```toml
 firewall.check_hostnames = false
+```
+
+### `firewall.private_dns`
+
+`string[]`, default `[]`; unioned across files.
+
+Domains whose DNS may answer with private addresses: your company's internal names, a
+registry on your LAN. The firewall's resolver drops any other answer that holds a private,
+loopback, link-local or CG-NAT address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+`100.64.0.0/10`, `169.254.0.0/16`, `127.0.0.0/8`, IPv6 `fe80::/10`, `fd00::/8`), so an
+allowlisted domain's DNS can't open your LAN, your Docker host or a cloud VM's metadata
+service ([firewall.md](firewall.md#limits)). An entry covers its subdomains. It allows
+nothing by itself: the domain must also be allowlisted.
+
+```toml
+firewall.allowlist = ["git.corp.example.com"]
+firewall.private_dns = ["corp.example.com"]
 ```
 
 ### `env`
@@ -432,7 +450,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 
 | Change | Applied by |
 |---|---|
-| allowlist (an agent's too), denylist, `firewall.check_hostnames` | `fw reload`: the running firewall applies them, the agent keeps running; or `up`: asks to recreate the firewall and agent |
+| allowlist (an agent's too), denylist, `firewall.check_hostnames`, `firewall.private_dns` | `fw reload`: the running firewall applies them, the agent keeps running; or `up`: asks to recreate the firewall and agent |
 | `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`), `nested_containers` | `up`: asks to recreate the agent |
 | `symlinks` (an agent's too) | `up` makes them, in the running container; no recreate |
 | `repos` | `up` clones a new entry; no recreate. A removed entry's clone stays until `down -v` |

@@ -308,6 +308,22 @@ def test_denylist_entry_checked(tmp_path):
         load_text(tmp_path, '[firewall]\ndenylist = ["not a domain"]')
 
 
+def test_private_dns_domains_normalized(tmp_path):
+    c = load_text(tmp_path, '[firewall]\nprivate_dns = ["Corp.Example.COM"]')
+    assert c.private_dns == ("corp.example.com",)
+
+
+@pytest.mark.parametrize("entry", ["10.0.0.0/8", "10.1.2.3", "host-gateway", "a.com:53", "x y"])
+def test_private_dns_takes_only_domains(tmp_path, entry):
+    with pytest.raises(Error, match=f"private_dns entry '{entry}' is not a domain name"):
+        load_text(tmp_path, f'[firewall]\nprivate_dns = ["{entry}"]')
+
+
+def test_private_dns_unioned_across_files():
+    merged = merge([Config(private_dns=("a.com", "b.com")), Config(private_dns=("b.com",))])
+    assert merged.private_dns == ("a.com", "b.com")
+
+
 # mounts: only a bind's source is rewritten
 
 

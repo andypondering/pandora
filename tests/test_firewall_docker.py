@@ -58,6 +58,22 @@ def fw_ranges(tmp_path, fw_image):
     yield from started(tmp_path, fw_image, allow, deny)
 
 
+# nip.io's DNS answers <address>.nip.io with that address: anyone's name for a private one
+PRIVATE_NAME, PRIVATE_IP = "10.1.2.3.nip.io", "10.1.2.3"
+
+
+@pytest.fixture
+def fw_nip(tmp_path, fw_image):
+    """As fw, allowing nip.io."""
+    yield from started(tmp_path, fw_image, ["nip.io"], [])
+
+
+@pytest.fixture
+def fw_nip_private(tmp_path, fw_image):
+    """As fw_nip, with nip.io in private_dns."""
+    yield from started(tmp_path, fw_image, ["nip.io"], [], private_dns=("nip.io",))
+
+
 @pytest.fixture
 def fw_relay(tmp_path, fw_image):
     """As fw with the hostname check, also allowing githubusercontent.com and cloudflare.com
@@ -74,9 +90,10 @@ def started(
     allowlist: list[str],
     denylist: list[str],
     check_hostnames: bool = False,
+    private_dns: tuple[str, ...] = (),
 ):
     p = make_project(tmp_path)
-    entries = firewall.compose(allowlist, [], denylist=denylist)
+    entries = firewall.compose(allowlist, [], denylist=denylist, private_dns=private_dns)
     image_id = docker.image_id(fw_image)
     firewall.start(p, entries, fw_image, image_id, check_hostnames=check_hostnames)
     sh("docker", "run", "-d", "--name", p.container, f"--network=container:{p.firewall}",
@@ -158,6 +175,22 @@ def test_allowlisted_range_reachable(fw_ranges):
 def test_denied_address_blocked_though_an_allowed_domain_resolves_to_it(fw_ranges):
     assert "1.1.1.1" in lookup(fw_ranges.container, "one.one.one.one").stdout.split()
     assert not reaches(fw_ranges.container, "1.1.1.1", 443)
+
+
+def test_private_answer_of_an_allowed_domain_is_dropped(fw_nip):
+    assert not lookup(fw_nip.container, PRIVATE_NAME).stdout.strip()
+    assert PRIVATE_IP not in resolved_v4(fw_nip)
+    line = f"possible DNS-rebind attack detected: {PRIVATE_NAME}"
+    for _ in range(50):  # dnsmasq's stderr reaches docker logs a moment later
+        if line in docker.output(fw_nip.firewall):
+            break
+        time.sleep(0.1)
+    assert line in docker.output(fw_nip.firewall)
+
+
+def test_private_dns_domain_answers_private_addresses(fw_nip_private):
+    assert lookup(fw_nip_private.container, PRIVATE_NAME).stdout.split() == [PRIVATE_IP]
+    assert PRIVATE_IP in resolved_v4(fw_nip_private)
 
 
 def test_host_network_blocked(fw):

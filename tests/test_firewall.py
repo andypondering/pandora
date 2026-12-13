@@ -35,6 +35,13 @@ def test_compose_denylist_wins_over_every_source():
     assert composed == ("a.example.com", "github.com", "!1.2.3.4")
 
 
+def test_compose_marks_private_dns_domains_last():
+    composed = firewall.compose(
+        ("github.com",), [], denylist=("docs.github.com",), private_dns=("corp.example.com",)
+    )
+    assert composed == ("github.com", "!docs.github.com", "~corp.example.com")
+
+
 def test_compose_denied_domain_takes_out_its_subdomains_too():
     composed = firewall.compose(
         ("github.com", "api.github.com", "notgithub.com", "pypi.org"),
@@ -482,6 +489,8 @@ def test_dnsmasq_conf_forwards_and_adds_only_allowlisted_domains():
         "log-facility=-",
         # no HTTPS/SVCB answers: clients get no ECH config and send a cleartext SNI
         "filter-rr=HTTPS,SVCB",
+        # drop answers with private, loopback or link-local addresses
+        "stop-dns-rebind",
         "nftset=/github.com/4#inet#pandora#resolved_v4,6#inet#pandora#resolved_v6",
         "nftset=/pypi.org/4#inet#pandora#resolved_v4,6#inet#pandora#resolved_v6",
     ]
@@ -494,6 +503,18 @@ def test_dnsmasq_conf_gives_carve_outs_no_answer():
         "nftset=/github.com/4#inet#pandora#resolved_v4,6#inet#pandora#resolved_v6\n"
         "local=/docs.github.com/\n"
     )
+
+
+def test_dnsmasq_conf_lets_private_dns_domains_answer_private_addresses():
+    conf = firewall.dnsmasq_conf(["corp.example.com"], private=["corp.example.com"])
+    assert conf.endswith("rebind-domain-ok=/corp.example.com/\n")
+
+
+def test_split_and_carve_outs_skip_private_dns_entries():
+    entries = ["github.com", "!docs.github.com", "~corp.example.com"]
+    assert firewall.split(entries) == (("github.com",), ())
+    assert firewall.carve_outs(entries) == (("docs.github.com",), ())
+    assert firewall.private_dns(entries) == ("corp.example.com",)
 
 
 def test_dnsmasq_conf_without_domains_answers_nothing():
@@ -598,6 +619,8 @@ def test_dnsmasq_conf_refuses_what_is_not_a_domain(domain):
         firewall.dnsmasq_conf([domain])
     with pytest.raises(Error, match="not a domain name"):
         firewall.dnsmasq_conf([], [domain])
+    with pytest.raises(Error, match="not a domain name"):
+        firewall.dnsmasq_conf([], private=[domain])
 
 
 def test_resolver_is_the_local_dnsmasq():
