@@ -155,6 +155,30 @@ COPILOT_PINNED = "1.0.124"  # an older release, in tests/data/copilot-releases
 PKG = "/usr/local/lib/copilot/pkg"  # copilot's package, unpacked at build
 
 
+@pytest.fixture(scope="session")
+def with_qwen(base, tmp_path_factory):
+    """The base image plus qwen: `latest` (bare), then pinned to QWEN_PINNED (the last
+    install wins; its release metadata from FAKE_CURL); removed after."""
+    tag = f"pandora-test-{base.replace(':', '-')}-qwen"
+    ctx = tmp_path_factory.mktemp("qwen")
+    (ctx / "fake.sh").write_text(FAKE_CURL)
+    (ctx / "Dockerfile").write_text(
+        f"FROM {base}\nCOPY fake.sh /tmp/fake.sh\n"
+        "RUN pandora-install-agent qwen && bash -c '. /tmp/fake.sh && "
+        f"PATH=/tmp/bin:$PATH pandora-install-agent qwen:{QWEN_PINNED}' "
+        "&& rm -rf /tmp/fake.sh /tmp/bin /tmp/releases\n"
+    )
+    subprocess.run(
+        ["docker", "build", "-q", "-t", tag, str(ctx)],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    yield tag
+    subprocess.run(["docker", "rmi", tag], check=False, capture_output=True)
+
+
+QWEN_PINNED = "0.29.9"  # an older release, in tests/data/qwen-releases
+
+
 def stable() -> str:
     return subprocess.run(
         ["curl", "-fsSL", f"{CLAUDE_RELEASES}/stable"],
@@ -163,7 +187,7 @@ def stable() -> str:
 
 
 CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
-# codex's, opencode's and copilot's release metadata from GitHub's API, trimmed to what install.sh
+# codex's, opencode's, copilot's and qwen's release metadata from GitHub's API, trimmed to what install.sh
 # reads: tests other than the `latest` installs spare the API's rate limit (60 calls an hour
 # per IP)
 RELEASES = Path(__file__).parent / "data"
@@ -215,14 +239,15 @@ def fake_release_script() -> str:
     )
 
 
-# A curl ahead of the real one: codex's, opencode's and copilot's API calls for a tagged release get
+# A curl ahead of the real one: codex's, opencode's, copilot's and qwen's API calls for a tagged release get
 # /tmp/releases' copy (404 when none), and TAMPER=ratelimit a refusal; codex's downloads come
 # from there when it has them (FAKE_RELEASE). TAMPER=manifest edits claude's downloaded
 # manifest (its signature no longer matches), TAMPER=binary serves a fake claude binary (not
 # its checksum); for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake
 # package, TAMPER=signature serves the signature of another release's package (another signer
 # tag too); for opencode, TAMPER=ocsums edits the checksum list, TAMPER=ocpackage serves a
-# fake tarball; for copilot, TAMPER=cpsums and TAMPER=cppackage do the same.
+# fake tarball; for copilot, TAMPER=cpsums and TAMPER=cppackage do the same; for qwen,
+# TAMPER=qwsums and TAMPER=qwpackage.
 FAKE_CURL = releases_script() + fake_release_script() + r"""mkdir -p /tmp/bin && cat > /tmp/bin/curl <<'EOF'
 #!/bin/bash
 out=$3 url=$4
@@ -233,6 +258,9 @@ ratelimit:https://api.github.com/*) echo '{"message":"API rate limit exceeded"}'
   if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
 *:https://api.github.com/repos/anomalyco/opencode/releases/tags/v*)
   f=/tmp/releases/opencode/${url##*/v}.json
+  if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
+*:https://api.github.com/repos/QwenLM/qwen-code/releases/tags/v*)
+  f=/tmp/releases/qwen/${url##*/v}.json
   if [ -e "$f" ]; then cp "$f" "$out"; printf 200; else echo '{}' > "$out"; printf 404; fi ;;
 *:https://api.github.com/repos/github/copilot-cli/releases/tags/v*)
   f=/tmp/releases/copilot/${url##*/v}.json
@@ -249,6 +277,8 @@ ocsums:*/opencode/*/SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
 ocpackage:*/opencode-linux-*.tar.gz) echo fake > "$out" ;;
 cpsums:*/copilot-cli/*/SHA256SUMS.txt) /usr/bin/curl "$@" && echo extra >> "$out" ;;
 cppackage:*/copilot-linux*.tar.gz) echo fake > "$out" ;;
+qwsums:*/qwen-code/*/SHA256SUMS) /usr/bin/curl "$@" && echo extra >> "$out" ;;
+qwpackage:*/qwen-code-linux-*.tar.gz) echo fake > "$out" ;;
 *) exec /usr/bin/curl "$@" ;;
 esac
 EOF
@@ -397,6 +427,7 @@ def test_agents_runtime_data_stays_out(base):
         "/opt/pandora/agents/codex/install.sh",
         "/opt/pandora/agents/copilot/install.sh",
         "/opt/pandora/agents/opencode/install.sh",
+        "/opt/pandora/agents/qwen/install.sh",
     ]
     assert out(base, "cat", "/etc/pandora/agents") == ""
 
@@ -673,4 +704,52 @@ def test_copilot_refuses_a_tampered_download(default_base, tamper, message):
     r = copilot_with_fake_curl(default_base, f"copilot:{COPILOT_PINNED}", tamper)
     assert r.returncode != 0
     assert f"copilot: {message}" in r.stderr
+    assert "INSTALLED" not in r.stderr
+
+
+@pytest.mark.agents
+def test_qwen_installed(with_qwen):
+    version = out(with_qwen, "qwen", "--version", opts=("-u", "agent", *SAFE))
+    assert version == QWEN_PINNED  # the pinned install replaced latest
+    assert out(with_qwen, "stat", "-c", "%U %a", "/usr/local/bin/qwen") == "root 755"
+    # the agent can't write the install: Node and qwen's code are root's
+    r = run(with_qwen, "find", "/usr/local/lib/qwen-code", "-writable", opts=("-u", "agent"))
+    assert r.stdout == ""
+    assert out(with_qwen, "cat", "/etc/pandora/agents") == "qwen"
+    dirs = ["/home/agent/.qwen", "/etc/qwen-code"]  # the volume's mount point; the links' dir
+    assert out(with_qwen, "stat", "-c", "%U", *dirs).split() == ["agent"] * len(dirs)
+
+
+def qwen_with_fake_curl(base: str, spec: str, tamper: str = "") -> subprocess.CompletedProcess:
+    script = FAKE_CURL + (
+        f"PATH=/tmp/bin:$PATH pandora-install-agent {spec}; s=$?\n"
+        "[ ! -e /usr/local/bin/qwen ] || echo INSTALLED >&2\n"
+        "exit $s\n"
+    )
+    return run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
+
+
+def test_qwen_refuses_a_missing_release(default_base):
+    r = qwen_with_fake_curl(default_base, "qwen:0.0.1")
+    assert r.returncode != 0
+    assert "qwen: no release 0.0.1" in r.stderr
+
+
+def test_qwen_tells_a_refusal_from_a_missing_release(default_base):
+    r = qwen_with_fake_curl(default_base, f"qwen:{QWEN_PINNED}", "ratelimit")
+    assert r.returncode != 0
+    assert "qwen: GitHub's API refused (HTTP 403), likely its rate limit" in r.stderr
+
+
+@pytest.mark.parametrize(
+    ("tamper", "message"),
+    [
+        ("qwsums", f"checksum mismatch for the {QWEN_PINNED} checksum list"),
+        ("qwpackage", f"checksum mismatch for {QWEN_PINNED}"),
+    ],
+)
+def test_qwen_refuses_a_tampered_download(default_base, tamper, message):
+    r = qwen_with_fake_curl(default_base, f"qwen:{QWEN_PINNED}", tamper)
+    assert r.returncode != 0
+    assert f"qwen: {message}" in r.stderr
     assert "INSTALLED" not in r.stderr

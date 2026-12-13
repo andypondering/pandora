@@ -1,0 +1,8 @@
+# qwen's runtime domains for a Qwen account sign-in (subscription). GitHub (download) is
+# needed only at build; usage statistics and the update check stay blocked.
+# API keys and Coding Plans are the user's to allow: docs/agents/qwen.md lists them.
+# sign-in
+auth.qwen.ai
+chat.qwen.ai
+# the account's API, web search
+api.qwen.ai

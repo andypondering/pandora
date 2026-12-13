@@ -1,0 +1,20 @@
+# qwen, Alibaba's Qwen Code: how Pandora installs and runs it.
+command = "qwen"
+# NOTE: --yolo is an option of the bare command only: before a subcommand qwen reads both as
+# a prompt (`qwen --yolo mcp list` runs "mcp list" headless), so subcommands get none
+skip_permissions = ["--yolo"]
+
+[skip_permissions_after]
+
+[env]
+# usage statistics to Alibaba's RUM host; the env wins over a repo's .qwen/settings.json
+QWEN_USAGE_STATISTICS_ENABLED = "0"
+# the daily models.dev catalog refresh (not allowed: qwen uses the catalog it ships)
+QWEN_CODE_MODELS_DEV_REFRESH = "off"
+# NOTE: the headless "--yolo and no sandbox" notice: the container is the sandbox
+QWEN_CODE_SUPPRESS_YOLO_WARNING = "1"
+
+# Per-project volume `pandora-<key>-qwen-config`; install.sh creates the mount point.
+# NOTE: no env switch for the update check: the docs recommend `general.enableAutoUpdate`.
+[volumes]
+config = "/home/agent/.qwen" # settings.json, oauth_creds.json, sessions (projects/), debug logs

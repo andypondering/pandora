@@ -141,7 +141,8 @@ The firewall's allowlist is the union of:
    copilot: `github.com`, `api.githubcopilot.com` and its per-plan
    `api.{individual,business,enterprise}.githubcopilot.com`;
    opencode: `models.opencode.ai`, its model list; your model provider's are yours to allow:
-   [agents/opencode.md](agents/opencode.md#choosing-a-provider));
+   [agents/opencode.md](agents/opencode.md#choosing-a-provider);
+   qwen: `auth.qwen.ai`, `chat.qwen.ai`, `api.qwen.ai`);
 3. your config files' `firewall.allowlist` entries (system, user, project, local: see
    [config.md](config.md)), and each installed agent's `firewall.allowlist` in its table
    (`[opencode]`: [config.md](config.md#agent-settings)),

@@ -16,7 +16,8 @@ out of the agent's reach. Self-update needs two things a sandbox would otherwise
   `PATH`.
 - **The release host on the allowlist.** Images are built without the egress firewall;
   updates would run behind it. Claude Code needs `downloads.claude.ai`; agy needs its release
-  manifest host and `storage.googleapis.com`; Codex and Copilot need GitHub; opencode needs `opencode.ai` and npm's registry.
+  manifest host and `storage.googleapis.com`; Codex and Copilot need GitHub; opencode needs `opencode.ai` and npm's registry; Qwen Code needs
+  npm's registry and its release host, GitHub or Alibaba Cloud's object storage.
 
 ## Security holes
 
@@ -40,7 +41,7 @@ out of the agent's reach. Self-update needs two things a sandbox would otherwise
 ## What self-update would not open
 
 - **A foothold.** The agent already runs any code as its user, and can already leave code
-  that every later session runs: its config folder (`~/.claude`, `~/.gemini`, `~/.codex`, `~/.copilot`, `~/.config/opencode`), kept across
+  that every later session runs: its config folder (`~/.claude`, `~/.gemini`, `~/.codex`, `~/.copilot`, `~/.config/opencode`, `~/.qwen`), kept across
   sessions for sign-in, holds settings with hooks, MCP servers, plugins and instruction files
   that load at each start. The holes above are about commands and network, not persistence.
 - **A weaker download check, for Claude Code.** Its updater verifies each release manifest
@@ -50,7 +51,8 @@ out of the agent's reach. Self-update needs two things a sandbox would otherwise
 ## How Pandora keeps updates off
 
 Each agent's binary is installed root-owned under `/usr/local` (Codex's package in
-`/usr/local/lib/codex`, linked from `/usr/local/bin`), the agent runs as an unprivileged
+`/usr/local/lib/codex`, linked from `/usr/local/bin`; Qwen Code's in
+`/usr/local/lib/qwen-code`), the agent runs as an unprivileged
 user, and no user-writable folder is on `PATH`. Where an agent has an env switch, its
 definition turns the updater off as well. Tested in December 2026:
 
@@ -79,6 +81,12 @@ definition turns the updater off as well. Tested in December 2026:
    version. `COPILOT_AUTO_UPDATE=false` stops the downloads and makes it run its own
    version; Pandora sets it, and runs the copy unpacked at build
    (`COPILOT_CLI_DIST_DIR`; read in Copilot's launcher, 1.0.125).
+7. **Qwen Code fails to update, with a misleading message.** Its updater replaces its whole
+   install folder, and takes a lock in the folder above it: `/usr/local/lib`, root's. So
+   `qwen update` finds an update and fails with "Another update is already in progress"
+   (tested with 0.29.9). With that folder writable, the same update succeeds and adds a
+   `PATH` block to `~/.bashrc`. It has a config switch, no env one: Pandora recommends
+   `general.enableAutoUpdate: false` ([agents/qwen.md](agents/qwen.md#recommended-settings)).
 
 The gain self-update would bring is skipping a rebuild. To update, rebuild
 ([agents.md](agents.md#updates)).

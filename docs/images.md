@@ -59,6 +59,7 @@ RUN pandora-install-agent claude:latest
 # RUN pandora-install-agent codex:latest
 # RUN pandora-install-agent copilot:latest
 # RUN pandora-install-agent opencode:latest
+# RUN pandora-install-agent qwen:latest
 
 # Project build steps
 RUN apt-get update && apt-get install -y --no-install-recommends python3 nodejs \

@@ -6,7 +6,7 @@ from pandora import Error, agents, config
 
 
 def test_names_lists_shipped_agents():
-    assert agents.names() == ("agy", "claude", "codex", "copilot", "opencode")
+    assert agents.names() == ("agy", "claude", "codex", "copilot", "opencode", "qwen")
 
 
 def test_config_knows_the_shipped_agents():
@@ -88,6 +88,21 @@ def test_opencode():
         "config": "/home/agent/.config/opencode",
     }
     assert a.allowlist == ("models.opencode.ai",)  # providers are the user's to allow
+
+
+def test_qwen():
+    a = agents.load("qwen")
+    assert a.command == "qwen"
+    # --yolo belongs to the bare command; before a subcommand qwen reads both as a prompt
+    assert a.skip_permissions == ("--yolo",)
+    assert a.skip_permissions_after == {}
+    assert a.env == {
+        "QWEN_USAGE_STATISTICS_ENABLED": "0",
+        "QWEN_CODE_MODELS_DEV_REFRESH": "off",
+        "QWEN_CODE_SUPPRESS_YOLO_WARNING": "1",
+    }
+    assert a.volumes == {"config": "/home/agent/.qwen"}
+    assert a.allowlist == ("auth.qwen.ai", "chat.qwen.ai", "api.qwen.ai")
 
 
 @pytest.mark.parametrize("name", agents.names())
