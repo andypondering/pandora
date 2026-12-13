@@ -217,6 +217,23 @@ def test_upload_pack_refuses_a_hidden_sha_even_asked_for_v2(
     assert git(agent, "cat-file", "-e", stash, check=False).returncode != 0
 
 
+@pytest.mark.parametrize(
+    "allow", ["allowTipSHA1InWant", "allowReachableSHA1InWant", "allowAnySHA1InWant"]
+)
+def test_upload_pack_refuses_a_hidden_sha_whatever_the_users_config(
+    project, tmp_path, monkeypatch, allow
+):
+    gitconfig = tmp_path / "gitconfig"
+    gitconfig.write_text(f"[uploadpack]\n\t{allow} = true\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
+    stash = git(project.main_worktree, "rev-parse", "refs/stash").stdout.strip()
+    with session.serving(project) as sock:
+        agent = clone(tmp_path, sock)
+        r = git(agent, "fetch", "origin", stash, check=False)
+    assert r.returncode != 0
+    assert git(agent, "cat-file", "-e", stash, check=False).returncode != 0
+
+
 def test_published_fetches_into_pandora_refs(project, tmp_path):
     host = project.main_worktree
     pushed = tmp_path / "clone"  # stands in for the clone behind the pandora remote
@@ -234,9 +251,7 @@ def test_published_fetches_into_pandora_refs(project, tmp_path):
         with connect(sock) as c:
             c.sendall(b"published proj\n")
         assert wait_for(fetched)
-        update = (
-            f"agent push [proj]: fetched pandora: refs/remotes/pandora/main {'0' * 40}..{head}"
-        )
+        update = f"agent push [proj]: fetched pandora: refs/remotes/pandora/main {'0' * 40}..{head}"
         assert wait_for(lambda: update in logged(project))
     assert not (host / ".git" / "FETCH_HEAD").exists()
 

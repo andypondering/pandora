@@ -27,6 +27,8 @@ REQUEST_TIMEOUT = 10  # seconds to send it
 ACCEPT_POLL = 0.1  # seconds between checks for the session's end
 # Only branches and tags: not the stash, other remotes' refs, notes or anything else.
 HIDE_REFS = ("refs/", "!refs/heads/", "!refs/tags/")
+# Pinned off: the user's global config could turn them on, serving hidden refs' objects.
+ALLOW_SHA1 = ("allowTipSHA1InWant", "allowReachableSHA1InWant", "allowAnySHA1InWant")
 EVENTS = {"upload-pack": "agent fetch", "published": "agent push"}  # activity log names
 
 
@@ -78,7 +80,8 @@ def read_request(conn: socket.socket) -> str:
 
 def upload_pack_argv(git_dir: str) -> list[str]:
     hide = (a for ref in HIDE_REFS for a in ("-c", f"uploadpack.hideRefs={ref}"))
-    return [*HOST_GIT, *hide, "upload-pack", "--strict", git_dir]
+    deny = (a for key in ALLOW_SHA1 for a in ("-c", f"uploadpack.{key}=false"))
+    return [*HOST_GIT, *hide, *deny, "upload-pack", "--strict", git_dir]
 
 
 def upload_pack_env(environ: Mapping[str, str]) -> dict[str, str]:

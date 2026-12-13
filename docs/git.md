@@ -157,7 +157,8 @@ During a session, the agent's `origin` reaches your repo through Pandora:
   to the newest live socket and names the clone. Pandora refuses a name it doesn't know.
 - **Fetch.** Pandora runs `git upload-pack` on your repo for the agent, with your hooks and
   fsmonitor off. It serves only branches and tags (`uploadpack.hideRefs`), and with protocol
-  v0 only: v2 would serve any object asked for by its SHA, your stash's too.
+  v0 only: v2 would serve any object asked for by its SHA, your stash's too. The
+  `uploadpack.allow*SHA1InWant` settings are pinned off, whatever your git config says.
 - **Push.** A push lands in the outbox, `/var/lib/pandora/outbox/<name>.git`, in the
   container's filesystem (`up` makes it if missing). Its `post-receive` hook signals the
   session, and Pandora runs `git fetch pandora` in your repo: the same fetch you run, with
