@@ -26,6 +26,7 @@ and lists from every file are combined ([Merging](#merging)):
 | `dest` | string | the repo's dir name | last file wins |
 | `env` | string[] | `[]` | appended; a name's last value wins |
 | `env_file` | path[] | `[]` | appended |
+| `nested_containers` | bool | `false` | last file wins |
 | `git.name` | string | host git's `user.name` | last file wins |
 | `git.email` | string | host git's `user.email` | last file wins |
 | `log.dir` | path | Pandora's state dir | last file wins |
@@ -104,8 +105,8 @@ allowlist entry. Any user's files override it: it is not a policy the user can't
   given twice is Docker's error.
 - **`links`** are made in file order: for a link path given twice, the last one wins.
 - **`repos`** from every file apply, in file order; two entries for one clone are refused.
-- **`git.*`, `log.*`, `firewall.check_hostnames` and `<agent>.skip_permissions`**: the last
-  file that sets one wins.
+- **`git.*`, `log.*`, `firewall.check_hostnames`, `nested_containers` and
+  `<agent>.skip_permissions`**: the last file that sets one wins.
 - **`<agent>.args`, `<agent>.mounts`, `<agent>.links`** from every file apply, in file
   order. Within a file, an installed agent's `mounts` and `links` come after the file's
   top-level ones: a later file's link wins over an earlier file's, table or not.
@@ -305,6 +306,20 @@ Where this repo's clone is, under `/workspaces`: `dest = "app"` clones it at
 sessions by the path they ran in, so a clone kept at the old path after a rename keeps
 them. Refused as a `repos` `DEST` is: absolute, `.`, or leaving `/workspaces`.
 
+### `nested_containers`
+
+`bool`, default `false`; the last file that sets it wins.
+
+Lets the agent run its own containers with rootless Podman inside the agent container. Its
+containers share the agent's network, so the firewall's allowlist applies to them. This
+hands the agent more of the host's kernel: user namespaces, mounts, and a wider seccomp
+profile. Read [docker-in-docker.md](docker-in-docker.md) for what it needs in the image and
+what it costs before you turn it on.
+
+```toml
+nested_containers = true
+```
+
 ### `git.name`, `git.email`
 
 `string`, non-empty, default your `user.name` and `user.email` as host git resolves them in
@@ -398,7 +413,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | Change | Applied by |
 |---|---|
 | allowlist (an agent's too), denylist, `firewall.check_hostnames` | `fw reload`: the running firewall applies them, the agent keeps running; or `up`: asks to recreate the firewall and agent |
-| `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
+| `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`), `nested_containers` | `up`: asks to recreate the agent |
 | `links` (an agent's too) | `up` makes them, in the running container; no recreate |
 | `repos` | `up` clones a new entry; no recreate. A removed entry's clone stays until `down -v` |
 | `dest` | `up` refuses until `pandora repair` moves the clone ([cli.md](cli.md#moving-or-renaming-the-repo)) |

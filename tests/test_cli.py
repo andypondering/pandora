@@ -474,6 +474,7 @@ def test_config_text():
     assert "fake: skip_permissions = true (default)" in lines
     assert "fake: args = --settings '/a b.json' (user)" in lines
     assert "firewall.check_hostnames: true (default)" in lines
+    assert "nested_containers: false (default)" in lines
     assert "git.name: Me (local)" in lines
     assert "git.email: from host git" in lines
     assert "log.max_size: 20m (default)" in lines

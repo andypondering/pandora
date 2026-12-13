@@ -388,6 +388,7 @@ def test_env_file_relative_to_main_worktree(tmp_path):
         ("[nope]\nskip_permissions = true", "nope"),
         ("[git]\nnope = 1", "git.nope"),
         ("[firewall]\ncheck_hostnames = 1", "firewall.check_hostnames"),
+        ('nested_containers = "yes"', "nested_containers must be true or false"),
         ("[git]\nname = 1", "git.name"),
         ('[git]\nemail = ""', "git.email"),
     ],
@@ -598,6 +599,21 @@ def test_check_hostnames_unset_by_default(tmp_path):
 def test_merge_check_hostnames_last_file_wins(files, want):
     configs = (Config(check_hostnames=v) for v in files)
     assert merge(configs).check_hostnames is want
+
+
+def test_nested_containers_unset_by_default(tmp_path):
+    # None: no file sets it, which means false
+    assert load_text(tmp_path, "").nested_containers is None
+    assert load_text(tmp_path, "nested_containers = true").nested_containers is True
+
+
+@pytest.mark.parametrize(
+    "files, want",
+    [((True, None, None), True), ((None, True, False), False), ((None, None, None), None)],
+)
+def test_merge_nested_containers_last_file_wins(files, want):
+    configs = (Config(nested_containers=v) for v in files)
+    assert merge(configs).nested_containers is want
 
 
 def test_merge_agent_settings_per_key():

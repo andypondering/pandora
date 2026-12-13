@@ -532,6 +532,8 @@ def config_text(
         *(line for n in names for line in _agent_lines(n, cfg, layers)),
         "firewall.check_hostnames: " + str(cfg.check_hostnames is not False).lower()
         + _set_in(layers, lambda c: c.check_hostnames),
+        "nested_containers: " + str(cfg.nested_containers is True).lower()
+        + _set_in(layers, lambda c: c.nested_containers),
         _git_line("name", cfg.git_name, layers),
         _git_line("email", cfg.git_email, layers),
         f"log.max_size: {cfg.log_max_size or config.LOG_MAX_SIZE}"
