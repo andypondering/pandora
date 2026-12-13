@@ -29,7 +29,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run ty check
       - run: uv run pytest
-      - run: uv run pytest -m docker
+      - run: uv run pytest --full
       - name: Check release tag
         id: version
         env:
