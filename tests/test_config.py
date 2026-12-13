@@ -1,6 +1,7 @@
 """Tests for the config files (load, validate, merge, the local file's git check) and the
 gitconfig."""
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -822,3 +823,14 @@ def test_project_template_github_example(tmp_path):
 
 def test_an_empty_agent_table_sets_nothing(tmp_path):
     assert load_text(tmp_path, "[fake]\n") == Config()
+
+
+# docs/config.md
+
+
+def test_docs_key_table_lists_every_key():
+    """config.md's quick reference names each key the parser accepts, once."""
+    text = (Path(__file__).parents[1] / "docs" / "config.md").read_text()
+    table = text.split("## Quick reference", 1)[1].split("\n## ", 1)[0]
+    keys = [m[1] for m in re.finditer(r"^\| `([^`]+)` \|", table, re.MULTILINE)]
+    assert sorted(keys) == sorted(config.key_names())

@@ -36,17 +36,25 @@ SYSTEM_DIR = Path("/etc/pandora")
 T = TypeVar("T")
 Layer = Literal["system", "user", "project", "local"]
 
-# + agents
-_PROJECT_KEYS = {
-    "firewall",
-    "mounts",
-    "links",
-    "repos",
-    "env",
-    "env_file",
-    "git",
-    "log",
+# Every key: tables' subkeys, then plain top-level keys; an agent's table takes _AGENT_KEYS
+_TABLES = {
+    "firewall": {"allowlist", "denylist", "check_hostnames"},
+    "git": {"name", "email"},
+    "log": {"dir", "max_size", "max_file"},
 }
+_PLAIN = {"mounts", "links", "repos", "env", "env_file"}
+_AGENT_KEYS = {"skip_permissions", "args", "mounts", "links", "firewall"}
+_AGENT_FIREWALL = {"allowlist"}
+
+
+def key_names() -> set[str]:
+    """Every key written in full (`firewall.allowlist`, `<agent>.args`), for the docs."""
+    agent = _AGENT_KEYS - {"firewall"} | {f"firewall.{k}" for k in _AGENT_FIREWALL}
+    return (
+        _PLAIN
+        | {f"{t}.{k}" for t, keys in _TABLES.items() for k in keys}
+        | {f"<agent>.{k}" for k in agent}
+    )
 _DOMAIN = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
@@ -263,7 +271,7 @@ def _parse(
     _check_top_keys(data)
     git = _git(_table(data, "git"))
     log = _table(data, "log")
-    _check_keys(log, {"max_size", "max_file", "dir"}, "log.")
+    _check_keys(log, _TABLES["log"], "log.")
 
     def path(value: str, what: str) -> Path:
         return base / _expand(value, env, what)  # an absolute path wins
@@ -296,7 +304,7 @@ def _parse(
 
 
 def _check_top_keys(data: dict[str, Any]) -> None:
-    allowed = _PROJECT_KEYS | set(KNOWN_AGENTS)
+    allowed = set(_TABLES) | _PLAIN | set(KNOWN_AGENTS)
     for key in data:
         if key not in allowed:
             raise Error(f"unknown key {key}")
@@ -304,7 +312,7 @@ def _check_top_keys(data: dict[str, Any]) -> None:
 
 def _firewall_list(data: dict[str, Any], key: str) -> tuple[str, ...]:
     firewall = _table(data, "firewall")
-    _check_keys(firewall, {"allowlist", "denylist", "check_hostnames"}, "firewall.")
+    _check_keys(firewall, _TABLES["firewall"], "firewall.")
     entries = _str_list(firewall.get(key, []), key)
     return tuple(_firewall_entry(e, key) for e in entries)
 
@@ -317,7 +325,7 @@ def _check_hostnames(firewall: dict[str, Any]) -> bool | None:
 
 
 def _git(table: dict[str, Any]) -> dict[str, str]:
-    _check_keys(table, {"name", "email"}, "git.")
+    _check_keys(table, _TABLES["git"], "git.")
     for key, value in table.items():
         if not isinstance(value, str) or not value:
             raise Error(f"git.{key} must be a non-empty string")
@@ -496,11 +504,9 @@ def _agent_settings(
     data: dict[str, Any], agent: str, path: Callable[[str, str], Path]
 ) -> AgentSettings:
     table = _table(data, agent)
-    _check_keys(
-        table, {"skip_permissions", "args", "mounts", "links", "firewall"}, f"{agent}."
-    )
+    _check_keys(table, _AGENT_KEYS, f"{agent}.")
     fw = _table(table, "firewall")
-    _check_keys(fw, {"allowlist"}, f"{agent}.firewall.")
+    _check_keys(fw, _AGENT_FIREWALL, f"{agent}.firewall.")
     skip = table.get("skip_permissions")
     if skip is not None and not isinstance(skip, bool):
         raise Error(f"{agent}.skip_permissions must be true or false")

@@ -1,6 +1,7 @@
 # Configuration
 
-Four TOML files, merged in this order; each takes every key:
+Four TOML files, read in this order. Each takes every key; a setting in a later file wins,
+and lists from every file are combined ([Merging](#merging)):
 
 | File | Who writes it |
 |---|---|
@@ -9,19 +10,53 @@ Four TOML files, merged in this order; each takes every key:
 | project: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) |
 | local: `.pandora/config.local.toml`, gitignored | you, for this project |
 
+`pandora config` prints the merged result, each setting with the file it came from
+([cli.md](cli.md#inspecting)).
+
+## Quick reference
+
+| Key | Type | Default | Merge |
+|---|---|---|---|
+| `firewall.allowlist` | list of strings | `[]` | unioned |
+| `firewall.denylist` | list of strings | `[]` | unioned; final |
+| `firewall.check_hostnames` | bool | `true` | last file wins |
+| `mounts` | list of strings | `[]` | appended |
+| `links` | list of strings | `[]` | appended; a link path's last entry wins |
+| `repos` | list of strings | `[]` | appended |
+| `env` | list of strings | `[]` | appended; a name's last value wins |
+| `env_file` | list of paths | `[]` | appended |
+| `git.name` | string | host git's `user.name` | last file wins |
+| `git.email` | string | host git's `user.email` | last file wins |
+| `log.dir` | path | Pandora's state dir | last file wins |
+| `log.max_size` | size | `"20m"` | last file wins |
+| `log.max_file` | int | `5` | last file wins |
+| `<agent>.skip_permissions` | bool | `true` | last file wins |
+| `<agent>.args` | list of strings | `[]` | appended |
+| `<agent>.mounts` | list of strings | `[]` | appended, after `mounts` |
+| `<agent>.links` | list of strings | `[]` | appended, after `links` |
+| `<agent>.firewall.allowlist` | list of strings | `[]` | unioned with `firewall.allowlist` |
+
+Types:
+
+- **path**: a string; `~` and `$VAR` expand, and a relative path resolves from the
+  file's dir in the system and user configs (`env_file = ["agent.env"]` is
+  `~/.config/pandora/agent.env`), from the repo's main worktree in the project and local
+  files (with `-W`, from the current worktree). `mounts` bind sources and `repos` host
+  paths are paths too.
+- **size**: a number with `k`, `m` or `g` (`"20m"`), Docker's syntax; `"-1"`: unlimited.
+- **`<agent>`**: the agent's table, `[claude]`, `[codex]`: see [Agent settings](#agent-settings).
+
+## Files
+
 `pandora init` writes, when missing: the user config (a header naming the four files, and
 `log.dir`), the project config (the header and an empty `firewall.allowlist` with a GitHub
-example), `.pandora/Dockerfile`, and `.pandora/.gitignore`, which lists the local file.
-It writes no system or local file: create them when you need them. Every key is on this
-page; the generated files don't repeat them.
+example), `.pandora/Dockerfile`, and `.pandora/.gitignore`, which lists the local file. It
+writes no system or local file: create them when you need them. This page is the
+reference; the generated files don't repeat it.
 
 - The system config's dir is `$PANDORA_SYSTEM_CONFIG_DIR`, else `/etc/pandora`.
 - The user config's dir is `$PANDORA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/pandora`, else
   `~/.config/pandora`.
-- Paths (`mounts` bind sources, `env_file`, `repos`, `log.dir`) take `~` and `$VAR`. A
-  relative path resolves from the file's dir in the system and user configs
-  (`env_file = ["agent.env"]` is `~/.config/pandora/agent.env`), and from the repo's main
-  worktree in the project and local files (with `-W`, from the current worktree).
 - Pandora reads `.pandora/` from your **main worktree**, whichever worktree you run it in,
   never from the agent's clone. With `-W`, it reads the current worktree's instead
   ([below](#try-a-config-change-in-a-worktree)).
@@ -31,63 +66,42 @@ page; the generated files don't repeat them.
   belongs to that table, so keep agent tables at the end of a file. One file can't use
   both `[claude]` and `claude.args = ...`.
 
-## Try a config change in a worktree
+### Project and local files
 
-```sh
-cd ../myproject-fw-test              # a linked worktree, on the branch with the change
-pandora -W up                        # containers from this worktree's .pandora/
-pandora -W claude                    # -W on each command that reads config
-cd ../myproject && pandora up        # back: the main worktree's config
-```
-
-`-W` (`--worktree`) reads every `.pandora/` file from the worktree you run Pandora in, and
-resolves relative paths in them from it, `log.dir` included. The project stays the same:
-one set of containers, one clone, the same sign-ins. Its local file is that worktree's:
-copy yours there if you need it. `init -W` writes missing files into its `.pandora/`; a
-missing clone is seeded from its checked-out branch. On the main worktree `-W` changes
-nothing.
-
-Containers created with `-W` carry the label `pandora.worktree=<path>`, shown by `up`,
-`ls` and `config`. A command whose config differs from the containers' says so and
-suggests the other form:
-
-- `pandora AGENT` and `fw reload` ask whether to go on (`--force` before the command
-  answers yes: `pandora -W --force claude`);
-- `up` adds the hint to its change question: the label is part of the change;
-- `build` and `config` say it in a line.
-
-Use it to test a change to the allowlist or the `Dockerfile` on a branch, yours or the
-agent's, before merging it: [security.md](security.md#review-pandora-changes).
-
-## Project and local files
-
-Both take the same keys. Put in the project file what every teammate needs, and in your local
-file what is yours: your mounts, host env values, git identity. The project file is reviewed as
-code: the agent can change it through commits you merge, and so can a teammate
+Put in the project file what every teammate needs, and in your local file what is yours:
+your mounts, host env values, git identity. The project file is reviewed as code: the
+agent can change it through commits you merge, and so can a teammate
 ([security.md](security.md)).
 
 The local file sits next to the project, as `settings.local.json` sits next to Claude Code's
-`settings.json`. `pandora init` adds it to `.pandora/.gitignore`, so it isn't committed by
+`settings.json`. `pandora init` lists it in `.pandora/.gitignore`, so it isn't committed by
 accident; whether to commit it is yours.
+
+### The system file
+
+Defaults for every user on the host, such as a shared denylist or an internal registry's
+allowlist entry. Any user's files override it: it is not a policy the user can't change.
 
 ## Merging
 
 - **Allowlists and denylists** are each unioned. A denylist entry from any file takes that
   entry out of the result, an agent's own domains included. Nothing allows a denied entry
   again: remove it from the file that denies it.
-- **`mounts`, `env`, `env_file`** are passed to Docker in file order (system, user, project, local).
-  For env, Docker keeps a name's last value, so local wins. A mount target given twice is
-  Docker's error.
-- **`links`** are made in file order (system, user, project, local): for a link path given twice,
-  the last one wins.
+- **`mounts`, `env`, `env_file`** are passed to Docker in file order (system, user,
+  project, local). For env, Docker keeps a name's last value, so local wins. A mount target
+  given twice is Docker's error.
+- **`links`** are made in file order: for a link path given twice, the last one wins.
 - **`repos`** from every file apply, in file order; two entries for one clone are refused.
-- **`git.*`, `log.*`, `firewall.check_hostnames` and `skip_permissions`**: the last file
-  that sets one wins. Agents' `args`,
-  `mounts` and `links` from every file apply, in file order.
+- **`git.*`, `log.*`, `firewall.check_hostnames` and `<agent>.skip_permissions`**: the last
+  file that sets one wins.
+- **`<agent>.args`, `<agent>.mounts`, `<agent>.links`** from every file apply, in file
+  order.
 
 ## Keys
 
 ### `firewall.allowlist`
+
+List of strings, default `[]`; unioned across files.
 
 Domain names, IP addresses and ranges the agent may reach, added to Pandora's (empty) base
 list and each installed agent's own. An agent's table takes its own `firewall.allowlist`
@@ -120,34 +134,39 @@ firewall.allowlist = [
 
 ### `firewall.denylist`
 
+List of strings, default `[]`; unioned across files, and final.
+
 Entries taken out of the allowlist: from your config files' allowlists, and from installed
 agents' own. Use it to drop an entry you don't want, such as one in the project file. Same
-form as the allowlist, without ports, and a domain covers its subdomains here too: `example.com` takes
-out `example.com`, `api.example.com` and the rest. A denied subdomain of an allowed domain
-gets no DNS answer, while the rest of that domain stays allowed: `github.com` allowed and
-`docs.github.com` denied still allows `github.com` and `www.github.com`. A denied address or
-range is rejected by the firewall on every port, even inside an allowed range or when an
-allowed domain resolves to it. A domain entry that matches nothing is ignored. `pandora config` lists it.
+form as the allowlist, without ports, and a domain covers its subdomains here too:
+`example.com` takes out `example.com`, `api.example.com` and the rest. A denied subdomain
+of an allowed domain gets no DNS answer, while the rest of that domain stays allowed:
+`github.com` allowed and `docs.github.com` denied still allows `github.com` and
+`www.github.com`. A denied address or range is rejected by the firewall on every port, even
+inside an allowed range or when an allowed domain resolves to it. A domain entry that
+matches nothing is ignored. `pandora config` lists it.
 
 ```toml
 # .pandora/config.local.toml
 firewall.denylist = ["registry.npmjs.org"]
 ```
 
-Taking out an agent's own domain breaks that agent. `pandora logs firewall` shows its rejected
-connections by address and port, not domain ([firewall.md](firewall.md#quick-ref-common-tasks)).
-On ports other than 80 and 443, or with `firewall.check_hostnames = false`, the firewall
-allows addresses, not names: a denied domain stays reachable there through any address it
-shares with an allowed one ([firewall.md](firewall.md#limits)).
+Taking out an agent's own domain breaks that agent. `pandora logs firewall` shows its
+rejected connections by address and port, not domain
+([firewall.md](firewall.md#quick-ref-common-tasks)). On ports other than 80 and 443, or
+with `firewall.check_hostnames = false`, the firewall allows addresses, not names: a denied
+domain stays reachable there through any address it shares with an allowed one
+([firewall.md](firewall.md#limits)).
 
 ### `firewall.check_hostnames`
 
+Bool, default `true`; the last file that sets it wins.
+
 Whether the firewall checks the name in the agent's web traffic to allowlisted domains: the
-TLS server name on port 443, the HTTP `Host` on port 80 must be an allowlisted domain.
-Default: `true`. With `false`, an allowlisted domain's addresses are open to every site
-they serve ([firewall.md](firewall.md#hostnames-the-relay)). Turn it off for tools that
-send TLS without a server name, or other traffic on those ports. The project file may set it
-too: the last file that sets it wins.
+TLS server name on port 443, the HTTP `Host` on port 80 must be an allowlisted domain. With
+`false`, an allowlisted domain's addresses are open to every site they serve
+([firewall.md](firewall.md#hostnames-the-relay)). Turn it off for tools that send TLS
+without a server name, or other traffic on those ports.
 
 ```toml
 firewall.check_hostnames = false
@@ -155,8 +174,10 @@ firewall.check_hostnames = false
 
 ### `env`
 
-Docker's `-e` forms. A bare `KEY` takes the value from the environment you run `pandora`
-in.
+List of strings, default `[]`; appended across files, a name's last value wins.
+
+Docker's `-e` forms: `KEY=VAL`, or a bare `KEY` for the value in the environment you run
+`pandora` in.
 
 ```toml
 env = ["NODE_ENV=development", "OPENAI_API_KEY"]
@@ -164,10 +185,11 @@ env = ["NODE_ENV=development", "OPENAI_API_KEY"]
 
 ### `env_file`
 
-Files passed to `docker create --env-file`. `~` and `$VAR` expand; relative paths resolve
-as [above](#configuration). Pandora never parses them. The format is Docker's, not dotenv's:
-`KEY=VAL` lines, values taken literally (no quotes stripped, no `export`, no multi-line
-values), `#` comments, a bare `KEY` for the host's value.
+List of paths, default `[]`; appended across files.
+
+Files passed to `docker create --env-file`. Pandora never parses them. The format is
+Docker's, not dotenv's: `KEY=VAL` lines, values taken literally (no quotes stripped, no
+`export`, no multi-line values), `#` comments, a bare `KEY` for the host's value.
 
 ```toml
 env_file = ["~/.config/pandora/myproject.env"]
@@ -175,9 +197,11 @@ env_file = ["~/.config/pandora/myproject.env"]
 
 ### `mounts`
 
+List of strings, default `[]`; appended across files.
+
 Docker `--mount` strings, passed as written. For a bind mount, Pandora expands `~` and
-`$VAR` in the source and resolves a relative source as [above](#configuration); Docker checks
-the rest. A missing source is Docker's error (`--mount` never creates it).
+`$VAR` in the source and resolves a relative source as a [path](#quick-reference); Docker
+checks the rest. A missing source is Docker's error (`--mount` never creates it).
 
 ```toml
 mounts = [
@@ -191,6 +215,8 @@ Mount outside the clone (`/opt/...`, not `/workspaces/...`): see [dev-env.md](de
 
 ### `links`
 
+List of strings, default `[]`; appended across files, a link path's last entry wins.
+
 Symlinks to make in the agent container, `"target:link"`: put a mounted file or dir where
 the agent or your project looks for it. Both paths are in the container, absolute or
 `~/...` (`~` is `/home/agent`). For an agent's own files, use its table: see
@@ -201,9 +227,9 @@ mounts = ["type=bind,src=~/.config/tool,dst=/mnt/tool,readonly"]
 links = ["/mnt/tool/config.toml:~/.config/tool/config.toml"]
 ```
 
-`links` is syntactic sugar. At every `up`, after the containers run, Pandora runs
-this as `agent` in the agent container, with each entry's target and link as arguments, in
-file order:
+`links` is syntactic sugar. At every `up`, after the containers run, Pandora runs this as
+`agent` in the agent container, with each entry's target and link as arguments, in file
+order:
 
 ```bash
 set -e
@@ -222,16 +248,15 @@ done
 - The target can be a file or a dir, and need not exist: a missing mount leaves a dangling
   link, and whatever reads it fails loudly.
 - Missing parent dirs are made, owned by `agent`.
-- A link path given twice: the last entry wins.
 - A link in a volume (the clone, an agent's config dir) lasts until removed; one elsewhere
   lasts until the container is recreated, and the same `up` remakes it.
 - A link removed from the config stays in the container: `pandora exec rm <link>`.
 
-A `:` inside a path is not supported.
-
-You may skip `links` for custom behaviour.
+A `:` inside a path is not supported. You may skip `links` for custom behaviour.
 
 ### `repos`
+
+List of strings, default `[]`; appended across files.
 
 Other git repos the agent works on in this project, each cloned beside or inside this one
 under `/workspaces` ([multi-repo.md](multi-repo.md)). An entry is `"HOST_PATH[:DEST]"`, as
@@ -245,8 +270,7 @@ repos = [
 ]
 ```
 
-- `HOST_PATH`: a dir in a git repo; `~` and `$VAR` are expanded, and a relative path
-  resolves as [above](#configuration). A linked worktree means
+- `HOST_PATH`: a dir in a git repo, a [path](#quick-reference). A linked worktree means
   its repo's main worktree.
 - `DEST`, the clone's path under `/workspaces`, defaults to: the repo's path inside this
   repo when it is inside it, else its dir name. An absolute `DEST`, or one leaving
@@ -259,9 +283,11 @@ A `:` inside a path is not supported.
 
 ### `git.name`, `git.email`
 
-The agent's commit identity. By default it is your `user.name` and `user.email` as host git
-resolves them in the project (repo config, `includeIf`, global); Pandora refuses to start
-without them. Override it, for example to mark the agent's commits:
+Strings, default your `user.name` and `user.email` as host git resolves them in the
+project (repo config, `includeIf`, global); the last file that sets one wins.
+
+The agent's commit identity. Pandora refuses to start without one. Override it, for example
+to mark the agent's commits:
 
 ```toml
 git.name = "Your Name (agent)"
@@ -281,10 +307,14 @@ links = ["/opt/agent-git/config:~/.config/git/config"]
 ```
 
 Mount the directory, not the file: a single-file mount keeps the file it saw at create, and
-editors that save by replacing the file never reach the running container. Signing and push recipes:
-[git.md](git.md#signing-and-pushing).
+editors that save by replacing the file never reach the running container. Signing and push
+recipes: [git.md](git.md#signing-and-pushing).
 
 ### `log.dir`, `log.max_size`, `log.max_file`
+
+`log.dir`: path, default Pandora's state dir (`~/.local/state/pandora`). `log.max_size`:
+size, default `"20m"`. `log.max_file`: int, at least 1, default `5`. The last file that sets
+one wins.
 
 The project's activity log, shown by `pandora logs` ([cli.md](cli.md#the-activity-log)), is
 `<log.dir>/<project-key>/activity.log`; the firewall's saved log is `firewall.log` beside it.
@@ -292,35 +322,41 @@ Both rotate as Docker's `local` log driver, with its defaults, and the firewall'
 that driver with the same values:
 
 ```toml
-log.dir = "~/logs/pandora"   # default: Pandora's state dir, ~/.local/state/pandora
-log.max_size = "20m"         # per file: a size with k, m or g; "-1": unlimited, no rotation
+log.dir = "~/logs/pandora"
+log.max_size = "20m"         # per file; "-1": unlimited, no rotation
 log.max_file = 5             # files kept, the current one included
 ```
 
 - `pandora init` writes `log.dir` to a new user config set to Pandora's state dir as it
   resolves then, so the path is in plain sight and stays put if `$XDG_STATE_HOME` changes
   later. A user config without it uses the state dir of the moment.
-- `log.dir` takes `~` and `$VAR`; a relative path resolves as [above](#configuration),
-  so a project file can keep each clone's logs inside it (gitignore that dir).
+- A relative `log.dir` in a project file keeps each clone's logs inside it (gitignore that
+  dir).
 - Each project gets its own `<project-key>` dir, so projects can share one `log.dir`.
 - The firewall gets `max_size`/`max_file` when it is created; a change waits for the next
   create (`up --recreate`, or another change that recreates it). `"-1"` gives it Docker's
   `json-file` driver without a size limit: the `local` driver can't be unlimited.
 - The agent can't write the log unless `log.dir` is inside one of your `mounts`: keep it out.
-- A project file can set them too: a change there, like any to the project file, is yours to
-  review before you merge it.
 
 ### Agent settings
 
-Keys in the agent's table, after every top-level key:
+Keys in the agent's table, `[claude]`, after every top-level key:
+
+| Key | Type, default | |
+|---|---|---|
+| `skip_permissions` | bool, `true` | run with the agent's skip-permissions flag; the last file that sets it wins |
+| `args` | list of strings, `[]` | flags put before each run's own |
+| `mounts` | list of strings, `[]` | as [`mounts`](#mounts) |
+| `links` | list of strings, `[]` | as [`links`](#links) |
+| `firewall.allowlist` | list of strings, `[]` | as [`firewall.allowlist`](#firewallallowlist) |
 
 ```toml
 [claude]
-skip_permissions = false   # default true: run with the agent's skip-permissions flag
-args = ["--model", "opus"]  # flags put before each run's own
+skip_permissions = false
+args = ["--model", "opus"]
 mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
 links = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
-firewall.allowlist = ["example.com"]  # as the top-level key
+firewall.allowlist = ["example.com"]
 ```
 
 An agent's `mounts`, `links` and `firewall.allowlist` are merged into the top-level keys
@@ -328,11 +364,8 @@ An agent's `mounts`, `links` and `firewall.allowlist` are merged into the top-le
 every agent's files and domains without applying them where the agent isn't installed. One
 firewall serves the agent container, so an agent's allowlist opens its entries to every
 agent in it; `firewall.denylist` still takes entries out of it. An agent's table takes no
-other `firewall` key. agy uses `args` to pass your own
-`settings.json`: [agents/agy.md](agents/agy.md#your-agy-settings).
-
-When the user config and the local file both set an agent's keys, the local file's
-`skip_permissions` wins, and the lists from both apply, the user config's first.
+other `firewall` key. agy uses `args` to pass your own `settings.json`:
+[agents/agy.md](agents/agy.md#your-agy-settings). Each agent's page has its own example.
 
 ## When a change takes effect
 
@@ -352,5 +385,33 @@ Config is read at `up`. The agent command and `start` use the containers as they
 Recreating is cheap: the clone and the agents' sign-ins live in volumes. To see what `up`
 would compare against, Pandora keeps each container's create arguments in its state dir
 (`~/.local/state/pandora/<key>/agent.json`, `firewall.json`); `fw reload` updates
-`firewall.json`. Env file contents and host env
-values are never written there; only their hash is kept, in a container label.
+`firewall.json`. Env file contents and host env values are never written there; only their
+hash is kept, in a container label.
+
+## Try a config change in a worktree
+
+```sh
+cd ../myproject-fw-test              # a linked worktree, on the branch with the change
+pandora -W up                        # containers from this worktree's .pandora/
+pandora -W claude                    # -W on each command that reads config
+cd ../myproject && pandora up        # back: the main worktree's config
+```
+
+`-W` (`--worktree`) reads every `.pandora/` file from the worktree you run Pandora in, and
+resolves relative paths in them from it, `log.dir` included. The project stays the same:
+one set of containers, one clone, the same sign-ins. Its local file is that worktree's:
+copy yours there if you need it. `init -W` writes missing files into its `.pandora/`; a
+missing clone is seeded from its checked-out branch. On the main worktree `-W` changes
+nothing.
+
+Containers created with `-W` carry the label `pandora.worktree=<path>`, shown by `up`,
+`ls` and `config`. A command whose config differs from the containers' says so and
+suggests the other form:
+
+- `pandora AGENT` and `fw reload` ask whether to go on (`--force` before the command
+  answers yes: `pandora -W --force claude`);
+- `up` adds the hint to its change question: the label is part of the change;
+- `build` and `config` say it in a line.
+
+Use it to test a change to the allowlist or the `Dockerfile` on a branch, yours or the
+agent's, before merging it: [security.md](security.md#review-pandora-changes).

@@ -169,7 +169,7 @@ names every file that lists it; one with no name comes from Pandora or an agent'
 definition. Before the first build it can't know the installed agents.
 
 ```
-fake: skip_permissions = true (default)
+claude: skip_permissions = true (default)
 git.name: Me (agent) (local)
 git.email: from host git
 allowlist (base, agents', config's):
