@@ -20,7 +20,7 @@
 # its subdomains; an address or range may name a port ("192.168.1.50:11434").
 # firewall.allowlist = [
 #     "example.com",
-{agents_firewall}# ]
+# ]
 # Entries taken out of every allowlist; a domain covers its subdomains. Denies are final
 # and cannot be re-allowed.
 # firewall.denylist = ["example.org"]
@@ -44,6 +44,6 @@
 # log.max_file = 5
 
 # Each agent's settings, in its own table: keep your own keys above the first [agent] line,
-# or they become that agent's. An agent's mounts and links join the ones above while it is
-# installed in the project's image.
+# or they become that agent's. An agent's mounts, links and firewall.allowlist join the ones
+# above while it is installed in the project's image.
 {agent_sections}

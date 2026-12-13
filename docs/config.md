@@ -83,7 +83,8 @@ accident; whether to commit it is yours.
 ### `firewall.allowlist`
 
 Domain names, IP addresses and ranges the agent may reach, added to Pandora's (empty) base
-list and each installed agent's own. See [firewall.md](firewall.md).
+list and each installed agent's own. An agent's table takes its own `firewall.allowlist`
+([Agent settings](#agent-settings)). See [firewall.md](firewall.md).
 
 A range is written as a network: `203.0.113.0/24`, `2001:db8::/32`. One with host bits set
 (`203.0.113.7/24`) is an error that names the network it means. `0.0.0.0/0` and `::/0`
@@ -312,11 +313,15 @@ skip_permissions = false   # default true: run with the agent's skip-permissions
 args = ["--model", "opus"]  # flags put before each run's own
 mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
 links = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
+firewall.allowlist = ["example.com"]  # as the top-level key
 ```
 
-An agent's `mounts` and `links` are merged into the top-level keys (after them) while the
-agent is installed in the project's image: a machine config can hold every agent's files
-without mounting them where the agent isn't installed. agy uses `args` to pass your own
+An agent's `mounts`, `links` and `firewall.allowlist` are merged into the top-level keys
+(after them) while the agent is installed in the project's image: a machine config can hold
+every agent's files and domains without applying them where the agent isn't installed. One
+firewall serves the agent container, so an agent's allowlist opens its entries to every
+agent in it; `firewall.denylist` still takes entries out of it. An agent's table takes no
+other `firewall` key. agy uses `args` to pass your own
 `settings.json`: [agents/agy.md](agents/agy.md#your-agy-settings).
 
 When the machine config and the local file both set an agent's keys, the local file's
@@ -341,7 +346,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 
 | Change | Applied by |
 |---|---|
-| allowlist, denylist, `firewall.check_hostnames` | `fw reload`: the running firewall applies them, the agent keeps running; or `up`: asks to recreate the firewall and agent |
+| allowlist (an agent's too), denylist, `firewall.check_hostnames` | `fw reload`: the running firewall applies them, the agent keeps running; or `up`: asks to recreate the firewall and agent |
 | `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
 | `links` (an agent's too) | `up` makes them, in the running container; no recreate |
 | `repos` | `up` clones a new entry; no recreate. A removed entry's clone stays until `down -v` |

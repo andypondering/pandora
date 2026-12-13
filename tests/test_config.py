@@ -28,19 +28,17 @@ MAIN = Path("/repo")  # the main worktree relative paths resolve from
 def fake_agent(monkeypatch):
     """A test-only agent, so agent keys are tested without real agent definitions."""
     monkeypatch.setattr(config, "KNOWN_AGENTS", ("fake",))
-    monkeypatch.setattr(config.agents, "config_snippet", lambda n, part: SNIPPETS[part])
+    monkeypatch.setattr(config.agents, "config_section", lambda n: SECTION)
 
 
-SNIPPETS = {  # the fake agent's config-<part>.toml
-    "firewall": '#     "fake.example",  # fake: updates\n',
-    "section": (  # keys of the agent's table, under its [fake] header
-        "# skip_permissions = false  # fake's own note\n"
-        "# fake: your fake files\n"
-        '# mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]\n'
-        '# links = ["/mnt/fake/rc:~/.fakerc"]\n'
-        '# args = ["--settings", "/mnt/fake/settings.json"]\n'
-    ),
-}
+SECTION = (  # the fake agent's config-section.toml: its keys, under its [fake] header
+    "# skip_permissions = false  # fake's own note\n"
+    "# fake: your fake files\n"
+    '# mounts = ["type=bind,src=/path/to/fake,dst=/mnt/fake,readonly"]\n'
+    '# links = ["/mnt/fake/rc:~/.fakerc"]\n'
+    '# args = ["--settings", "/mnt/fake/settings.json"]\n'
+    '# firewall.allowlist = ["fake.example"]  # fake: its provider\n'
+)
 
 
 def write(tmp_path: Path, text: str) -> Path:
@@ -140,6 +138,33 @@ def test_agent_mounts_and_links(tmp_path):
         mounts=("type=bind,src=/home/u/f,dst=/mnt/f,readonly",),
         links=(("/mnt/f/rc", "/home/agent/.fakerc"),),
     )
+
+
+def test_agent_firewall_allowlist(tmp_path):
+    """As the top-level key: entries checked and lowercased; not the top-level list."""
+    c = load_text(tmp_path, '[fake]\nfirewall.allowlist = ["Fake.example", "host-gateway:11434"]')
+    assert c.allowlist == ()
+    assert c.agent_settings("fake").allowlist == ("fake.example", "host-gateway:11434")
+    assert "bad entry" in refused(tmp_path, '[fake]\nfirewall.allowlist = ["bad entry"]')
+
+
+@pytest.mark.parametrize("key", ["denylist", "check_hostnames"])
+def test_agent_firewall_takes_only_the_allowlist(tmp_path, key):
+    assert f"unknown key fake.firewall.{key}" in refused(
+        tmp_path, f"[fake]\nfirewall.{key} = []"
+    )
+
+
+def test_allowlist_for_installed_agents_only_after_the_top_level():
+    c = Config(
+        allowlist=("top.example",),
+        agents_settings={
+            "fake": AgentSettings(allowlist=("fake.example",)),
+            "other": AgentSettings(allowlist=("other.example",)),
+        },
+    )
+    assert c.allowlist_for(["fake"]) == ("top.example", "fake.example")
+    assert c.allowlist_for([]) == ("top.example",)
 
 
 def test_mounts_and_links_for_installed_agents_only_after_the_top_level():
@@ -634,12 +659,16 @@ def test_merge_agent_settings_per_key():
                 args=("-m",),
                 mounts=("m",),
                 links=(("/m", "/a"),),
+                allowlist=("m.example",),
             )
         }
     )
     local = Config(
         agents_settings={
-            "fake": AgentSettings(args=("-l",), mounts=("l",), links=(("/l", "/a"),))
+            "fake": AgentSettings(
+                args=("-l",), mounts=("l",), links=(("/l", "/a"),),
+                allowlist=("l.example",),
+            )
         }
     )
     merged = merge(machine, Config(), local)
@@ -648,6 +677,7 @@ def test_merge_agent_settings_per_key():
         args=("-m", "-l"),
         mounts=("m", "l"),
         links=(("/m", "/a"), ("/l", "/a")),  # the last one wins
+        allowlist=("m.example", "l.example"),
     )
 
 
@@ -924,23 +954,21 @@ def test_user_template_firewall_and_git_examples_load(tmp_path, kind):
     assert (cfg.git_name, cfg.git_email) == ("Your Name (agent)", "you@example.com")
 
 
-def test_user_template_agent_allowlist_entries_load(tmp_path):
+def test_user_template_agent_allowlist_example_loads_with_the_top_level_one(tmp_path):
     text = config.local_template()
-    for line in (
-        "firewall.allowlist = [",
-        '    "fake.example",  # fake: updates',
-        "]",
-    ):
+    for line in ("firewall.allowlist = [", '    "example.com",', "]",
+                 'firewall.allowlist = ["fake.example"]  # fake: its provider'):  # fmt: skip
         text = uncomment(text, line)
-    assert load_text(tmp_path, text, "local").allowlist == ("fake.example",)
+    cfg = load_text(tmp_path, text, "local")
+    assert cfg.allowlist_for([]) == ("example.com",)
+    assert cfg.allowlist_for(["fake"]) == ("example.com", "fake.example")
 
 
 @pytest.mark.parametrize("template", ["machine_template", "local_template"])
-def test_user_templates_paste_agent_snippets(template):
+def test_user_templates_paste_agent_sections(template):
     text = getattr(config, template)()
-    assert f'#     "example.com",\n{SNIPPETS["firewall"]}# ]\n' in text  # list entries
     # the header stays uncommented, after every top-level key: uncommenting a key is enough
-    assert text.endswith("\n[fake]\n" + SNIPPETS["section"])
+    assert text.endswith("\n[fake]\n" + SECTION)
     assert text.index("# git.email") < text.index("\n[fake]\n")
 
 

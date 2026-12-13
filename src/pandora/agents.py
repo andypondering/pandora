@@ -1,9 +1,8 @@
 """Agent definitions: package data in `data/agents/<name>/`.
 
 Each holds `agent.toml`, its runtime `allowlist` and its `install.sh`;
-optionally the commented snippets `init` pastes into the config templates:
-- `config-firewall.toml`: entries in the commented multi-line `allowlist = [`;
-- `config-section.toml`: its `[<name>]` section.
+optionally `config-section.toml`, the commented keys `init` pastes under its `[<name>]`
+header in the config templates.
 """
 
 import tomllib
@@ -65,9 +64,9 @@ def install_script(name: str) -> Path:
     return _DIR / name / "install.sh"
 
 
-def config_snippet(name: str, part: str) -> str:
-    """The agent's commented `config-<part>.toml` for the config templates; "" when absent."""
-    path = _DIR / name / f"config-{part}.toml"
+def config_section(name: str) -> str:
+    """The agent's commented `config-section.toml` for the config templates; "" when absent."""
+    path = _DIR / name / "config-section.toml"
     return path.read_text() if path.is_file() else ""
 
 

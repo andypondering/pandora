@@ -29,8 +29,9 @@ install picks the glibc or musl build to match the image.
 ## Choosing a provider
 
 Pandora allows no model provider, opencode's own included: allow your provider's domains
-in your machine config or the project's local file. The config files
-`pandora init` writes list these, commented out, in `firewall.allowlist`:
+in the `[opencode]` table of your machine config or the project's local file. They join the
+allowlist while opencode is installed in the project's image. The config files
+`pandora init` writes list these, commented out, in `[opencode]`'s `firewall.allowlist`:
 
 | Provider | Allow |
 |---|---|
@@ -44,8 +45,12 @@ in your machine config or the project's local file. The config files
 | DeepSeek, Z.ai (GLM), Moonshot (Kimi) | `api.deepseek.com`, `api.z.ai`, `api.moonshot.ai` |
 
 ```toml
+[opencode]
 firewall.allowlist = ["openrouter.ai"]
 ```
+
+The firewall serves the whole agent container: an entry here is open to every agent in it,
+not only to opencode.
 
 Then `pandora firewall reload`, and sign in: `/connect` in opencode, or
 `pandora opencode auth login`. GitHub Copilot and ChatGPT sign in with a device code: open

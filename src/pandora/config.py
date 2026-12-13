@@ -5,8 +5,8 @@ Team `.pandora/config.toml` (committed) and local `.pandora/config.local.toml`
 (gitignored by `init`): every key but [init], which only `init` reads.
 `links` entries are "target:link" paths in the agent container; `~` is the agent's home.
 `repos` entries are "HOST_PATH[:DEST]": another git repo, cloned at /workspaces/DEST.
-An agent's own `mounts` and `links` (`claude.mounts`) join the top-level ones when it is
-installed.
+An agent's own `mounts`, `links` and `firewall.allowlist` (`claude.mounts`) join the
+top-level ones when it is installed.
 """
 
 import csv
@@ -60,6 +60,7 @@ class AgentSettings:
     args: tuple[str, ...] = ()  # put before each run's own args
     mounts: tuple[str, ...] = ()  # as Config's; only while the agent is installed
     links: tuple[tuple[str, str], ...] = ()
+    allowlist: tuple[str, ...] = ()  # its firewall.allowlist
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,12 @@ class Config:
         """The top-level mounts, then each installed agent's."""
         return self.mounts + tuple(
             m for a in installed for m in self.agent_settings(a).mounts
+        )
+
+    def allowlist_for(self, installed: Iterable[str]) -> tuple[str, ...]:
+        """The top-level allowlist, then each installed agent's."""
+        return self.allowlist + tuple(
+            e for a in installed for e in self.agent_settings(a).allowlist
         )
 
     def links_for(self, installed: Iterable[str]) -> tuple[tuple[str, str], ...]:
@@ -175,6 +182,7 @@ def _merge_agent(tables: list[AgentSettings]) -> AgentSettings:
         args=tuple(x for t in tables for x in t.args),
         mounts=tuple(x for t in tables for x in t.mounts),
         links=tuple(x for t in tables for x in t.links),
+        allowlist=tuple(dict.fromkeys(x for t in tables for x in t.allowlist)),
     )
 
 
@@ -503,7 +511,11 @@ def _agent_settings(
     data: dict[str, Any], agent: str, path: Callable[[str, str], Path]
 ) -> AgentSettings:
     table = _table(data, agent)
-    _check_keys(table, {"skip_permissions", "args", "mounts", "links"}, f"{agent}.")
+    _check_keys(
+        table, {"skip_permissions", "args", "mounts", "links", "firewall"}, f"{agent}."
+    )
+    fw = _table(table, "firewall")
+    _check_keys(fw, {"allowlist"}, f"{agent}.firewall.")
     skip = table.get("skip_permissions")
     if skip is not None and not isinstance(skip, bool):
         raise Error(f"{agent}.skip_permissions must be true or false")
@@ -516,6 +528,10 @@ def _agent_settings(
         ),
         links=tuple(
             _link(e) for e in _str_list(table.get("links", []), f"{agent}.links")
+        ),
+        allowlist=tuple(
+            _firewall_entry(e, "allowlist")
+            for e in _str_list(fw.get("allowlist", []), f"{agent}.firewall.allowlist")
         ),
     )
 
@@ -571,13 +587,11 @@ def local_template() -> str:
 def _user_body(log_dir: str) -> str:
     """The keys the machine and local files share, commented, with each agent's snippets;
     log_dir is the file's log.dir line."""
-    firewall = "".join(agents.config_snippet(a, "firewall") for a in KNOWN_AGENTS)
     # headers uncommented: uncommenting a key under one is enough; an empty table is no-op
     sections = "".join(
-        f"\n[{a}]\n{agents.config_snippet(a, 'section')}" for a in KNOWN_AGENTS
+        f"\n[{a}]\n{agents.config_section(a)}" for a in KNOWN_AGENTS
     )
     body = _template("body.toml").format(
-        agents_firewall=firewall,
         agent_sections=sections,
         log_dir=log_dir,
     )

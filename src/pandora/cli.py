@@ -423,7 +423,9 @@ def _config(args: argparse.Namespace) -> None:
     image = images.run_image(p)
     built = docker.inspect_image(image) is not None
     installed = images.installed_agents(image) if built else None
-    allowlist = firewall.compose(cfg.allowlist, installed or (), cfg.denylist)
+    agents_in = installed or ()
+    config_allowlist = cfg.allowlist_for(a.name for a in agents_in)
+    allowlist = firewall.compose(config_allowlist, agents_in, cfg.denylist)
     repos = project.resolve_repos(p, cfg.repos)
     print(config_text(p, cfg, installed, allowlist, repos))
 

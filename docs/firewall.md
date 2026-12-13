@@ -141,7 +141,8 @@ The firewall's allowlist is the union of:
    opencode: `models.opencode.ai`, its model list; your model provider's are yours to allow:
    [agents/opencode.md](agents/opencode.md#choosing-a-provider));
 3. your config files' `firewall.allowlist` entries (machine, team, local: see
-   [config.md](config.md)),
+   [config.md](config.md)), and each installed agent's `firewall.allowlist` in its table
+   (`[opencode]`: [config.md](config.md#agent-settings)),
 
 less every `firewall.denylist` entry from any of the config files. A denied entry wins
 over every allowlist, whatever the file; nothing allows it again.

@@ -213,6 +213,14 @@ def test_up_takes_the_denylist_out_of_the_firewall_allowlist(fake, p):
     assert "firewall create" in fake.events
 
 
+def test_up_gives_the_firewall_an_installed_agents_own_allowlist(fake, p):
+    fake.allowlist = ["agy.example.com", "github.com", "mine.example"]
+    agy = config.AgentSettings(allowlist=("mine.example",))
+    other = config.AgentSettings(allowlist=("other.example",))
+    up(p, cfg=dataclasses.replace(CONFIG, agents_settings={"agy": agy, "other": other}))
+    assert "firewall create" in fake.events
+
+
 @pytest.mark.parametrize("setting, want", [(None, True), (True, True), (False, False)])
 def test_up_gives_the_firewall_the_hostname_check_on_unless_off(fake, p, setting, want):
     up(p, cfg=dataclasses.replace(CONFIG, check_hostnames=setting))

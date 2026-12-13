@@ -319,7 +319,9 @@ def _fw_spec(
     fw_id: str,
 ) -> tuple[_Spec, list[str], bool]:
     """(the firewall's spec, its allowlist (composed), whether it checks hostnames)."""
-    allowlist = list(firewall.compose(cfg.allowlist, installed, cfg.denylist))
+    installed = tuple(installed)
+    config_allowlist = cfg.allowlist_for(a.name for a in installed)
+    allowlist = list(firewall.compose(config_allowlist, installed, cfg.denylist))
     check = cfg.check_hostnames is not False  # unset: on
     log = firewall.log_opts(cfg.log_size(), cfg.log_files())
     argv = firewall.create_argv(

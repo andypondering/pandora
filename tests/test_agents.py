@@ -79,32 +79,23 @@ def test_shipped_definitions_are_well_formed(name):
 
 
 @pytest.mark.parametrize("name", agents.names())
-@pytest.mark.parametrize("part", ["firewall", "section"])
-def test_shipped_config_snippets_load_uncommented(tmp_path, name, part):
-    """A snippet's example lines (`# key = ...`, `# [table]`, list entries `#     "x",`, a
-    list's closing `# ]`) load in the machine config."""
-    snippet = agents.config_snippet(name, part)
+def test_shipped_config_sections_load_uncommented(tmp_path, name):
+    """A section's example lines (`# key = ...`, list entries `#     "x",`, a list's closing
+    `# ]`) load under the agent's header in the machine config."""
+    snippet = agents.config_section(name)
     if not snippet:
-        pytest.skip(f"{name} has no config-{part}.toml")  # snippets are optional
+        pytest.skip(f"{name} has no config-section.toml")  # optional
     example = re.compile(r"# ([\w.-]+ = .*|    \".*|\])")
     lines = [m[1] for m in map(example.fullmatch, snippet.splitlines()) if m]
-    assert lines, f"{name}'s config-{part}.toml has no example line"
-    if (
-        part == "firewall"
-    ):  # entries of the template's allowlist, safe to uncomment whole
-        whole = [
-            line.removeprefix("#").removeprefix(" ") for line in snippet.splitlines()
-        ]
-        lines = ["firewall.allowlist = [", *whole, "]"]
-    if part == "section":  # keys of the agent's table, as the templates put them
-        lines = [f"[{name}]", *lines]
+    assert lines, f"{name}'s config-section.toml has no example line"
+    lines = [f"[{name}]", *lines]
     path = tmp_path / "config.toml"
     path.write_text("\n".join(lines) + "\n")
     config.load_file(path, "machine", {"HOME": "/h"}, tmp_path)
 
 
-def test_missing_config_snippet_is_empty():
-    assert agents.config_snippet("no-such-agent", "section") == ""
+def test_missing_config_section_is_empty():
+    assert agents.config_section("no-such-agent") == ""
 
 
 def test_unknown_agent_is_refused():
