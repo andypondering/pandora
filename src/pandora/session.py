@@ -176,10 +176,11 @@ class _Server:
             return self._fetchers[repo]
 
     def upload_pack(self, conn: socket.socket, repo: Repo) -> None:
+        event = f"agent fetch [{repo.dest}]"
         try:
             git_dir = _git_dir(repo.host)
         except Error as e:
-            activity.write(self.project, "agent fetch", f"failed: {e}")
+            activity.write(self.project, event, f"failed: {e}")
             return
         r = subprocess.run(
             upload_pack_argv(git_dir),
@@ -188,32 +189,29 @@ class _Server:
         )  # fmt: skip
         if r.returncode:
             error = r.stderr.decode(errors="replace").strip()
-            activity.write(self.project, "agent fetch", f"failed: {error}")
+            activity.write(self.project, event, f"failed: {error}")
         else:
-            activity.write(self.project, "agent fetch", "served")
+            activity.write(self.project, event, "served")
 
     def fetch_published(self, repo: Repo) -> None:
         # --no-write-fetch-head: a `git pull` of the user's may be reading it
         argv = [*HOST_GIT, "-C", str(repo.host)]
         # not -q: hides it
         argv += ["fetch", "--porcelain", "--no-write-fetch-head", repo.remote]
+        event = f"agent push [{repo.dest}]"
         try:
             r = subprocess.run(
                 argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                 check=False,
             )  # fmt: skip
         except OSError as e:
-            activity.write(self.project, "agent push", f"fetch failed: {e}")
+            activity.write(self.project, event, f"fetch failed: {e}")
             return
         if r.returncode:
-            activity.write(
-                self.project, "agent push", f"fetch failed: {r.stderr.strip()}"
-            )
+            activity.write(self.project, event, f"fetch failed: {r.stderr.strip()}")
             return
         for update in fetched_updates(r.stdout) or ["nothing new"]:
-            activity.write(
-                self.project, "agent push", f"fetched {repo.remote}: {update}"
-            )
+            activity.write(self.project, event, f"fetched {repo.remote}: {update}")
 
 
 def fetched_updates(porcelain: str) -> list[str]:

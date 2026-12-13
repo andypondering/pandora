@@ -35,7 +35,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         argv_ = build(project, service, repo.dest)
         # the outcome is git's to print: the exec below leaves no one to log it
-        activity.write(project, f"{VERBS[service]} {repo.remote}", "started")
+        activity.write(
+            project, f"{VERBS[service]} {repo.remote} [{repo.dest}]", "started"
+        )
     except Error as e:
         print(f"git-remote-pandora: {e}", file=sys.stderr)
         return 1

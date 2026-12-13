@@ -200,15 +200,18 @@ project's state dir (`~/.local/state/pandora/<project-key>/`), one line each, ti
 ```
 2026-12-12 14:02:11 up: create firewall
 2026-12-12 14:02:15 claude: session started
-2026-12-12 14:10:40 agent fetch: served
-2026-12-12 14:31:02 agent push: fetched pandora: refs/remotes/pandora/fix 0000…..3f2a…
-2026-12-12 14:31:02 git fetch pandora: started
+2026-12-12 14:10:40 agent fetch [proj]: served
+2026-12-12 14:31:02 agent push [proj]: fetched pandora: refs/remotes/pandora/fix 0000…..3f2a…
+2026-12-12 14:31:02 git fetch pandora [proj]: started
 2026-12-12 15:20:09 claude: session ended (exit 0)
 ```
 
+- `[proj]`: the clone, by its path under `/workspaces`: one per repo
+  ([config.md](config.md#repos)).
 - `agent fetch`: the agent fetched from your repo; `agent push`: it pushed, and Pandora's
-  `git fetch pandora` updated these refs (or failed, with git's error).
-- `git fetch pandora`, `git push pandora`: any fetch or push through the `pandora` remote,
+  `git fetch pandora` (`pandora-<dir>` in another repo) updated these refs (or failed, with
+  git's error).
+- `git fetch pandora`, `git push pandora`: any fetch or push through a Pandora remote,
   yours or Pandora's; git prints the outcome, the log only its start.
 - `up`, `down`, `start`, `stop`, `fw reload`, and `<agent>` for the containers it starts:
   each line the command printed. `<agent>: session ...`: a `pandora AGENT` run.

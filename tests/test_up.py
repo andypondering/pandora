@@ -180,7 +180,8 @@ def volume_create(p, name):
 
 def test_up_creates_everything_then_seeds_a_new_clone(fake, p):
     fake.git = False
-    asked, _ = up(p)
+    asked, said = up(p)
+    assert said[-1] == "seed /workspaces/proj from /home/u/code/proj"
     assert asked == []
     assert fake.events == [
         "gitconfig", "ensure_base",
@@ -520,6 +521,7 @@ def test_down_volumes_asks_then_removes_the_project_volumes(fake, p):
     fake.volumes = {p.volume: str(p.main_worktree), agent_volume: str(p.main_worktree)}
     asked = down(p, volumes=True)
     assert len(asked) == 1 and p.volume in asked[0] and "unfetched" in asked[0]
+    assert "clones (/workspaces/proj)" in asked[0]
     assert fake.events == [
         f"docker volume ls -q --filter label={docker.PROJECT_LABEL}={p.main_worktree}",
         f"remove {p.container}", "save firewall log", f"remove {p.firewall}",

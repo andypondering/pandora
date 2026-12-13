@@ -17,7 +17,7 @@ from pandora.config import AgentSettings, Config
 from pandora.project import Project, Repo, resolve_repos
 
 USER = "agent"
-WORKSPACES = "/workspaces"  # the clone's volume; the clone is at project.workspace
+WORKSPACES = "/workspaces"  # the clones' volume; the primary's is at project.workspace
 GITCONFIG = "/home/agent/.gitconfig"
 # Read-only: the agent connects to the sessions' sockets but can't write in a host dir.
 SESSIONS = "/run/pandora"
@@ -475,7 +475,7 @@ def _act(
                 save_record(
                     _record(project, spec), split_hash(spec.argv)[0], spec.inputs
                 )
-        _clones(project, repos)
+        _clones(project, repos, say)
     except Error:  # volumes stay: they may hold the agent's work
         for container in reversed(created):
             _remove(project, container)
@@ -529,7 +529,9 @@ def _make_links(
     docker.exec_in(project.container, link_argv(links), what="links")
 
 
-def _clones(project: Project, repos: tuple[Repo, ...]) -> None:
+def _clones(
+    project: Project, repos: tuple[Repo, ...], say: Callable[[str], None]
+) -> None:
     """Record the repos, add their remotes, ensure their outboxes, seed their new clones:
     parents first, so a nested clone goes into its parent's checkout."""
     clone.save_repos(project, repos)  # the helper accepts the repos' seeding pushes by it
@@ -538,10 +540,10 @@ def _clones(project: Project, repos: tuple[Repo, ...]) -> None:
     for repo in repos:
         clone.ensure_outbox(project, repo.dest)
     for repo in sorted(repos, key=lambda r: r.dest.count("/")):
-        _seed_if_new(project, repo)
+        _seed_if_new(project, repo, say)
 
 
-def _seed_if_new(project: Project, repo: Repo) -> None:
+def _seed_if_new(project: Project, repo: Repo, say: Callable[[str], None]) -> None:
     """Seed repo's clone when it has no .git; a failed seed is removed, so the next up
     reseeds."""
     git_dir = f"{WORKSPACES}/{repo.dest}/.git"
@@ -550,6 +552,7 @@ def _seed_if_new(project: Project, repo: Repo) -> None:
         return
     except Error:
         pass
+    say(f"seed {WORKSPACES}/{repo.dest} from {repo.host}")
     try:
         clone.seed(project, repo)
     except Error:
@@ -700,9 +703,10 @@ def down(
         if (data := _inspect_owned(project, c)) is not None
     ]
     names = _project_volumes(project) if volumes else []
+    clones = ", ".join(f"{WORKSPACES}/{r.dest}" for r in clone.load_repos(project))
     if names and not ask(
-        "Remove these volumes? They hold the clone's unfetched commits, the agents' "
-        "sign-ins and sessions.\n" + "".join(f"  {n}\n" for n in names)
+        f"Remove these volumes? They hold the unfetched commits of the clones ({clones}), "
+        "the agents' sign-ins and sessions.\n" + "".join(f"  {n}\n" for n in names)
     ):
         raise Error("volumes kept; nothing changed")
     for container, _ in found:

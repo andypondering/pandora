@@ -418,7 +418,11 @@ def test_config_text():
         )},
     )  # fmt: skip
     composed = ("base.example", "github.com", "!docs.github.com")
-    text = cli.config_text(PROJECT, cfg, (AGENT,), composed)
+    repos = (
+        project.Repo(PROJECT.main_worktree, PROJECT.dest, "pandora"),
+        project.Repo(Path("/home/u/backend"), "backend", "pandora-proj"),
+    )
+    text = cli.config_text(PROJECT, cfg, (AGENT,), composed, repos)
     lines = text.splitlines()
     assert f"project: {PROJECT.main_worktree}" in lines
     assert f"agent container: {PROJECT.container}" in lines
@@ -449,10 +453,15 @@ def test_config_text():
     ]
     i = lines.index("links (config's, installed agents'):")
     assert lines[i + 1] == "  /home/agent/.rc -> /a/rc"
+    i = lines.index(f"clones (volume {PROJECT.volume}):")
+    assert lines[i + 1 : i + 3] == [
+        f"  {PROJECT.workspace}: {PROJECT.main_worktree}",
+        "  /workspaces/backend: /home/u/backend",
+    ]
 
 
 def test_config_text_before_a_build():
-    text = cli.config_text(PROJECT, config.Config(), None, ())
+    text = cli.config_text(PROJECT, config.Config(), None, (), ())
     assert (
         "installed agents: unknown (the project image is not built)"
         in text.splitlines()
@@ -462,7 +471,7 @@ def test_config_text_before_a_build():
 
 def test_config_text_log_unlimited():
     cfg = config.Config(log_max_size="-1", log_max_file=2)
-    text = cli.config_text(PROJECT, cfg, None, ())
+    text = cli.config_text(PROJECT, cfg, None, (), ())
     assert "log: max_size = -1 (unlimited), max_file = 2" in text.splitlines()
 
 
@@ -728,7 +737,7 @@ def test_build_notes_the_containers_worktree(
 def test_config_text_says_where_the_config_comes_from():
     wt = project.Project(main_worktree=Path("/p"), here=Path("/wt"), key="p-1",
                          state_dir=Path("/s"), worktree=True)  # fmt: skip
-    lines = cli.config_text(wt, config.Config(), (), ()).splitlines()
+    lines = cli.config_text(wt, config.Config(), (), (), ()).splitlines()
     assert lines[:2] == ["project: /p", "config from: /wt"]
-    lines = cli.config_text(PROJECT, config.Config(), (), ()).splitlines()
+    lines = cli.config_text(PROJECT, config.Config(), (), (), ()).splitlines()
     assert lines[1] == "config from: /p"

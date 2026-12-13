@@ -424,7 +424,8 @@ def _config(args: argparse.Namespace) -> None:
     built = docker.inspect_image(image) is not None
     installed = images.installed_agents(image) if built else None
     allowlist = firewall.compose(cfg.allowlist, installed or (), cfg.denylist)
-    print(config_text(p, cfg, installed, allowlist))
+    repos = project.resolve_repos(p, cfg.repos)
+    print(config_text(p, cfg, installed, allowlist, repos))
 
 
 def _note_worktree(p: project.Project) -> None:
@@ -437,6 +438,7 @@ def config_text(
     cfg: config.Config,
     installed: tuple[Agent, ...] | None,
     allowlist: Iterable[str],
+    repos: Iterable[project.Repo],
 ) -> str:
     """The effective config, for `pandora config`; installed is None before a build."""
     names = [a.name for a in installed] if installed is not None else agents.names()
@@ -446,7 +448,8 @@ def config_text(
         f"agent container: {p.container}",
         f"firewall container: {p.firewall}",
         f"image: {p.image}",
-        f"clone: volume {p.volume} at {p.workspace}",
+        *_listed(f"clones (volume {p.volume})",
+                 (f"/workspaces/{r.dest}: {r.host}" for r in repos)),
         f"init.base_image: {cfg.init_base_image}",
         f"init.agents: {' '.join(cfg.init_agents) or '-'}",
         "installed agents: "
