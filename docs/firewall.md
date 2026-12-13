@@ -47,6 +47,17 @@ firewall.allowlist = ["host-gateway:11434", "192.168.1.50:8000"]
 
 The agent's settings then name `http://host.docker.internal:11434`.
 
+**Reach another container**, such as a database from your Compose stack. The firewall sits
+on Docker's default bridge, and Docker keeps other networks apart from it, so publish the
+container's port on the host (`ports: ["5432:5432"]`, not bound to `127.0.0.1`) and list
+`host-gateway` with that port:
+
+```toml
+firewall.allowlist = ["host-gateway:5432"]
+```
+
+The agent then connects to `host.docker.internal:5432`.
+
 **See what was blocked.**
 
 ```sh
