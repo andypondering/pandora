@@ -69,6 +69,12 @@ def git(cwd: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+def init_git(path: Path) -> None:
+    git(path.parent, "init", "-q", str(path))
+    git(path, "config", "user.name", "Pandora tests")
+    git(path, "config", "user.email", "tests@example.invalid")
+
+
 def run_script(tmp_path: Path, before, after) -> subprocess.CompletedProcess:
     argv = move.replace_argv(
         project(NEW, tmp_path), "img", before, after, move.dest_moves(before, after)
@@ -297,7 +303,7 @@ def test_pending(world):
 
 def test_move_repo_renames_and_repairs_linked_worktrees(tmp_path):
     main = tmp_path / "proj"
-    git(tmp_path, "init", "-q", str(main))
+    init_git(main)
     git(main, "commit", "-q", "--allow-empty", "-m", "x")
     git(main, "worktree", "add", "-q", str(tmp_path / "outside"))
     git(main, "worktree", "add", "-q", str(main / "inside"))
@@ -312,7 +318,7 @@ def test_move_repo_renames_and_repairs_linked_worktrees(tmp_path):
 
 def test_move_repo_refuses_a_linked_worktree(tmp_path):
     main = tmp_path / "proj"
-    git(tmp_path, "init", "-q", str(main))
+    init_git(main)
     git(main, "commit", "-q", "--allow-empty", "-m", "x")
     git(main, "worktree", "add", "-q", str(tmp_path / "wt"))
     with pytest.raises(Error, match="not a main worktree"):
