@@ -17,24 +17,24 @@ and lists from every file are combined ([Merging](#merging)):
 
 | Key | Type | Default | Merge |
 |---|---|---|---|
-| `firewall.allowlist` | list of strings | `[]` | unioned |
-| `firewall.denylist` | list of strings | `[]` | unioned; final |
+| `firewall.allowlist` | string[] | `[]` | unioned |
+| `firewall.denylist` | string[] | `[]` | unioned; final |
 | `firewall.check_hostnames` | bool | `true` | last file wins |
-| `mounts` | list of strings | `[]` | appended |
-| `links` | list of strings | `[]` | appended; a link path's last entry wins |
-| `repos` | list of strings | `[]` | appended |
-| `env` | list of strings | `[]` | appended; a name's last value wins |
-| `env_file` | list of paths | `[]` | appended |
+| `mounts` | string[] | `[]` | appended |
+| `links` | string[] | `[]` | appended; a link path's last entry wins |
+| `repos` | string[] | `[]` | appended |
+| `env` | string[] | `[]` | appended; a name's last value wins |
+| `env_file` | path[] | `[]` | appended |
 | `git.name` | string | host git's `user.name` | last file wins |
 | `git.email` | string | host git's `user.email` | last file wins |
 | `log.dir` | path | Pandora's state dir | last file wins |
 | `log.max_size` | size | `"20m"` | last file wins |
 | `log.max_file` | int | `5` | last file wins |
 | `<agent>.skip_permissions` | bool | `true` | last file wins |
-| `<agent>.args` | list of strings | `[]` | appended |
-| `<agent>.mounts` | list of strings | `[]` | appended, after the same file's `mounts` |
-| `<agent>.links` | list of strings | `[]` | appended, after the same file's `links` |
-| `<agent>.firewall.allowlist` | list of strings | `[]` | unioned with `firewall.allowlist` |
+| `<agent>.args` | string[] | `[]` | appended |
+| `<agent>.mounts` | string[] | `[]` | appended, after the same file's `mounts` |
+| `<agent>.links` | string[] | `[]` | appended, after the same file's `links` |
+| `<agent>.firewall.allowlist` | string[] | `[]` | unioned with `firewall.allowlist` |
 
 Types:
 
@@ -113,7 +113,7 @@ allowlist entry. Any user's files override it: it is not a policy the user can't
 
 ### `firewall.allowlist`
 
-List of strings, default `[]`; unioned across files.
+`string[]`, default `[]`; unioned across files.
 
 Domain names, IP addresses and ranges the agent may reach, added to Pandora's (empty) base
 list and each installed agent's own. An agent's table takes its own `firewall.allowlist`
@@ -146,7 +146,7 @@ firewall.allowlist = [
 
 ### `firewall.denylist`
 
-List of strings, default `[]`; unioned across files, and final.
+`string[]`, default `[]`; unioned across files, and final.
 
 Entries taken out of the allowlist: from your config files' allowlists, and from installed
 agents' own. Use it to drop an entry you don't want, such as one in the project file. Same
@@ -172,7 +172,7 @@ domain stays reachable there through any address it shares with an allowed one
 
 ### `firewall.check_hostnames`
 
-Bool, default `true`; the last file that sets it wins.
+`bool`, default `true`; the last file that sets it wins.
 
 Whether the firewall checks the name in the agent's web traffic to allowlisted domains: the
 TLS server name on port 443, the HTTP `Host` on port 80 must be an allowlisted domain. With
@@ -186,7 +186,7 @@ firewall.check_hostnames = false
 
 ### `env`
 
-List of strings, default `[]`; appended across files, a name's last value wins.
+`string[]`, default `[]`; appended across files, a name's last value wins.
 
 Docker's `-e` forms: `KEY=VAL`, or a bare `KEY` for the value in the environment you run
 `pandora` in. `KEY` must be a valid variable name (letters, digits, `_`; not starting with a
@@ -198,7 +198,7 @@ env = ["NODE_ENV=development", "OPENAI_API_KEY"]
 
 ### `env_file`
 
-List of paths, default `[]`; appended across files.
+`path[]`, default `[]`; appended across files.
 
 Files passed to `docker create --env-file`. Pandora never parses them. The format is
 Docker's, not dotenv's: `KEY=VAL` lines, values taken literally (no quotes stripped, no
@@ -210,7 +210,7 @@ env_file = ["~/.config/pandora/myproject.env"]
 
 ### `mounts`
 
-List of strings, default `[]`; appended across files.
+`string[]`, default `[]`; appended across files.
 
 Docker `--mount` strings (`type=bind,src=...,dst=...`, not `-v`'s `src:dst`), passed as
 written. For a bind mount, Pandora expands `~` and
@@ -229,7 +229,7 @@ Mount outside the clone (`/opt/...`, not `/workspaces/...`): see [dev-env.md](de
 
 ### `links`
 
-List of strings, default `[]`; appended across files, a link path's last entry wins.
+`string[]`, default `[]`; appended across files, a link path's last entry wins.
 
 Symlinks to make in the agent container, `"target:link"`: put a mounted file or dir where
 the agent or your project looks for it. Both paths are in the container, absolute or
@@ -270,7 +270,7 @@ A `:` inside a path is not supported. You may skip `links` for custom behaviour.
 
 ### `repos`
 
-List of strings, default `[]`; appended across files.
+`string[]`, default `[]`; appended across files.
 
 Other git repos the agent works on in this project, each cloned beside or inside this one
 under `/workspaces` ([multi-repo.md](multi-repo.md)). An entry is `"HOST_PATH[:DEST]"`, as
@@ -297,7 +297,7 @@ A `:` inside a path is not supported.
 
 ### `git.name`, `git.email`
 
-Non-empty strings, default your `user.name` and `user.email` as host git resolves them in
+`string`, non-empty, default your `user.name` and `user.email` as host git resolves them in
 the project (repo config, `includeIf`, global); the last file that sets one wins.
 
 The agent's commit identity. Pandora refuses to start without one. Override it, for example
@@ -326,10 +326,9 @@ recipes: [git.md](git.md#signing-and-pushing).
 
 ### `log.dir`, `log.max_size`, `log.max_file`
 
-`log.dir`: non-empty path, default Pandora's state dir (`$XDG_STATE_HOME/pandora`, else
-`~/.local/state/pandora`). `log.max_size`:
-size, default `"20m"`. `log.max_file`: int, at least 1, default `5`. The last file that sets
-one wins.
+`log.dir`: `path`, non-empty, default Pandora's state dir (`$XDG_STATE_HOME/pandora`,
+else `~/.local/state/pandora`). `log.max_size`: `size`, default `"20m"`. `log.max_file`:
+`int`, at least 1, default `5`. The last file that sets one wins.
 
 The project's activity log, shown by `pandora logs` ([cli.md](cli.md#the-activity-log)), is
 `<log.dir>/<project-key>/activity.log`; the firewall's saved log is `firewall.log` beside it.
@@ -360,10 +359,10 @@ Keys in the agent's table, `[claude]`, after every top-level key:
 | Key | Type, default | |
 |---|---|---|
 | `skip_permissions` | bool, `true` | run with the agent's skip-permissions flag; the last file that sets it wins |
-| `args` | list of strings, `[]` | flags put before each run's own |
-| `mounts` | list of strings, `[]` | as [`mounts`](#mounts) |
-| `links` | list of strings, `[]` | as [`links`](#links) |
-| `firewall.allowlist` | list of strings, `[]` | as [`firewall.allowlist`](#firewallallowlist) |
+| `args` | string[], `[]` | flags put before each run's own |
+| `mounts` | string[], `[]` | as [`mounts`](#mounts) |
+| `links` | string[], `[]` | as [`links`](#links) |
+| `firewall.allowlist` | string[], `[]` | as [`firewall.allowlist`](#firewallallowlist) |
 
 ```toml
 [claude]
