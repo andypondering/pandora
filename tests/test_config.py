@@ -12,6 +12,7 @@ from pandora.config import (
     TEAM_FILE,
     AgentSettings,
     Config,
+    RepoEntry,
     config_dir,
     load,
     load_file,
@@ -416,6 +417,43 @@ def test_link_entry_refused(tmp_path, entry):
     assert repr(entry) in refused(tmp_path, f"links = ['{entry}']")
 
 
+# repos: "HOST_PATH[:DEST]", DEST relative to /workspaces
+
+
+def test_repos(tmp_path):
+    c = load_text(
+        tmp_path,
+        'repos = ["frontend", "../backend", "~/libs/shared:libs/shared",'
+        ' "$DATA/tool:tools//tool/", "/abs/x:./x"]',
+    )
+    f = tmp_path / "config.toml"
+    assert c.repos == (
+        RepoEntry(MAIN / "frontend", None, f),
+        RepoEntry(MAIN / "../backend", None, f),
+        RepoEntry(Path("/home/u/libs/shared"), "libs/shared", f),
+        RepoEntry(Path("/data/tool"), "tools/tool", f),
+        RepoEntry(Path("/abs/x"), "x", f),
+    )
+
+
+@pytest.mark.parametrize(
+    "entry", ["", ":x", "a:", "a:b:c", "a:..", "a:x/../y", "a:.", "a:~/x"]
+)
+def test_repos_entry_refused(tmp_path, entry):
+    assert repr(entry) in refused(tmp_path, f"repos = ['{entry}']")
+
+
+def test_repos_absolute_dest_points_to_links(tmp_path):
+    error = refused(tmp_path, "repos = ['../backend:/opt/app']")
+    assert "relative to /workspaces" in error
+    assert 'links = ["/workspaces/backend:/opt/app"]' in error
+
+
+@pytest.mark.parametrize("kind", ["machine", "team", "local"])
+def test_repos_accepted_in_every_file(tmp_path, kind):
+    assert load_text(tmp_path, 'repos = ["x"]', kind).repos[0].dest is None
+
+
 # the team and local files
 
 
@@ -511,6 +549,7 @@ def test_merge_in_order_machine_team_local():
         allowlist=("a.com", "b.com"),
         mounts=("m",),
         links=(("/m", "/home/agent/f"),),
+        repos=(RepoEntry(Path("/m"), None, Path("/mc")),),
         env=("A=m", "B=m"),
         env_file=(Path("/m.env"),),
         agents_settings={"fake": AgentSettings(skip_permissions=False)},
@@ -523,6 +562,7 @@ def test_merge_in_order_machine_team_local():
         denylist=("x.com", "y.com"),
         mounts=("l",),
         links=(("/l", "/home/agent/f"),),
+        repos=(RepoEntry(Path("/l"), "l", Path("/lc")),),
         env=("B=l",),
         env_file=(Path("/l.env"),),
         agents_settings={"fake": AgentSettings(skip_permissions=True)},
@@ -536,6 +576,10 @@ def test_merge_in_order_machine_team_local():
         denylist=("x.com", "y.com"),
         mounts=("m", "l"),
         links=(("/m", "/home/agent/f"), ("/l", "/home/agent/f")),  # the last one wins
+        repos=(
+            RepoEntry(Path("/m"), None, Path("/mc")),
+            RepoEntry(Path("/l"), "l", Path("/lc")),
+        ),
         env=("A=m", "B=m", "B=t", "B=l"),  # Docker keeps the last value of a name
         env_file=(Path("/m.env"), Path("/l.env")),
         agents_settings={"fake": AgentSettings(skip_permissions=True)},

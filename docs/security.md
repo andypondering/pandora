@@ -80,7 +80,8 @@ worktree's `.pandora/` as-is at every `up`. A change to it can:
   have the build's network), and change what runs in the container;
 - **`config.toml`**: add domains to the allowlist, giving the agent new places to send data;
   mount your host files, pass your host env values or env files into the container, giving
-  it your secrets; change the agent's args and permissions.
+  it your secrets; list other repos in `repos`, handing the agent their whole history;
+  change the agent's args and permissions.
 
 Changes arrive by:
 

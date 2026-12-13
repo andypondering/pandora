@@ -1,6 +1,11 @@
 # Pandora container config, committed: what every teammate needs. It takes every key
 # config.local.toml does; personal ones (mounts, host env values, git identity) go there.
 
+# Other git repos the agent works on, cloned under /workspaces: "HOST_PATH[:DEST]"; a
+# relative HOST_PATH is from this repo. Default DEST: the path inside this repo, else the
+# dir name.
+# repos = ["frontend", "../backend"]
+
 # Environment variables for the agent container: KEY=value entries.
 # Recommendation: keep secrets out (this file is committed).
 # env = ["KEY=value"]

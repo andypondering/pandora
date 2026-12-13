@@ -4,6 +4,7 @@ Machine: `config.toml` in Pandora's config dir; every key.
 Team `.pandora/config.toml` (committed) and local `.pandora/config.local.toml`
 (gitignored by `init`): every key but [init], which only `init` reads.
 `links` entries are "target:link" paths in the agent container; `~` is the agent's home.
+`repos` entries are "HOST_PATH[:DEST]": another git repo, cloned at /workspaces/DEST.
 An agent's own `mounts` and `links` (`claude.mounts`) join the top-level ones when it is
 installed.
 """
@@ -19,7 +20,7 @@ import tomllib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal, TypeVar
 
 from pandora import HOST_GIT, Error, agents, firewall
@@ -38,6 +39,7 @@ _PROJECT_KEYS = {
     "firewall",
     "mounts",
     "links",
+    "repos",
     "env",
     "env_file",
     "git",
@@ -61,6 +63,15 @@ class AgentSettings:
 
 
 @dataclass(frozen=True)
+class RepoEntry:
+    """A `repos` entry: a host path (unresolved) and its DEST under /workspaces."""
+
+    host: Path
+    dest: str | None  # None: the placement rule's (resolve_repos)
+    file: Path  # the config file that lists it, for errors
+
+
+@dataclass(frozen=True)
 class Config:
     init_base_image: str = (
         "pandora:1"  # what `init` writes to a new project's Dockerfile
@@ -71,6 +82,7 @@ class Config:
     check_hostnames: bool | None = None  # None: not set in this file, which means true
     mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
     links: tuple[tuple[str, str], ...] = ()  # (target, link), absolute in the container
+    repos: tuple[RepoEntry, ...] = ()
     env: tuple[str, ...] = ()  # `docker -e` values: KEY=VAL, or KEY for the host's
     env_file: tuple[Path, ...] = ()
     agents_settings: Mapping[str, AgentSettings] = field(default_factory=dict)
@@ -134,7 +146,7 @@ def load_file(
 ) -> Config:
     """The config file at path, checked for its kind; relative paths in it resolve
     from root."""
-    return _load(path, Config, lambda d: _parse(d, kind, env, root))
+    return _load(path, Config, lambda d: _parse(d, kind, env, root, path))
 
 
 def merge(machine: Config, team: Config, local: Config) -> Config:
@@ -148,6 +160,7 @@ def merge(machine: Config, team: Config, local: Config) -> Config:
         check_hostnames=_last(c.check_hostnames for c in files),
         mounts=tuple(m for c in files for m in c.mounts),
         links=tuple(lk for c in files for lk in c.links),  # in order: the last one wins
+        repos=tuple(r for c in files for r in c.repos),
         env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
         env_file=tuple(f for c in files for f in c.env_file),
         agents_settings={
@@ -232,7 +245,7 @@ def _load(path: Path, default: Callable[[], T], parse: Callable[[dict], T]) -> T
 
 
 def _parse(
-    data: dict[str, Any], kind: Kind, env: Mapping[str, str], root: Path
+    data: dict[str, Any], kind: Kind, env: Mapping[str, str], root: Path, file: Path
 ) -> Config:
     _check_top_keys(data, kind, config_dir(env) / "config.toml")
     git = _git(_table(data, "git"))
@@ -256,6 +269,9 @@ def _parse(
             _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
         ),
         links=tuple(_link(e) for e in _str_list(data.get("links", []), "links")),
+        repos=tuple(
+            _repo(e, path, file) for e in _str_list(data.get("repos", []), "repos")
+        ),
         env=tuple(_env_entry(e) for e in _str_list(data.get("env", []), "env")),
         env_file=tuple(
             path(f, f"env_file {f!r}")
@@ -458,6 +474,30 @@ def _link(entry: str) -> tuple[str, str]:
         raise Error(f"links entry {entry!r} is not target:link")
     target, link = (_container_path(p, entry) for p in parts)
     return target, link
+
+
+def _repo(entry: str, path: Callable[[str, str], Path], file: Path) -> RepoEntry:
+    """A repos entry "HOST_PATH[:DEST]", as Docker's -v; the host path from root."""
+    parts = entry.split(":")
+    if len(parts) > 2 or not all(parts):
+        raise Error(f"repos entry {entry!r} is not HOST_PATH or HOST_PATH:DEST")
+    host = path(parts[0], f"repos entry {entry!r}")
+    dest = _dest(parts[1], entry) if len(parts) == 2 else None
+    return RepoEntry(host, dest, file)
+
+
+def _dest(dest: str, entry: str) -> str:
+    """DEST normalized; refused if it leaves /workspaces or is /workspaces itself."""
+    if dest.startswith(("/", "~")):
+        name = PurePosixPath(entry.partition(":")[0]).name
+        raise Error(
+            f"repos entry {entry!r}: DEST must be relative to /workspaces; for a fixed "
+            f'path, link it: links = ["/workspaces/{name}:{dest}"]'
+        )
+    norm = PurePosixPath(dest)
+    if ".." in norm.parts or str(norm) == ".":
+        raise Error(f"repos entry {entry!r}: DEST must be a path inside /workspaces")
+    return str(norm)
 
 
 def _container_path(path: str, entry: str) -> str:

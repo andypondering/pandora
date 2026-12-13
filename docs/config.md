@@ -73,6 +73,7 @@ accident; whether to commit it is yours.
   Docker's error.
 - **`links`** are made in file order (machine, team, local): for a link path given twice,
   the last one wins.
+- **`repos`** from every file apply, in file order; two entries for one clone are refused.
 - **`git.*`, `log.*`, `firewall.check_hostnames` and `skip_permissions`**: the last file
   that sets one wins. Agents' `args`,
   `mounts` and `links` from every file apply, in file order.
@@ -222,6 +223,31 @@ A `:` inside a path is not supported.
 
 You may skip `links` for custom behaviour.
 
+### `repos`
+
+Other git repos the agent works on in this project, each cloned beside or inside this one
+under `/workspaces`. An entry is `"HOST_PATH[:DEST]"`, as Docker's `-v`:
+
+```toml
+repos = [
+    "frontend",                         # inside this repo: /workspaces/<this repo>/frontend
+    "../backend",                       # elsewhere: /workspaces/backend
+    "~/src/shared:libs/shared",         # DEST given: /workspaces/libs/shared
+]
+```
+
+- `HOST_PATH`: a dir in a git repo; `~` and `$VAR` are expanded, and a relative path
+  resolves from the main worktree (with `-W`, from that worktree). A linked worktree means
+  its repo's main worktree.
+- `DEST`, the clone's path under `/workspaces`, defaults to: the repo's path inside this
+  repo when it is inside it, else its dir name. An absolute `DEST`, or one leaving
+  `/workspaces` (`..`), is refused: for a fixed path, add a link
+  (`links = ["/workspaces/backend:/opt/app"]`).
+- Refused before anything is created: a path that isn't in a git repo, this repo itself,
+  one repo listed twice, and two repos with the same `DEST`.
+
+A `:` inside a path is not supported.
+
 ### `git.name`, `git.email`
 
 The agent's commit identity. By default it is your `user.name` and `user.email` as host git
@@ -317,6 +343,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | allowlist, denylist, `firewall.check_hostnames` | `fw reload`: the running firewall applies them, the agent keeps running; or `up`: asks to recreate the firewall and agent |
 | `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
 | `links` (an agent's too) | `up` makes them, in the running container; no recreate |
+| `repos` | `up` clones a new entry; no recreate. A removed entry's clone stays until `down -v` |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions`, `args` | the next agent run |
