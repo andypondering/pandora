@@ -45,6 +45,17 @@ def save_repos(project: Project, repos: tuple[Repo, ...]) -> None:
     path.write_text(json.dumps({"repos": data}, indent=2) + "\n")
 
 
+def check_owner(project: Project) -> None:
+    """Refuse a project whose key's state dir another repo recorded (a key collision)."""
+    repos = _read_repos(project.state_dir)
+    if repos and repos[0].host != project.main_worktree:
+        raise Error(
+            f"project key {project.key} belongs to {repos[0].host}, not "
+            f"{project.main_worktree}: remove that project (`pandora down -v` there, or "
+            f"delete {project.state_dir} if it is gone), or move this repo"
+        )
+
+
 def workspace(project: Project) -> str:
     """The primary's clone in the container: where up placed it."""
     return f"{WORKSPACES}/{load_repos(project)[0].dest}"

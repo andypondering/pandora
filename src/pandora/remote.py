@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from pandora import Error, activity
-from pandora.clone import SERVICES, resolve_address, transport
+from pandora.clone import SERVICES, check_owner, resolve_address, transport
 from pandora.project import locate
 
 VERBS = {"git-upload-pack": "git fetch", "git-receive-pack": "git push"}
@@ -28,7 +28,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if len(args) != 2:
             raise Error("usage: git-remote-pandora <remote> <address> (git runs it)")
-        project, repo = resolve_address(args[1], locate(Path.cwd()))
+        here = locate(Path.cwd())
+        check_owner(here)
+        project, repo = resolve_address(args[1], here)
         build = transport(project)  # before serving: a refusal then reaches git cleanly
         service = serve(sys.stdin.buffer, sys.stdout.buffer)
         if service is None:

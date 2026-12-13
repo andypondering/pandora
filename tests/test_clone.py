@@ -6,7 +6,7 @@ import pytest
 
 from pandora import Error
 from pandora.clone import (
-    REPOS_FILE, check_key, exec_argv, load_repos, primary, remote_settings, resolve_address,
+    REPOS_FILE, check_key, check_owner, exec_argv, load_repos, primary, remote_settings, resolve_address,
     run_argv, save_repos, workspace,
 )  # fmt: skip
 from pandora.images import run_image
@@ -50,6 +50,19 @@ def test_load_repos_refuses_a_malformed_list(tmp_path, text):
     (p.state_dir / REPOS_FILE).write_text(text)
     with pytest.raises(Error, match="not a Pandora repo list"):
         load_repos(p)
+
+
+def test_check_owner_accepts_its_own_or_no_record(tmp_path):
+    check_owner(recorded(tmp_path, "proj"))
+    p = project()
+    check_owner(Project(p.main_worktree, p.here, p.key, tmp_path / "none"))
+
+
+def test_check_owner_refuses_a_key_recorded_by_another_repo(tmp_path):
+    other = recorded(tmp_path, "proj")
+    p = Project(Path("/elsewhere/proj"), Path("/elsewhere/proj"), other.key, other.state_dir)
+    with pytest.raises(Error, match="belongs to /home/u/code/proj, not /elsewhere/proj"):
+        check_owner(p)
 
 
 def test_load_repos_is_the_primary_before_the_first_up(tmp_path):

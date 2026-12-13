@@ -71,7 +71,11 @@ and apply to that one `docker exec`. Other commands refuse them.
 ## Lifecycle
 
 `up` and `down` create and remove; `start`, `stop` and `restart` keep the containers.
-Everything worth keeping lives in volumes, which `down` keeps unless given `-v`:
+Everything worth keeping lives in volumes, which `down` keeps unless given `-v`.
+Pandora's Docker objects and its state dir are named by the project's key,
+`<dir>-<12 hex>`: your repo's dir name, plus a hash of its path. If two repos' keys ever
+collide, Pandora refuses the second, naming the first; moving either repo changes its key.
+
 
 | Volume | Holds |
 |---|---|

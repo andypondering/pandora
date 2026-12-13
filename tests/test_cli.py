@@ -764,6 +764,16 @@ def test_w_locates_with_the_worktree(located, no_tty, argv):
     assert located == [True]
 
 
+def test_a_key_of_another_repo_is_refused(calls, monkeypatch, tmp_path, capsys):
+    other = project.Project(Path("/q"), Path("/q"), PROJECT.key, tmp_path)
+    clone.save_repos(other, (clone.primary(other),))
+    mine = project.Project(PROJECT.main_worktree, PROJECT.here, PROJECT.key, tmp_path)
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: mine)
+    assert main(["stop"]) == 1
+    assert "belongs to /q, not /p" in capsys.readouterr().err
+    assert calls == []
+
+
 def test_without_w_locates_the_main_worktree(located, no_tty):
     assert main(["stop"]) == 0
     assert located == [False]

@@ -281,7 +281,9 @@ def _ask(args: argparse.Namespace) -> Callable[[str], bool]:
 
 
 def _locate(args: argparse.Namespace) -> project.Project:
-    return project.locate(Path.cwd(), worktree=args.worktree)
+    p = project.locate(Path.cwd(), worktree=args.worktree)
+    clone.check_owner(p)
+    return p
 
 
 def _init(args: argparse.Namespace) -> None:
