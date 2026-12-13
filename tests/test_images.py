@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+import pandora
 from pandora import Error, agents, images
 from pandora.images import run_image, uid_build_argv
 from pandora.project import Project, project_key
@@ -63,16 +64,30 @@ def test_uid_dockerfile_ships_as_package_data():
 
 
 @pytest.mark.parametrize(
-    ("variant", "tags"),
+    ("release", "compatible"), [("0.1.0", "0.1"), ("0.12.3", "0.12"), ("1.4.2", "1")]
+)
+def test_compatible_version_is_semver_caret(release, compatible):
+    assert images.compatible_version(release) == compatible
+
+
+def test_image_tags_follow_pandora_version():
+    v = pandora.__version__
+    c = images.compatible_version(v)
+    assert images.FIREWALL_TAG == f"pandora-fw:{v}"
+    assert images.DEFAULT_TAG == f"pandora:{c}"  # what init writes
+
+
+@pytest.mark.parametrize(
+    ("variant", "names"),
     [
-        (
-            "debian",
-            ["-t", "pandora:1", "-t", "pandora:1-debian"],
-        ),  # the default: bare tag too
-        ("arch", ["-t", "pandora:1-arch"]),
+        ("debian", ["{v}", "{v}-debian", "{c}", "{c}-debian"]),  # the default: bare too
+        ("arch", ["{v}-arch", "{c}-arch"]),
     ],
 )
-def test_base_build_argv(variant, tags):
+def test_base_build_argv(variant, names):
+    v = pandora.__version__
+    c = images.compatible_version(v)
+    tags = [a for n in names for a in ("-t", "pandora:" + n.format(v=v, c=c))]
     data = images.data_dir()
     assert images.base_build_argv(variant) == [
         "docker", "build", "--provenance=false", "--pull", *tags,
@@ -80,12 +95,10 @@ def test_base_build_argv(variant, tags):
     ]  # fmt: skip
 
 
-@pytest.mark.parametrize(
-    ("variant", "tag"), [("debian", "pandora:1-debian"), ("arch", "pandora:1-arch")]
-)
-def test_build_base_returns_explicit_tag(variant, tag, monkeypatch):
+@pytest.mark.parametrize("variant", ["debian", "arch"])
+def test_build_base_returns_release_tag(variant, monkeypatch):
     monkeypatch.setattr(images.docker, "build", lambda what, argv: None)
-    assert images.build_base(variant) == tag
+    assert images.build_base(variant) == f"pandora:{pandora.__version__}-{variant}"
 
 
 def test_unknown_base_variant_is_refused():
@@ -113,8 +126,8 @@ def test_extensions_have_an_install_script_and_no_agents_name():
 
 
 def test_project_dockerfile_enables_chosen_agents():
-    assert images.project_dockerfile("pandora:1-arch", ["agy"]) == (
-        "FROM pandora:1-arch\n"
+    assert images.project_dockerfile("pandora:0.1-arch", ["agy"]) == (
+        "FROM pandora:0.1-arch\n"
         "\n"
         "# Agents: uncomment an agent's line to install it, then run `pandora up`.\n"
         "RUN pandora-install agy:latest\n"
@@ -134,20 +147,20 @@ def test_project_dockerfile_enables_chosen_agents():
 
 
 def test_project_dockerfile_comments_out_other_agents():
-    text = images.project_dockerfile("pandora:1", [])
-    assert text.startswith("FROM pandora:1\n")
+    text = images.project_dockerfile("pandora:0.1", [])
+    assert text.startswith("FROM pandora:0.1\n")
     assert "\n# RUN pandora-install agy:latest\n" in text
 
 
 def test_project_dockerfile_refuses_unknown_agent():
     with pytest.raises(Error, match="unknown agent 'nope'"):
-        images.project_dockerfile("pandora:1", ["nope"])
+        images.project_dockerfile("pandora:0.1", ["nope"])
 
 
 # Project image build
 
 
-def project_with_dockerfile(tmp_path, text: str = "FROM pandora:1\n") -> Project:
+def project_with_dockerfile(tmp_path, text: str = "FROM pandora:0.1\n") -> Project:
     p = project(str(tmp_path / "proj"))
     (p.main_worktree / ".pandora").mkdir(parents=True)
     (p.main_worktree / ".pandora" / "Dockerfile").write_text(text)
@@ -204,7 +217,7 @@ def test_build_project_then_uid_image(tmp_path, monkeypatch):
 def test_firewall_build_argv():
     d = images.data_dir() / "images" / "firewall"
     assert images.firewall_build_argv() == [  # its dir is the context: the entrypoint script
-        "docker", "build", "--provenance=false", "--pull", "-t", "pandora-fw:1", str(d),
+        "docker", "build", "--provenance=false", "--pull", "-t", images.FIREWALL_TAG, str(d),
     ]  # fmt: skip
 
 
@@ -228,8 +241,17 @@ class FakeImages:
         return {"Id": "sha256:1"} if name in self.present else None
 
 
+V = pandora.__version__
+C = images.compatible_version(V)
+
+
 @pytest.mark.parametrize(
-    ("base", "variant"), [("pandora:1", "debian"), ("pandora:1-arch", "arch")]
+    ("base", "variant"),
+    [
+        (f"pandora:{C}", "debian"),
+        (f"pandora:{C}-arch", "arch"),
+        (f"pandora:{V}-debian", "debian"),
+    ],
 )
 def test_ensure_base_builds_a_missing_pandora_base_without_pull(
     tmp_path, monkeypatch, base, variant
@@ -240,20 +262,40 @@ def test_ensure_base_builds_a_missing_pandora_base_without_pull(
     assert fake.built == [images.base_build_argv(variant, pull=False)]
 
 
+def test_ensure_base_builds_this_release_when_the_compatible_tag_is_older(
+    tmp_path, monkeypatch
+):
+    # an earlier release's build holds pandora:<C>; this release's own tag decides
+    p = project_with_dockerfile(tmp_path, f"FROM pandora:{C}\n")
+    fake = FakeImages(monkeypatch, present={f"pandora:{C}"})
+    images.ensure_base(p)
+    assert fake.built == [images.base_build_argv("debian", pull=False)]
+
+
 @pytest.mark.parametrize(
     "dockerfile",
     [
-        "FROM pandora:1\n",  # present
+        f"FROM pandora:{C}\n",  # this release's build present
         "# a comment\nFROM --platform=linux/amd64 ghcr.io/me/base:2 AS b\n",  # not Pandora's
+        "FROM pandora:custom\n",  # not a version: the user's own image
     ],
 )
 def test_ensure_base_leaves_a_present_or_foreign_base(
     tmp_path, monkeypatch, dockerfile
 ):
     p = project_with_dockerfile(tmp_path, dockerfile)
-    fake = FakeImages(monkeypatch, present={"pandora:1"})
+    fake = FakeImages(monkeypatch, present={f"pandora:{V}-debian"})
     images.ensure_base(p)
     assert fake.built == []
+
+
+@pytest.mark.parametrize("base", ["pandora:1", "pandora:0.0-arch", "pandora:0.0.9"])
+def test_ensure_base_refuses_another_versions_base(tmp_path, monkeypatch, base):
+    p = project_with_dockerfile(tmp_path, f"FROM {base}\n")
+    FakeImages(monkeypatch, present={base})
+    want = f"pandora:{C}-arch" if base.endswith("-arch") else f"pandora:{C}"
+    with pytest.raises(Error, match=rf"FROM {base} .* {want}\b"):
+        images.ensure_base(p)
 
 
 def test_ensure_firewall_builds_it_only_when_missing(monkeypatch):

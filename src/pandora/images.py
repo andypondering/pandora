@@ -11,23 +11,46 @@ Project image `pandora-<key>` builds from `.pandora/`.
 """
 
 import os
+import re
 from collections.abc import Iterable
 from importlib.resources import files
 from pathlib import Path
 
-from pandora import Error, agents, docker
+from pandora import Error, __version__, agents, docker
 from pandora.project import Project
 
 BASE_IDS = (1000, 1000)  # agent's UID/GID in the base images
-IMAGE_VERSION = 1  # moves with Pandora's releases; `init` writes FROM its DEFAULT_TAG
-BASE_TAGS = {v: f"pandora:{IMAGE_VERSION}-{v}" for v in ("debian", "arch")}
-DEFAULT_VARIANT, DEFAULT_TAG = "debian", f"pandora:{IMAGE_VERSION}"
-FIREWALL_TAG = f"pandora-fw:{IMAGE_VERSION}"
+
+
+
+def compatible_version(release: str) -> str:
+    """The SemVer-compatible part of release, as Cargo's caret: `0.Y` in 0.x, else `X`."""
+    major, minor = release.split(".")[:2]
+    return f"0.{minor}" if major == "0" else major
+
+
+# NOTE: every release tags its images, changed or not, so an upgrade never runs a stale
+# local image; users write the compatible tag, moved to each release's build.
+COMPATIBLE = compatible_version(__version__)
+VARIANTS = ("debian", "arch")
+DEFAULT_VARIANT = "debian"
+BASE_TAGS = {v: f"pandora:{__version__}-{v}" for v in VARIANTS}  # this release's own
+DEFAULT_TAG = f"pandora:{COMPATIBLE}"  # `init` writes FROM it
+FIREWALL_TAG = f"pandora-fw:{__version__}"
+_VERSION_TAG = re.compile(r"pandora:\d+(\.\d+)*(-[a-z]+)?")
 # WARN: keep --provenance=false while building with BuildKit. On the containerd image store
 # its default provenance attestation holds the build time, so every rebuild gets a new image
 # ID, and up (which compares IDs) recreates unchanged agents.
 BUILD = ["docker", "build", "--provenance=false"]
-_VARIANT_OF = {DEFAULT_TAG: DEFAULT_VARIANT} | {t: v for v, t in BASE_TAGS.items()}
+
+
+def _base_tags(variant: str) -> list[str]:
+    """Every tag a variant's build gets: exact and compatible, bare too for the default."""
+    suffixes = ["", f"-{variant}"] if variant == DEFAULT_VARIANT else [f"-{variant}"]
+    return [f"pandora:{v}{s}" for v in (__version__, COMPATIBLE) for s in suffixes]
+
+
+_VARIANT_OF = {t: v for v in VARIANTS for t in _base_tags(v)}
 
 
 def data_dir() -> Path:
@@ -42,11 +65,9 @@ def base_build_argv(variant: str, *, pull: bool = True) -> list[str]:
             f"unknown base image variant {variant!r} (known: {', '.join(BASE_TAGS)})"
         )
     data = data_dir()
-    tags = [DEFAULT_TAG] if variant == DEFAULT_VARIANT else []
-    tags.append(BASE_TAGS[variant])
     return [
         *BUILD, *(["--pull"] if pull else []),
-        *(a for t in tags for a in ("-t", t)),
+        *(a for t in _base_tags(variant) for a in ("-t", t)),
         "-f", str(data / "images" / variant / "Dockerfile"), str(data),
     ]  # fmt: skip
 
@@ -60,11 +81,29 @@ def build_base(variant: str, *, pull: bool = True) -> str:
 
 
 def ensure_base(project: Project) -> None:
-    """Build the project Dockerfile's base when it is a missing Pandora base (no pull)."""
+    """Build this release's base the project Dockerfile names, when missing (no pull).
+
+    Refuses another release's base tag."""
     # else docker build would look for it on Docker Hub
-    variant = _VARIANT_OF.get(_from_image(project))
-    if variant and docker.inspect_image(_from_image(project)) is None:
+    image = _from_image(project)
+    variant = _VARIANT_OF.get(image)
+    if variant is None:
+        _refuse_other_version(image)
+        return
+    if docker.inspect_image(BASE_TAGS[variant]) is None:
         build_base(variant, pull=False)
+
+
+def _refuse_other_version(image: str) -> None:
+    """Refuse a version-shaped `pandora:` tag that is not this release's."""
+    if not _VERSION_TAG.fullmatch(image):
+        return
+    suffix = image.partition("-")[2]
+    want = f"pandora:{COMPATIBLE}" + (f"-{suffix}" if suffix in VARIANTS[1:] else "")
+    raise Error(
+        f"FROM {image} is not a base image of Pandora {__version__}: "
+        f"edit .pandora/Dockerfile to FROM {want} (docs/images.md)"
+    )
 
 
 def _from_image(project: Project) -> str:

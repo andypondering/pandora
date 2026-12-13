@@ -2,12 +2,13 @@
 
 | Image | Built from | When |
 |---|---|---|
-| `pandora:1` (also `pandora:1-debian`), `pandora:1-arch` | base Dockerfiles shipped with Pandora | when missing |
-| `pandora-fw:1` | the firewall Dockerfile shipped with Pandora | when missing |
+| `pandora:0.1.0` (also `pandora:0.1.0-debian`, `pandora:0.1`), `pandora:0.1.0-arch` (also `pandora:0.1-arch`) | base Dockerfiles shipped with Pandora | when this release's tag is missing |
+| `pandora-fw:0.1.0` | the firewall Dockerfile shipped with Pandora | when missing |
 | `pandora-<key>` | your project's `.pandora/Dockerfile` | every `up` and `build` (Docker's cache decides what rebuilds) |
 | `pandora-<key>-uid` | the project image, with `agent` at your UID/GID | with the project image, when your IDs are not 1000:1000 |
 
-All are built locally; there is no registry yet. Teammates build their own.
+All are built locally; there is no registry yet. Teammates build their own. The tags above
+are Pandora 0.1.0's: see [Versions](#versions).
 
 ## Quick ref: Common tasks
 
@@ -15,22 +16,24 @@ All are built locally; there is no registry yet. Teammates build their own.
 |---|---|
 | your Dockerfile changes applied | `pandora up` (builds, then asks to recreate) |
 | a new agent release | `pandora build --no-cache`, then `pandora up` |
-| a fresh base image | `docker image rm pandora:1 pandora:1-debian` (or `pandora:1-arch`), then `pandora up` |
-| a fresh firewall image | `pandora down` (Docker won't remove an image a container uses), `docker image rm pandora-fw:1`, then `pandora up` |
+| a fresh base image | `docker image rm pandora:0.1.0-debian` (or `pandora:0.1.0-arch`), then `pandora up` |
+| a fresh firewall image | `pandora down` (Docker won't remove an image a container uses), `docker image rm pandora-fw:0.1.0`, then `pandora up` |
+| a newer Pandora's breaking release | edit `FROM` in `.pandora/Dockerfile` to the tag `pandora up` names, then `pandora up` |
+| old releases' images gone | `docker image rm` their `pandora:<version>…` and `pandora-fw:<version>` tags |
 
 Pandora builds a missing base or firewall image without `--pull`. To get the distro's
 latest packages, pull the upstream image first (`docker pull debian:13-slim`, `docker pull
 archlinux:base`).
 
-An existing image is never rebuilt, even when a newer Pandora ships a changed Dockerfile
-under the same tag: after updating Pandora, get a fresh firewall image (above).
+An existing image is never rebuilt; each Pandora release builds its own (see
+[Versions](#versions)).
 
 ## Base images
 
 One Dockerfile per variant, chosen by tag:
 
-- **`pandora:1`**: Debian 13 (slim), the default. Also tagged `pandora:1-debian`.
-- **`pandora:1-arch`**: Arch Linux. Rolling: each build gets the packages current then.
+- **`pandora:0.1`**: Debian 13 (slim), the default. Also tagged `pandora:0.1-debian`.
+- **`pandora:0.1-arch`**: Arch Linux. Rolling: each build gets the packages current then.
 
 Each holds common tools (bash, git, curl, jq, less, vim, nano, man pages, dnsutils/bind,
 iproute2, unzip, gnupg, openssh-client, poppler for PDFs, socat), user `agent` (UID/GID
@@ -46,16 +49,16 @@ works there again. The images stay `USER root`, so project build
 steps install as root; containers run as `agent`. For system packages, see
 [dev-env.md](dev-env.md#system-packages-and-root).
 
-`pandora init` writes `FROM pandora:1`, the Debian image of this Pandora release. To use
-Arch, edit the `FROM` line of `.pandora/Dockerfile` to `pandora:1-arch`; it may also name
-your own image built `FROM pandora:1`.
+`pandora init` writes `FROM pandora:0.1`, the Debian image of this Pandora release. To use
+Arch, edit the `FROM` line of `.pandora/Dockerfile` to `pandora:0.1-arch`; it may also name
+your own image built `FROM pandora:0.1`.
 
 ## The project image
 
 `.pandora/Dockerfile` is the team's, committed, written once by `pandora init`:
 
 ```dockerfile
-FROM pandora:1
+FROM pandora:0.1
 
 # Agents: uncomment an agent's line to install it, then run `pandora up`.
 # RUN pandora-install agy:latest
@@ -109,6 +112,21 @@ It follows dev containers' rules:
 
 The committed Dockerfile holds nothing machine-specific; the `-uid` image is built on each
 machine.
+
+## Versions
+
+Pandora's images carry Pandora's version, and every release tags its own, changed or not:
+
+- `pandora:<version>[-<variant>]`, e.g. `pandora:0.1.0-arch`: this release's build.
+- `pandora:<compatible>[-<variant>]`, the tag your `FROM` names: `0.Y` while Pandora is 0.x
+  (`pandora:0.1`), the major version from 1.0 (`pandora:1`). Pandora moves it to each
+  release's build.
+- `pandora-fw:<version>`: the firewall, used by Pandora only.
+
+After an update, `pandora up` builds the release's images once; Docker's layer cache makes
+an unchanged Dockerfile's rebuild quick. Pandora is alpha: a 0.x minor release (0.1 to 0.2)
+may change the base image incompatibly. `pandora up` then refuses the old `FROM` and names
+the tag to write.
 
 ## Gotcha: provenance and image IDs
 

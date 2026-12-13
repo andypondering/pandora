@@ -1,4 +1,4 @@
-# pandora:1-arch, the Arch base image: as ../debian/Dockerfile, on Arch Linux.
+# pandora:<version>-arch, the Arch base image: as ../debian/Dockerfile, on Arch Linux.
 # Arch is rolling: each build gets the packages current at the time.
 # NOTE: keep in step with ../debian/Dockerfile.
 FROM archlinux:base
