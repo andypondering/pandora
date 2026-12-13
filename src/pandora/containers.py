@@ -283,6 +283,24 @@ class _Spec:
     inputs: list[str]  # the rest of what its hash covers: image ID (, allowlist)
 
 
+@dataclass(frozen=True)
+class _Firewall:
+    """The firewall's spec and what its files and create are made from."""
+
+    spec: _Spec
+    allowlist: list[str]  # composed
+    check_hostnames: bool
+    image: str
+    image_id: str
+    log_opts: list[str]
+
+    def create(self, project: Project) -> None:
+        firewall.start(
+            project, self.allowlist, self.image, self.image_id,
+            check_hostnames=self.check_hostnames, log_opts=self.log_opts,
+        )  # fmt: skip
+
+
 def up(
     project: Project,
     cfg: Config,
@@ -307,29 +325,25 @@ def up(
     installed = images.installed_agents(run_image)
     _check_nested(cfg, run_image)
     fw_id, run_id = docker.image_id(fw_image), docker.image_id(run_image)
-    fw_spec, allowlist, check = _fw_spec(project, cfg, installed, fw_image, fw_id)
+    fw = _firewall(project, cfg, installed, fw_image, fw_id)
     specs = {
-        "firewall": fw_spec,
+        "firewall": fw.spec,
         "agent": _Spec("agent", project.container,
                        agent_create_argv(project, run_image, run_id, installed, cfg,
                                          private_inputs(cfg, os.environ)),
                        [run_id]),
     }  # fmt: skip
     if check_changes:
-        fw, agent = _find_both(project, specs["firewall"].argv, specs["agent"].argv)
+        fw_found, agent_found = _find_both(project, fw.spec.argv, specs["agent"].argv)
     else:
-        fw, agent = _find_both(project, None, None)
+        fw_found, agent_found = _find_both(project, None, None)
     volumes = _missing_volumes(project, installed, cfg.nested_containers is True)
     hint = worktree_mismatch(project, "up")
     recreate_fw, recreate_agent = _decide(
-        project, specs, fw, agent, recreate, ask, say, hint
+        project, specs, fw_found, agent_found, recreate, ask, say, hint
     )
-    actions = plan(fw, agent, recreate_fw, recreate_agent)
-    fw_log = firewall.log_opts(cfg.log_size(), cfg.log_files())
-    _act(
-        project, specs, actions, volumes, allowlist, check, fw_image, fw_id, fw_log,
-        repos, say,
-    )  # fmt: skip
+    actions = plan(fw_found, agent_found, recreate_fw, recreate_agent)
+    _act(project, specs, actions, volumes, fw, repos, say)
     links = cfg.links_for(a.name for a in installed)
     _make_links(project, links, say)  # after _act: a failed link keeps the containers
 
@@ -347,28 +361,28 @@ def reload_firewall(
         raise Error("the project image is not built: `pandora up` builds it")
     installed = images.installed_agents(image)
     fw_image = images.FIREWALL_TAG
-    fw_id = docker.image_id(fw_image)
-    spec, allowlist, check = _fw_spec(project, cfg, installed, fw_image, fw_id)
-    argv, config_hash = split_hash(spec.argv)
+    fw = _firewall(project, cfg, installed, fw_image, docker.image_id(fw_image))
+    argv, config_hash = split_hash(fw.spec.argv)
     if _current_hash(project, project.firewall, data) == config_hash:
         say("the firewall's config is unchanged")
         return
-    _say_change(project, spec, say)
+    _say_change(project, fw.spec, say)
     firewall.reload(
-        project, allowlist, fw_id, check_hostnames=check, config_hash=config_hash
-    )
-    save_record(_record(project, spec), argv, spec.inputs)
+        project, fw.allowlist, fw.image_id,
+        check_hostnames=fw.check_hostnames, config_hash=config_hash,
+    )  # fmt: skip
+    save_record(_record(project, fw.spec), argv, fw.spec.inputs)
     say("reloaded the firewall")
 
 
-def _fw_spec(
+def _firewall(
     project: Project,
     cfg: Config,
     installed: Iterable[Agent],
     fw_image: str,
     fw_id: str,
-) -> tuple[_Spec, list[str], bool]:
-    """(the firewall's spec, its allowlist (composed), whether it checks hostnames)."""
+) -> _Firewall:
+    """The firewall for cfg (merged) and the installed agents."""
     installed = tuple(installed)
     config_allowlist = cfg.allowlist_for(a.name for a in installed)
     allowlist = list(firewall.compose(config_allowlist, installed, cfg.denylist))
@@ -377,11 +391,8 @@ def _fw_spec(
     argv = firewall.create_argv(
         project, fw_image, fw_id, allowlist, check_hostnames=check, log_opts=log
     )
-    return (
-        _Spec("firewall", project.firewall, argv, [fw_id, *allowlist]),
-        allowlist,
-        check,
-    )
+    spec = _Spec("firewall", project.firewall, argv, [fw_id, *allowlist])
+    return _Firewall(spec, allowlist, check, fw_image, fw_id, log)
 
 
 def _current_hash(project: Project, container: str, data: dict) -> str | None:
@@ -481,11 +492,7 @@ def _act(
     specs: dict[str, _Spec],
     actions: list[Action],
     volumes: list[str],
-    allowlist: list[str],
-    check_hostnames: bool,
-    fw_image: str,
-    fw_id: str,
-    fw_log: list[str],
+    fw: _Firewall,
     repos: tuple[Repo, ...],
     say: Callable[[str], None],
 ) -> None:
@@ -499,10 +506,7 @@ def _act(
             if verb == "remove":
                 _remove(project, spec.container)
             elif verb == "create" and which == "firewall":
-                firewall.start(
-                    project, allowlist, fw_image, fw_id,
-                    check_hostnames=check_hostnames, log_opts=fw_log,
-                )  # fmt: skip
+                fw.create(project)
                 created.append(spec.container)
             elif verb == "create":
                 docker.run(spec.argv)
