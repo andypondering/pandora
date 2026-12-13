@@ -803,3 +803,23 @@ def test_repair_with_nothing_to_do(relocations, capsys):
     assert main(["repair"]) == 0
     assert "nothing to repair" in capsys.readouterr().err
     assert relocations == [("done",)]
+
+
+def test_move_checks_moves_the_repo_then_relocates(relocations, monkeypatch, logged):
+    monkeypatch.setattr(move, "move_repo", lambda a, b: relocations.append(("mv", a, b)))
+    assert main(["mv", "/new/p"]) == 0
+    new = move.project_at(Path("/new/p"))
+    assert relocations[:2] == [("check", PROJECT, False), ("mv", Path("/p"), Path("/new/p"))]
+    assert relocations[-1] == ("relocate", Path("/p"), new, "CONFIG")
+    assert logged == [("move", "moved")]
+
+
+def test_move_failing_after_the_mv_names_repair(relocations, monkeypatch, capsys):
+    monkeypatch.setattr(move, "move_repo", lambda a, b: None)
+
+    def fail(old, new, cfg, *, say):
+        raise Error("copy failed")
+
+    monkeypatch.setattr(move, "relocate", fail)
+    assert main(["move", "/new/p", "--force"]) == 1
+    assert "pandora repair" in capsys.readouterr().err

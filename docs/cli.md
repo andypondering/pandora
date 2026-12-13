@@ -23,6 +23,7 @@ Global options, before the command:
 | `init` | writes the project's and your config files when missing |
 | `up [--recreate] [--force]` | builds, creates, starts or recreates the firewall and agent; seeds new clones |
 | `down [-v] [--force]` | removes both containers; with `-v`, the project's volumes too |
+| `move NEW [--force]` (or `mv`) | moves or renames the repo and its Pandora project |
 | `repair [OLD] [--force]` | after you moved or renamed the repo: carries its Pandora project to the new path; moves the clone to the config's `dest` |
 | `start` | starts the containers as they are |
 | `stop` | stops the containers, keeping them |
@@ -119,27 +120,34 @@ lists them and asks first: they hold the clone's unfetched commits and the agent
 ### Moving or renaming the repo
 
 Pandora names a project's containers, volumes, images and state after its repo's path.
-After you move or rename the repo, run `pandora repair` in it: until then `up` refuses,
-naming it.
+As git has `git worktree move` and `git worktree repair`, Pandora has two ways:
 
 ```sh
-mv ~/code/shop ~/src/store
-cd ~/src/store && pandora repair --force
+pandora move ~/src/store              # moves the repo and its Pandora project
+mv ~/code/shop ~/src/store            # or move it yourself,
+cd ~/src/store && pandora repair      # then carry the project over
 ```
+
+Until `repair`, `up` in the moved repo refuses, naming it.
+
+`move NEW` moves the repo's main worktree to `NEW`, then runs `git worktree repair` for its
+linked worktrees. It refuses an existing `NEW`, a parent dir that doesn't exist, and a move
+to another filesystem (a rename, as git's). If carrying the project fails after the repo
+moved, run `pandora repair` in the new place.
 
 `repair` copies the volumes to the new path's names, then removes the old ones. It also
 re-tags the images, moves the state and log dirs, and points the `pandora` remotes of this
 repo and of its `repos` at the new path. It finds the old path from this repo's `pandora`
-remote; give it as `pandora repair OLD` if that remote is gone. Linked worktrees are git's:
-`git worktree repair`.
+remote; give it as `pandora repair OLD` if that remote is gone. After your own `mv`, linked
+worktrees are git's: `git worktree repair`.
 
-The containers must be gone first: `pandora down` before the move, or `--force` removes
+Both need the containers gone first: `pandora down` before the move, or `--force` removes
 them (the volumes stay). A failure before the old volumes are removed leaves the old project as it was.
 
 A renamed repo's clone moves to `/workspaces/<new name>`. Agents keep their sessions by the
 path they ran in, so they don't find the ones they kept at the old path. Move those files
 your own way, or keep the old path: set [`dest`](config.md#dest) to the old name and run
-`pandora repair` again. `repair` also moves the clone after any change to `dest`.
+`pandora repair` again. `repair` also moves the clone after any change to `dest`; both print where the clone moved.
 
 Another project that lists this repo in its `repos` still names the old path: fix its
 config. Linked worktrees the agent made inside a moved clone still point at the old path:

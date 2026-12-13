@@ -276,3 +276,31 @@ def test_pending(world):
     assert move.pending(old, new, Config())
     assert not move.pending(old, old, Config())
     assert move.pending(old, old, Config(dest="elsewhere"))
+
+
+# move_repo: the host dir, as git worktree move, then git's worktree links
+
+
+def test_move_repo_renames_and_repairs_linked_worktrees(tmp_path):
+    main = tmp_path / "proj"
+    git(tmp_path, "init", "-q", str(main))
+    git(main, "commit", "-q", "--allow-empty", "-m", "x")
+    git(main, "worktree", "add", "-q", str(tmp_path / "outside"))
+    git(main, "worktree", "add", "-q", str(main / "inside"))
+    new = tmp_path / "src" / "app"
+    new.parent.mkdir()
+    move.move_repo(main, new)
+    assert not main.exists()
+    listed = git(new, "worktree", "list", "--porcelain")
+    assert f"worktree {new}/inside" in listed and "prunable" not in listed
+    assert git(tmp_path / "outside", "rev-parse", "--git-common-dir") == f"{new}/.git"
+
+
+@pytest.mark.parametrize("target, error", [("taken", "exists"), ("no/such", "no dir")])
+def test_move_repo_refuses(tmp_path, target, error):
+    main = tmp_path / "proj"
+    git(tmp_path, "init", "-q", str(main))
+    (tmp_path / "taken").mkdir()
+    with pytest.raises(Error, match=error):
+        move.move_repo(main, tmp_path / target)
+    assert main.is_dir()

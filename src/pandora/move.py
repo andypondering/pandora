@@ -25,6 +25,33 @@ def project_at(main_worktree: Path) -> Project:
     return Project(main_worktree, main_worktree, key, state_home() / key)
 
 
+def move_repo(main_worktree: Path, dest: Path) -> None:
+    """Rename the main worktree to dest, as `git worktree move` a linked one (refused: an
+    existing dest, another filesystem); then repair git's links to its linked worktrees."""
+    if dest.exists():
+        raise Error(f"{dest} exists")
+    if not dest.parent.is_dir():
+        raise Error(f"no dir {dest.parent}")
+    if not (main_worktree / ".git").is_dir():
+        raise Error(f"{main_worktree} is not a main worktree with a .git dir")
+    inside = [
+        dest / p.relative_to(main_worktree)
+        for p in _linked_worktrees(main_worktree)
+        if p.is_relative_to(main_worktree)
+    ]
+    try:
+        main_worktree.rename(dest)  # no copy: git refuses across filesystems too
+    except OSError as e:
+        raise Error(f"can't move {main_worktree} to {dest}: {e.strerror}") from e
+    clone.host_git(dest, "worktree", "repair", *map(str, inside))
+
+
+def _linked_worktrees(main_worktree: Path) -> list[Path]:
+    out = clone.host_git(main_worktree, "worktree", "list", "--porcelain")
+    paths = [Path(ln[len("worktree ") :]) for ln in out.splitlines() if ln.startswith("worktree ")]
+    return paths[1:]  # the first is the main worktree
+
+
 def check(old: Project, new: Project, *, force: bool) -> None:
     """Refuse a relocation that can't start: old's containers exist (without force), or
     new's name is taken."""

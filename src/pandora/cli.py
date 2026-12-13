@@ -60,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--force", action="store_true",
         help="go on when the containers run another worktree's config (AGENT, "
-        "firewall reload); up, down, repair: as their --force",
+        "firewall reload); up, down, move, repair: as their --force",
     )  # fmt: skip
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
@@ -88,6 +88,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="with -v, remove the volumes without asking",
     )  # fmt: skip
     down.set_defaults(run=_down)
+
+    mv = sub.add_parser(
+        "move", aliases=["mv"],
+        help="move or rename the repo, as git worktree move, and its Pandora project",
+    )  # fmt: skip
+    mv.add_argument("new", metavar="NEW", help="the repo's new path; must not exist")
+    mv.add_argument(
+        "--force", action="store_true", default=argparse.SUPPRESS,
+        help="remove the containers first (the volumes are kept)",
+    )  # fmt: skip
+    mv.set_defaults(run=_move)
 
     repair = sub.add_parser(
         "repair",
@@ -298,6 +309,19 @@ def _up(args: argparse.Namespace) -> None:
 def _down(args: argparse.Namespace) -> None:
     p = _locate(args)
     containers.down(p, volumes=args.volumes, ask=_ask(args), say=_logged_say(p, "down"))
+
+
+def _move(args: argparse.Namespace) -> None:
+    p = _locate(args)
+    new = move.project_at(Path(os.path.abspath(args.new)))
+    move.check(p, new, force=args.force)
+    move.move_repo(p.main_worktree, new.main_worktree)
+    try:
+        _relocate(p, new, "move", force=True)  # checked above; the containers go now
+    except Error as e:
+        raise Error(
+            f"{e}\nthe repo is at {new.main_worktree}: `pandora repair` there finishes"
+        ) from e
 
 
 def _repair(args: argparse.Namespace) -> None:
