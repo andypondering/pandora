@@ -1,13 +1,21 @@
 [project]
-name = "pandora"
+name = "pandora-box"
 version = "0.1.0" # NOTE: bump src/pandora/__init__.py as well
 description = "Run coding agents YOLO in a firewalled container."
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [
     { name = "Andy Li", email = "andy@andypondering.com" }
 ]
 requires-python = ">=3.11"
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/andypondering/pandora"
+Source = "https://github.com/andypondering/pandora"
+Issues = "https://github.com/andypondering/pandora/issues"
+Changelog = "https://github.com/andypondering/pandora/blob/main/CHANGELOG.md"
 
 # for installed use (uv run, pipx); ./pandora runs without install
 [project.scripts]
@@ -17,6 +25,9 @@ git-remote-pandora = "pandora.remote:main"
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "pandora"
 
 [dependency-groups]
 dev = [
