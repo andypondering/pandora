@@ -1,6 +1,7 @@
 """The agent container's docker arguments: create (with its config-hash label) and exec."""
 
 import hashlib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -197,6 +198,14 @@ def test_agent_exec_argv_keeps_config_args_before_the_subcommand():
     settings = AgentSettings(skip_permissions=True, args=("--log-level", "warn"))
     argv = containers.agent_exec_argv(p, SUB_AGENT, ["run", "hi"], settings, tty=False)
     assert argv[-6:] == ["oc", "--log-level", "warn", "run", "--auto", "hi"]
+
+
+def test_agent_exec_argv_drops_the_skip_args_for_a_listed_flag():
+    p = project()
+    agent = replace(AGENT, skip_permissions_unless=("-p", "--prompt"))
+    settings = AgentSettings(skip_permissions=True, args=("--prompt=hi",))
+    argv = containers.agent_exec_argv(p, agent, ["-c"], settings, tty=False)
+    assert argv[argv.index(p.container) + 1 :] == ["agy", "--prompt=hi", "-c"]
 
 
 def test_agent_exec_argv_takes_per_run_env_before_the_container():

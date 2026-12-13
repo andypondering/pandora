@@ -146,7 +146,7 @@ Definitions are data, in `src/pandora/data/agents/<name>/`:
 
 | File | Holds |
 |---|---|
-| `agent.toml` | `command`, `skip_permissions` (the args that skip its prompts), `[skip_permissions_after]` (subcommand -> its own skip args, for an agent that refuses them before a subcommand; empty: the bare command only), `[env]`, `[volumes]` (name -> path in the container) |
+| `agent.toml` | `command`, `skip_permissions` (the args that skip its prompts), `[skip_permissions_after]` (subcommand -> its own skip args, for an agent that refuses them before a subcommand; empty: the bare command only), `skip_permissions_unless` (flags the agent refuses beside its skip args, such as kimi's `-p`: a run that passes one, in its args or `<agent>.args`, gets no skip args), `[env]`, `[volumes]` (name -> path in the container) |
 | `install.sh` | run as root at image build with the version: `install.sh <version\|latest>`; installs any distro packages it needs itself, and removes the ones needed only at build |
 | `allowlist` | runtime domains, one per line; read on the host, never in the image |
 

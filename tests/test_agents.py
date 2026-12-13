@@ -201,6 +201,48 @@ def test_skip_permissions_after_must_map_to_lists_of_strings(
         agents.load("x")
 
 
+@pytest.mark.parametrize(
+    ("config_args", "args", "skipped"),
+    [
+        ((), ["-p", "hi"], True),
+        ((), ["-phi"], True),
+        ((), ["--prompt", "hi"], True),
+        ((), ["--prompt=hi"], True),
+        ((), ["-c", "-p", "hi"], True),
+        (("-p",), ["hi"], True),  # the user's configured args count too
+        ((), [], False),
+        ((), ["--plan"], False),
+        ((), ["--prompts"], False),
+    ],
+)
+def test_skip_permissions_unless_drops_the_skip_args_for_a_listed_flag(
+    tmp_path, monkeypatch, config_args, args, skipped
+):
+    d = tmp_path / "x"
+    d.mkdir()
+    (d / "agent.toml").write_text(
+        'command = "x"\nskip_permissions = ["--auto"]\n'
+        'skip_permissions_unless = ["-p", "--prompt"]\n'
+    )
+    (d / "allowlist").write_text("")
+    monkeypatch.setattr(agents, "_DIR", tmp_path)
+    expected = ((), ()) if skipped else (("--auto",), ())
+    assert agents.load("x").skip_args(args, config_args) == expected
+
+
+@pytest.mark.parametrize("value", ['"-p"', "[1]", '["p"]', '["-"]'])
+def test_skip_permissions_unless_must_list_flags(tmp_path, monkeypatch, value):
+    d = tmp_path / "x"
+    d.mkdir()
+    (d / "agent.toml").write_text(
+        f'command = "x"\nskip_permissions = []\nskip_permissions_unless = {value}\n'
+    )
+    (d / "allowlist").write_text("")
+    monkeypatch.setattr(agents, "_DIR", tmp_path)
+    with pytest.raises(Error, match="skip_permissions_unless must list flags"):
+        agents.load("x")
+
+
 def test_allowlist_skips_comments_and_blanks(tmp_path, monkeypatch):
     d = tmp_path / "x"
     d.mkdir()
