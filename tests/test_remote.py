@@ -5,7 +5,7 @@ import io
 import pytest
 
 from pandora import Error
-from pandora.remote import serve
+from pandora.remote import main, serve
 
 
 def talk(lines: bytes) -> tuple[str | None, bytes]:
@@ -40,3 +40,9 @@ def test_option_is_unsupported():
 def test_refuses_other_commands(lines):
     with pytest.raises(Error):
         talk(lines)
+
+
+@pytest.mark.parametrize("argv", [[], ["pandora"], ["pandora", "x", "y"]])
+def test_main_refuses_other_than_two_arguments(argv, capsys):
+    assert main(argv) == 1
+    assert "usage: git-remote-pandora" in capsys.readouterr().err

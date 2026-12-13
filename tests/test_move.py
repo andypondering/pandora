@@ -209,6 +209,14 @@ def test_check_refuses_a_new_path_that_is_a_project(world):
         move.check(old, new, force=False)
 
 
+@pytest.mark.parametrize("which", ["container", "firewall"])
+def test_check_refuses_a_new_path_whose_containers_exist(world, which):
+    fake, old, new = world
+    fake.containers.add(getattr(new, which))
+    with pytest.raises(Error, match=f"container {getattr(new, which)} exists"):
+        move.check(old, new, force=True)
+
+
 def test_relocate_copies_then_removes_and_moves_the_state(world):
     fake, old, new = world
     fake.volumes |= {old.volume}
@@ -300,6 +308,16 @@ def test_move_repo_renames_and_repairs_linked_worktrees(tmp_path):
     listed = git(new, "worktree", "list", "--porcelain")
     assert f"worktree {new}/inside" in listed and "prunable" not in listed
     assert git(tmp_path / "outside", "rev-parse", "--git-common-dir") == f"{new}/.git"
+
+
+def test_move_repo_refuses_a_linked_worktree(tmp_path):
+    main = tmp_path / "proj"
+    git(tmp_path, "init", "-q", str(main))
+    git(main, "commit", "-q", "--allow-empty", "-m", "x")
+    git(main, "worktree", "add", "-q", str(tmp_path / "wt"))
+    with pytest.raises(Error, match="not a main worktree"):
+        move.move_repo(tmp_path / "wt", tmp_path / "app")
+    assert (tmp_path / "wt").is_dir()
 
 
 @pytest.mark.parametrize("target, error", [("taken", "exists"), ("no/such", "no dir")])

@@ -289,6 +289,13 @@ def test_ensure_base_leaves_a_present_or_foreign_base(
     assert fake.built == []
 
 
+def test_ensure_base_refuses_a_dockerfile_without_from(tmp_path, monkeypatch):
+    p = project_with_dockerfile(tmp_path, "# FROM pandora:0.1\nRUN true\n")
+    FakeImages(monkeypatch, present=set())
+    with pytest.raises(Error, match="no FROM line"):
+        images.ensure_base(p)
+
+
 @pytest.mark.parametrize("base", ["pandora:1", "pandora:0.0-arch", "pandora:0.0.9"])
 def test_ensure_base_refuses_another_versions_base(tmp_path, monkeypatch, base):
     p = project_with_dockerfile(tmp_path, f"FROM {base}\n")

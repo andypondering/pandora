@@ -365,6 +365,15 @@ def test_an_agent_named_as_a_command_is_refused(monkeypatch, capsys):
     assert "stop" in capsys.readouterr().err
 
 
+def test_ctrl_c_exits_130_without_a_traceback(monkeypatch, capsys):
+    def interrupted(args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_down", interrupted)
+    assert main(["down"]) == 130
+    assert capsys.readouterr().err == ""
+
+
 # Docker pass-through, build, config
 
 

@@ -6,8 +6,8 @@ import pytest
 
 from pandora import Error
 from pandora.clone import (
-    check_key, exec_argv, primary, remote_settings, resolve_address, run_argv, save_repos,
-    workspace,
+    REPOS_FILE, check_key, exec_argv, load_repos, primary, remote_settings, resolve_address,
+    run_argv, save_repos, workspace,
 )  # fmt: skip
 from pandora.images import run_image
 from pandora.project import Project, Repo, project_key
@@ -40,6 +40,22 @@ def test_workspace_is_the_recorded_clone_else_the_dir_name(tmp_path):
 def test_own_address_reaches_the_recorded_clone(tmp_path):
     p = recorded(tmp_path, "old")
     assert resolve_address(p.key, p) == (p, Repo(p.main_worktree, "old", "pandora"))
+
+
+@pytest.mark.parametrize(
+    "text", ["", "{", "null", "[]", '{"repos": "x"}', '{"repos": [{"host": "/h"}]}']
+)
+def test_load_repos_refuses_a_malformed_list(tmp_path, text):
+    p = recorded(tmp_path, "proj")
+    (p.state_dir / REPOS_FILE).write_text(text)
+    with pytest.raises(Error, match="not a Pandora repo list"):
+        load_repos(p)
+
+
+def test_load_repos_is_the_primary_before_the_first_up(tmp_path):
+    p = recorded(tmp_path, "proj")
+    (p.state_dir / REPOS_FILE).unlink()
+    assert load_repos(p) == (primary(p),)
 
 
 def test_check_key_accepts_own_key():

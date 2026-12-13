@@ -3,6 +3,7 @@ the agent's fetch and push against origin during a session."""
 
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from pandora import Error, activity, session
-from pandora.clone import add_remote, ensure_outbox, primary, save_repos, seed
+from pandora.clone import REPOS_FILE, add_remote, ensure_outbox, primary, save_repos, seed
 from pandora.project import Project, RepoEntry, locate, resolve_repos
 
 ROOT = Path(__file__).resolve().parent.parent  # holds the git-remote-pandora wrapper
@@ -388,6 +389,16 @@ def test_helper_refuses_without_container_or_volume(env, tmp_path):
     assert "no clone" in helper_fails(host)
 
 
+def test_helper_refuses_a_stopped_container_with_another_projects_volume(env, tmp_path):
+    host, ws = env
+    p, _ = seeded(host)
+    set_state(tmp_path, ws, running=False, label=str(p.main_worktree))
+    state = json.loads((tmp_path / "state.json").read_text())
+    state["volume"]["label"] = "/elsewhere"
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    assert "volume pandora-" in (error := helper_fails(host)) and "/elsewhere" in error
+
+
 def test_helper_refuses_another_projects_key(env, tmp_path):
     host, _ = env
     seeded(host)
@@ -485,6 +496,21 @@ def test_helper_refuses_a_repo_the_project_does_not_list(multi, tmp_path):
 def test_helper_refuses_another_key(multi, key):
     _, repos, _ = multi
     assert "is not a remote of" in fetch_fails(repos["backend"].host, f"pandora::{key}/backend")
+
+
+def test_helper_refuses_a_key_whose_state_names_another_project(multi, tmp_path):
+    p, repos, _ = multi
+    key = "proj-" + "1" * 64
+    shutil.copytree(p.state_dir, p.state_dir.parent / key)  # its repos are p's
+    assert "is not a remote of" in fetch_fails(repos["backend"].host, f"pandora::{key}/backend")
+
+
+def test_helper_refuses_through_a_malformed_repo_list(multi):
+    p, repos, _ = multi
+    (p.state_dir / REPOS_FILE).write_text("{")
+    assert "is not a remote of" in fetch_fails(
+        repos["backend"].host, f"pandora::{p.key}/backend"
+    )
 
 
 def test_agent_pushes_another_repo_through_the_session(multi, tmp_path, monkeypatch):

@@ -967,6 +967,19 @@ def test_reload_names_the_firewalls_log_when_it_stopped(monkeypatch, tmp_path):
         reload(project_in(tmp_path))
 
 
+def test_reload_refused_by_a_running_firewall_records_nothing(monkeypatch, tmp_path):
+    FakeReload(monkeypatch)
+
+    def exec_in(container, argv, *, user="agent", stdin=None, what=None):
+        raise Error("in fw: the firewall's reload failed: bad ruleset")
+
+    monkeypatch.setattr(firewall.docker, "exec_in", exec_in)
+    p = project_in(tmp_path)
+    with pytest.raises(Error, match="reload failed: bad ruleset"):
+        reload(p)
+    assert not (p.state_dir / "applied.json").exists()
+
+
 def test_reload_with_the_hostname_check_checks_its_nat_chain(monkeypatch, tmp_path):
     p = project_in(tmp_path)
     fake = FakeReload(monkeypatch)

@@ -749,6 +749,13 @@ def test_reload_firewall_refuses_a_missing_firewall(fake, p):
         reload_firewall(p)
 
 
+def test_reload_firewall_refuses_an_unbuilt_image(fake, p, monkeypatch):
+    fake.has(p.firewall)
+    monkeypatch.setattr(docker, "inspect_image", lambda i: None)
+    with pytest.raises(Error, match="the project image is not built"):
+        reload_firewall(p)
+
+
 def test_up_after_a_reload_sees_no_change(fake, p):
     fake.has(p.firewall, changed=True)
     fake.has(p.container)

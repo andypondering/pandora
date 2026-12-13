@@ -1,6 +1,7 @@
 """Tests for the session proxy: socket, requests, upload-pack limits, the coalesced fetch."""
 
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -12,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from pandora import activity, session
+from pandora.clone import REPOS_FILE
 from pandora.project import Project
 
 # Plays pandora-origin in the clone: one request line, then stdin/stdout over the socket.
@@ -150,6 +152,32 @@ def test_unknown_repo_closes_and_is_logged(project, request_, event):
         c.shutdown(socket.SHUT_WR)
         assert c.recv(1) == b""
         assert wait_for(lambda: logged(project) == [f"{event}: unknown repo 'other'"])
+
+
+def test_silent_request_times_out_and_closes(project, monkeypatch):
+    monkeypatch.setattr(session, "REQUEST_TIMEOUT", 0.1)
+    with session.serving(project) as sock, connect(sock) as c:
+        assert c.recv(1) == b""  # nothing sent, write side left open
+
+
+def test_malformed_repo_list_closes_and_is_logged(project):
+    project.state_dir.mkdir(parents=True)
+    (project.state_dir / REPOS_FILE).write_text("{")
+    with session.serving(project) as sock, connect(sock) as c:
+        c.sendall(b"upload-pack proj\n")
+        c.shutdown(socket.SHUT_WR)
+        assert c.recv(1) == b""
+        assert wait_for(lambda: "not a Pandora repo list" in "".join(logged(project)))
+
+
+def test_upload_pack_of_a_gone_host_repo_closes_and_is_logged(project):
+    shutil.rmtree(project.main_worktree / ".git")
+    with session.serving(project) as sock, connect(sock) as c:
+        c.sendall(b"upload-pack proj\n")
+        c.shutdown(socket.SHUT_WR)
+        assert c.recv(1) == b""
+        failed = "agent fetch [proj]: failed: git rev-parse failed"
+        assert wait_for(lambda: any(m.startswith(failed) for m in logged(project)))
 
 
 def test_upload_pack_serves_branches_and_tags(project, tmp_path):
