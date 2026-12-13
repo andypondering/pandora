@@ -20,11 +20,13 @@ from pandora import (
     __version__,
     activity,
     agents,
+    clone,
     config,
     containers,
     docker,
     firewall,
     images,
+    move,
     passthrough,
     project,
     session,
@@ -58,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--force", action="store_true",
         help="go on when the containers run another worktree's config (AGENT, "
-        "firewall reload); up, down: as their --force",
+        "firewall reload); up, down, repair: as their --force",
     )  # fmt: skip
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
@@ -86,6 +88,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="with -v, remove the volumes without asking",
     )  # fmt: skip
     down.set_defaults(run=_down)
+
+    repair = sub.add_parser(
+        "repair",
+        help="after the repo moved, carry its Pandora project here; move the clone to "
+        "the config's dest",
+    )  # fmt: skip
+    repair.add_argument(
+        "old", nargs="?", metavar="OLD",
+        help="the repo's path before it moved (default: from its `pandora` remote)",
+    )  # fmt: skip
+    repair.add_argument(
+        "--force", action="store_true", default=argparse.SUPPRESS,
+        help="remove the containers first (the volumes are kept)",
+    )  # fmt: skip
+    repair.set_defaults(run=_repair)
 
     start = sub.add_parser("start", help="start the containers as they are")
     start.set_defaults(run=_start)
@@ -281,6 +298,32 @@ def _up(args: argparse.Namespace) -> None:
 def _down(args: argparse.Namespace) -> None:
     p = _locate(args)
     containers.down(p, volumes=args.volumes, ask=_ask(args), say=_logged_say(p, "down"))
+
+
+def _repair(args: argparse.Namespace) -> None:
+    p = _locate(args)
+    if args.old:
+        old = move.project_at(Path(os.path.abspath(args.old)))
+    else:
+        old = clone.moved_from(p) or p
+    _relocate(old, p, "repair", force=args.force)
+
+
+def _relocate(old: project.Project, new: project.Project, source: str, *, force: bool) -> None:
+    cfg = config.load(new.config_root, os.environ)
+    if not move.pending(old, new, cfg):
+        _say(f"nothing to {source}")
+        return
+    move.check(old, new, force=force)
+    said: list[str] = []
+
+    def say(message: str) -> None:
+        _say(message)
+        said.append(message)
+
+    move.relocate(old, new, cfg, say=say)
+    for message in said:  # now: the log dir moved with the state dir
+        activity.write(new, source, message)
 
 
 def _start(args: argparse.Namespace) -> None:

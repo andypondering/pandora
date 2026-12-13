@@ -45,6 +45,15 @@ def check(old: Project, new: Project, *, force: bool) -> None:
         raise Error(f"{new.state_dir} exists: {new.main_worktree} is a Pandora project")
 
 
+def pending(old: Project, new: Project, cfg: Config) -> bool:
+    """Whether relocate has anything to do: a new key, or a clone to move."""
+    if old.key != new.key:
+        return True
+    before = clone.load_repos(old)
+    after = placed(before, resolve_repos(new, cfg.repos, cfg.dest), new)
+    return bool(dest_moves(before, after))
+
+
 def relocate(
     old: Project, new: Project, cfg: Config, *, say: Callable[[str], None]
 ) -> None:

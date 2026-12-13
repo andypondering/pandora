@@ -401,7 +401,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`) | `up`: asks to recreate the agent |
 | `links` (an agent's too) | `up` makes them, in the running container; no recreate |
 | `repos` | `up` clones a new entry; no recreate. A removed entry's clone stays until `down -v` |
-| `dest` | `up` clones this repo anew at the new path; no recreate. The old clone stays until `down -v` |
+| `dest` | `up` refuses until `pandora repair` moves the clone ([cli.md](cli.md#moving-or-renaming-the-repo)) |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions`, `args` | the next agent run |

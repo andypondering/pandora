@@ -380,6 +380,13 @@ def test_up_refuses_a_bad_repos_entry_before_anything(fake, p, monkeypatch):
     assert fake.events == []
 
 
+def test_up_refuses_a_clone_the_config_places_elsewhere_naming_repair(fake, p):
+    clone.save_repos(p, (Repo(p.main_worktree, "old", "pandora"),))
+    with pytest.raises(Error, match="/workspaces/old.*/workspaces/proj.*pandora repair"):
+        up(p)
+    assert fake.events == []
+
+
 def test_up_removes_a_failed_seed_so_the_next_up_reseeds(fake, p):
     fake.git = False
     fake.fail_on = "seed"

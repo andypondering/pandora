@@ -119,6 +119,7 @@ git-remote-pandora ── docker exec ──▶    │
 | `init` | writes the project's and your config files when missing |
 | `up [--recreate] [--force]` | builds, creates, starts or recreates the containers; seeds the clone |
 | `down [-v] [--force]` | removes the containers; with `-v`, the project's volumes too |
+| `repair [OLD] [--force]` | after you moved or renamed the repo: carries its Pandora project to the new path |
 | `start`, `stop`, `restart` | starts, stops or restarts the containers, keeping them |
 | `build [--no-cache]` | builds the project image |
 | `config` | prints the effective config |
@@ -193,6 +194,9 @@ first.
 
 **Update the agent.** `pandora build --no-cache`, then `pandora up`
 ([agents.md](docs/agents.md)).
+
+**Move or rename the repo.** After the `mv`, `pandora repair --force` in the new place
+carries the clone and the agents' volumes over ([cli.md](docs/cli.md#moving-or-renaming-the-repo)).
 
 **Start over.** `pandora down -v` removes the containers and the project's volumes: the
 clone (with any commits you haven't fetched) and the agent's sign-in. It asks first.

@@ -14,10 +14,12 @@ from pandora import (
     activity,
     agents,
     cli,
+    clone,
     config,
     containers,
     docker,
     images,
+    move,
     passthrough,
     project,
     session,
@@ -756,3 +758,48 @@ def test_config_text_says_where_the_config_comes_from():
     assert lines[:2] == ["project: /p", "config from: /wt"]
     lines = cli.config_text(PROJECT, (), (), (), ()).splitlines()
     assert lines[1] == "config from: /p"
+
+
+# repair: carry the project from its old path, or move its clone to the config's dest
+
+
+@pytest.fixture
+def relocations(monkeypatch, logged) -> list[tuple]:
+    done: list[tuple] = []
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
+    monkeypatch.setattr(config, "load", lambda root, env: "CONFIG")
+    monkeypatch.setattr(clone, "moved_from", lambda p: None)
+    monkeypatch.setattr(move, "pending", lambda old, new, cfg: old != new or done == [])
+    monkeypatch.setattr(
+        move, "check", lambda old, new, *, force: done.append(("check", old, force))
+    )
+
+    def relocate(old, new, cfg, *, say):
+        done.append(("relocate", old.main_worktree, new, cfg))
+        say("moved")
+
+    monkeypatch.setattr(move, "relocate", relocate)
+    return done
+
+
+def test_repair_from_the_old_path_given(relocations, logged):
+    assert main(["repair", "/old/p", "--force"]) == 0
+    old = move.project_at(Path("/old/p"))
+    assert relocations == [
+        ("check", old, True), ("relocate", Path("/old/p"), PROJECT, "CONFIG")
+    ]
+    assert logged == [("repair", "moved")]  # after the move: the log dir moved with it
+
+
+def test_repair_from_the_pandora_remote(relocations, monkeypatch):
+    old = move.project_at(Path("/old/p"))
+    monkeypatch.setattr(clone, "moved_from", lambda p: old)
+    assert main(["repair"]) == 0
+    assert relocations[0] == ("check", old, False)
+
+
+def test_repair_with_nothing_to_do(relocations, capsys):
+    relocations.append(("done",))  # pending: no
+    assert main(["repair"]) == 0
+    assert "nothing to repair" in capsys.readouterr().err
+    assert relocations == [("done",)]

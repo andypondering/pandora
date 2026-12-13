@@ -251,6 +251,7 @@ def up(
     if project.worktree:
         say(f"config from {project.config_root}")
     repos = resolve_repos(project, cfg.repos, cfg.dest)  # its refusals come before anything is made
+    clone.check_placed(project, repos)
     config.write_gitconfig(project.state_dir / "gitconfig", project.main_worktree, cfg)
     session.make_socket_dir(project)
     images.ensure_base(project)

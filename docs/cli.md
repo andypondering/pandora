@@ -23,6 +23,7 @@ Global options, before the command:
 | `init` | writes the project's and your config files when missing |
 | `up [--recreate] [--force]` | builds, creates, starts or recreates the firewall and agent; seeds new clones |
 | `down [-v] [--force]` | removes both containers; with `-v`, the project's volumes too |
+| `repair [OLD] [--force]` | after you moved or renamed the repo: carries its Pandora project to the new path; moves the clone to the config's `dest` |
 | `start` | starts the containers as they are |
 | `stop` | stops the containers, keeping them |
 | `restart` | `stop`, then `start` |
@@ -115,6 +116,35 @@ lists them and asks first: they hold the clone's unfetched commits and the agent
 - `restart` is `stop`, then `start`. Like compose's `restart`, it ignores config changes and
   keeps the addresses the firewall's resolver allowed: use `up` or `up --recreate`.
 
+### Moving or renaming the repo
+
+Pandora names a project's containers, volumes, images and state after its repo's path.
+After you move or rename the repo, run `pandora repair` in it: until then `up` refuses,
+naming it.
+
+```sh
+mv ~/code/shop ~/src/store
+cd ~/src/store && pandora repair --force
+```
+
+`repair` copies the volumes to the new path's names, then removes the old ones. It also
+re-tags the images, moves the state and log dirs, and points the `pandora` remotes of this
+repo and of its `repos` at the new path. It finds the old path from this repo's `pandora`
+remote; give it as `pandora repair OLD` if that remote is gone. Linked worktrees are git's:
+`git worktree repair`.
+
+The containers must be gone first: `pandora down` before the move, or `--force` removes
+them (the volumes stay). A failure before the old volumes are removed leaves the old project as it was.
+
+A renamed repo's clone moves to `/workspaces/<new name>`. Agents keep their sessions by the
+path they ran in, so they don't find the ones they kept at the old path. Move those files
+your own way, or keep the old path: set [`dest`](config.md#dest) to the old name and run
+`pandora repair` again. `repair` also moves the clone after any change to `dest`.
+
+Another project that lists this repo in its `repos` still names the old path: fix its
+config. Linked worktrees the agent made inside a moved clone still point at the old path:
+`pandora exec git worktree repair <their paths>`.
+
 ### `firewall reload`
 
 `pandora firewall reload` (or `fw reload`) applies the allowlist, denylist and
@@ -198,8 +228,9 @@ old                  volumes(3)          /home/me/code/old
   its DIRECTORY.
 - `--format json` prints one JSON array of `Name`, `Status`, `Directory`, `Worktree` (the
   `-W` worktree, or empty).
-- A moved or deleted repo still shows its old path, and `down` can't find it there; its
-  objects carry the label `pandora.project=<path>` for `docker ... --filter label=...`.
+- A moved repo shows its old path until `pandora repair` ([Moving or renaming the
+  repo](#moving-or-renaming-the-repo)). A deleted one's objects carry the label
+  `pandora.project=<path>` for `docker ... --filter label=...`.
 
 ### The activity log
 

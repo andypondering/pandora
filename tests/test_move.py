@@ -244,3 +244,35 @@ def test_relocate_failed_copy_removes_its_new_volume(world):
     with pytest.raises(Error):
         move.relocate(old, new, Config(), say=[].append)
     assert fake.events[-2:] == ["run --rm", "volume rm"]
+
+
+# moved_from: the old project, from the repo's own pandora remote
+
+
+def test_moved_from_reads_the_old_key_from_the_pandora_remote(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    main = tmp_path / "app"
+    git(tmp_path, "init", "-q", str(main))
+    here, old = move.project_at(main), move.project_at(tmp_path / "proj")
+    assert clone.moved_from(here) is None  # no remote
+    clone.save_repos(old, (Repo(old.main_worktree, "proj", "pandora"),))
+    git(main, "remote", "add", "pandora", f"pandora::{old.key}")
+    assert clone.moved_from(here) == old
+    git(main, "config", "remote.pandora.url", f"pandora::{here.key}")
+    assert clone.moved_from(here) is None  # its own
+
+
+def test_moved_from_without_the_old_state_asks_for_the_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    main = tmp_path / "app"
+    git(tmp_path, "init", "-q", str(main))
+    git(main, "remote", "add", "pandora", f"pandora::{project_key(OLD)}")
+    with pytest.raises(Error, match="pandora repair OLD"):
+        clone.moved_from(move.project_at(main))
+
+
+def test_pending(world):
+    _, old, new = world
+    assert move.pending(old, new, Config())
+    assert not move.pending(old, old, Config())
+    assert move.pending(old, old, Config(dest="elsewhere"))

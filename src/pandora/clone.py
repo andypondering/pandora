@@ -65,6 +65,38 @@ def _read_repos(state_dir: Path) -> tuple[Repo, ...] | None:
         raise Error(f"{path}: not a Pandora repo list ({e})") from e
 
 
+def moved_from(project: Project) -> Project | None:
+    """The project this repo was before it moved: the one its `pandora` remote reaches."""
+    url = host_git(
+        project.main_worktree, "config", "--get", f"remote.{REMOTE}.url", check=False
+    )
+    key = url.removeprefix(f"{REMOTE}::")
+    if key == url or key == project.key:
+        return None
+    old = _umbrella(key)
+    if old is None:
+        raise Error(
+            f"remote {REMOTE} of {project.main_worktree} is {url}, a project whose state "
+            "is gone: give its old path, `pandora repair OLD`"
+        )
+    return old
+
+
+def check_placed(project: Project, repos: tuple[Repo, ...]) -> None:
+    """Refuse a moved repo, or a primary clone the config places elsewhere: repair's."""
+    if old := moved_from(project):
+        raise Error(
+            f"{project.main_worktree} moved from {old.main_worktree}: "
+            "`pandora repair` carries its Pandora project here"
+        )
+    recorded = _read_repos(project.state_dir)
+    if recorded and recorded[0].dest != repos[0].dest:
+        raise Error(
+            f"the clone is at /workspaces/{recorded[0].dest}, the config puts it at "
+            f"/workspaces/{repos[0].dest}: `pandora repair` moves it"
+        )
+
+
 def check_key(address: str, project: Project) -> None:
     """Refuse a `pandora::<address>` that isn't the key of the project git runs the helper in."""
     # WARN: any repo's .gitmodules can name a pandora:: URL; never act on another key.
