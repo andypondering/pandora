@@ -356,7 +356,9 @@ nested_containers = true
 
 For working on Pandora's own images. When this release's base or firewall image is missing,
 `up` and `build` build it from the Dockerfiles shipped with Pandora instead of pulling it
-from the registry, under the same names ([images.md](images.md#building-the-images-yourself)).
+from the registry, under the same names, and checks no digest
+([images.md](images.md#building-the-images-yourself)). With `false`, `up` pulls again over a
+local build: it lacks the release's digest ([images.md](images.md#pinned-digests)).
 
 ```toml
 images.build = true

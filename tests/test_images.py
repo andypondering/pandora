@@ -231,11 +231,18 @@ def test_build_argv_without_pull():
     assert "--pull" not in images.firewall_build_argv(pull=False)
 
 
+@pytest.fixture(autouse=True)
+def unpinned(monkeypatch):
+    """No pinned digests, as a source checkout; a release's package pins them."""
+    monkeypatch.setattr(images, "DIGESTS", {})
+
+
 class FakeImages:
     """Stands in for docker's image calls: images present; builds, pulls and tags recorded."""
 
-    def __init__(self, monkeypatch, present: set[str]):
+    def __init__(self, monkeypatch, present: set[str], repo_digests=None):
         self.present = present
+        self.repo_digests: dict[str, list[str]] = repo_digests or {}
         self.built: list[list[str]] = []
         self.pulled: list[str] = []
         self.tagged: list[tuple[str, str]] = []
@@ -249,7 +256,9 @@ class FakeImages:
         )
 
     def inspect_image(self, name):
-        return {"Id": "sha256:1"} if name in self.present else None
+        if name not in self.present:
+            return None
+        return {"Id": "sha256:1", "RepoDigests": self.repo_digests.get(name, [])}
 
 
 V = pandora.__version__
@@ -339,6 +348,66 @@ def test_ensure_firewall_gets_it_only_when_missing(monkeypatch, build, pulled, b
     fake.present.add(images.FIREWALL_TAG)
     images.ensure_firewall(build=build)
     assert len(fake.pulled) + len(fake.built) == 1
+
+
+FW_REPO = images.FIREWALL_TAG.rpartition(":")[0]
+PINNED = "sha256:" + "a" * 64
+
+
+def test_the_packaged_digests_map_tags_to_digests():
+    for tag, digest in images.load_digests().items():
+        assert tag in (images.FIREWALL_TAG, *images.BASE_TAGS.values())
+        assert digest.startswith("sha256:")
+
+
+@pytest.mark.parametrize("held", [None, [f"{FW_REPO}@sha256:{'b' * 64}"]])
+def test_ensure_firewall_pulls_the_pinned_digest_unless_held(monkeypatch, held):
+    # held: the local tag's RepoDigests; None: no such local image
+    monkeypatch.setattr(images, "DIGESTS", {images.FIREWALL_TAG: PINNED})
+    present = set() if held is None else {images.FIREWALL_TAG}
+    fake = FakeImages(monkeypatch, present, {images.FIREWALL_TAG: held or []})
+    assert images.ensure_firewall() == images.FIREWALL_TAG
+    assert fake.pulled == [f"{FW_REPO}@{PINNED}"]
+    assert fake.tagged == [(f"{FW_REPO}@{PINNED}", images.FIREWALL_TAG)]
+
+
+def test_ensure_firewall_keeps_a_local_image_of_the_pinned_digest(monkeypatch):
+    monkeypatch.setattr(images, "DIGESTS", {images.FIREWALL_TAG: PINNED})
+    held = {images.FIREWALL_TAG: [f"{FW_REPO}@{PINNED}"]}
+    fake = FakeImages(monkeypatch, {images.FIREWALL_TAG}, held)
+    images.ensure_firewall()
+    assert (fake.pulled, fake.built, fake.tagged) == ([], [], [])
+
+
+def test_ensure_firewall_under_images_build_ignores_the_digest(monkeypatch):
+    monkeypatch.setattr(images, "DIGESTS", {images.FIREWALL_TAG: PINNED})
+    fake = FakeImages(monkeypatch, {images.FIREWALL_TAG})  # a local build: no RepoDigests
+    images.ensure_firewall(build=True)
+    assert (fake.pulled, fake.built) == ([], [])
+
+
+def test_ensure_base_pulls_the_pinned_digest_when_the_from_tag_lacks_it(
+    tmp_path, monkeypatch
+):
+    exact = f"{REPO}:{V}-debian"
+    monkeypatch.setattr(images, "DIGESTS", {exact: PINNED})
+    p = project_with_dockerfile(tmp_path, f"FROM {REPO}:{C}\n")
+    # the exact tag is pinned, the FROM tag (compatible) points elsewhere
+    held = {exact: [f"{REPO}@{PINNED}"]}
+    fake = FakeImages(monkeypatch, {exact, f"{REPO}:{C}"}, held)
+    images.ensure_base(p)
+    assert fake.pulled == [f"{REPO}@{PINNED}"]
+    assert fake.tagged[0] == (f"{REPO}@{PINNED}", exact)
+    assert (exact, f"{REPO}:{C}") in fake.tagged
+
+
+def test_ensure_base_keeps_a_from_tag_of_the_pinned_digest(tmp_path, monkeypatch):
+    exact = f"{REPO}:{V}-debian"
+    monkeypatch.setattr(images, "DIGESTS", {exact: PINNED})
+    p = project_with_dockerfile(tmp_path, f"FROM {REPO}:{C}\n")
+    fake = FakeImages(monkeypatch, {f"{REPO}:{C}"}, {f"{REPO}:{C}": [f"{REPO}@{PINNED}"]})
+    images.ensure_base(p)
+    assert (fake.pulled, fake.built) == ([], [])
 
 
 def test_installed_extensions_reads_the_image_and_takes_none_from_an_older_base(

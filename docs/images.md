@@ -5,8 +5,8 @@ built on your machine:
 
 | Image | From | When |
 |---|---|---|
-| `ghcr.io/andypondering/pandora:0.1` (Debian, also `:0.1-debian`), `ghcr.io/andypondering/pandora:0.1-arch` | pulled, as this release's `:0.1.0-debian` or `:0.1.0-arch` | when this release's image is missing |
-| `ghcr.io/andypondering/pandora-fw:0.1.0` | pulled | when missing |
+| `ghcr.io/andypondering/pandora:0.1` (Debian, also `:0.1-debian`), `ghcr.io/andypondering/pandora:0.1-arch` | pulled, as this release's `:0.1.0-debian` or `:0.1.0-arch` | when missing or not at the release's [pinned digest](#pinned-digests) |
+| `ghcr.io/andypondering/pandora-fw:0.1.0` | pulled | when missing or not at the release's [pinned digest](#pinned-digests) |
 | `pandora-<key>` | your project's `.pandora/Dockerfile` | every `up` and `build` (Docker's cache decides what rebuilds) |
 | `pandora-<key>-uid` | the project image, with `agent` at your UID/GID | with the project image, when your IDs are not 1000:1000 |
 
@@ -135,12 +135,27 @@ update, `pandora up` pulls the release's images once. Pandora is alpha: a 0.x mi
 (0.1 to 0.2) may change the base image incompatibly. `pandora up` then refuses the old
 `FROM` and names the tag to write.
 
+### Pinned digests
+
+A release's package holds the digest of each image the release pushed, so a tag that later
+points elsewhere on the registry changes nothing. Pandora pulls by digest
+(`pandora-fw@sha256:…`, Docker checks it) and gives the image its tag. It pulls again when
+the local image under the tag, or the tag your `FROM` names, doesn't hold that digest. Pandora
+run from a source checkout has no digests and uses the tags.
+
+Releases attest their images. To check one yourself:
+
+```sh
+gh attestation verify oci://ghcr.io/andypondering/pandora-fw:0.1.0 -R andypondering/pandora
+```
+
 ### Building the images yourself
 
 For work on Pandora's own image Dockerfiles: set
 [`images.build = true`](config.md#imagesbuild) in your user config. A missing base or
 firewall image is then built from the Dockerfiles shipped with Pandora (the `data/images/`
-dirs of the package), under the same names, instead of pulled. Remove an image to rebuild it:
+dirs of the package), under the same names, instead of pulled, and Pandora checks no
+digest. Remove an image to rebuild it:
 
 ```sh
 pandora down

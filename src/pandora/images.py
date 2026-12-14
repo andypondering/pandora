@@ -1,7 +1,8 @@
 """Pandora's images: the base images, the project Dockerfile, the `-uid` and firewall images.
 
-Base and firewall images: pulled from the registry by this release's exact version; built
-from `data/` instead under `images.build` (Pandora's developers).
+Base and firewall images: pulled from the registry by this release's exact version, at the
+digest the release pinned in `data/images/digests.json`; built from `data/` instead under
+`images.build` (Pandora's developers).
 
 Downstream project `.pandora/Dockerfile` seeded at project init, with commented out
 ARG/RUN pair per known agent. Version ARG passthrough to agent installer -> Docker cache.
@@ -11,6 +12,7 @@ Project image `pandora-<key>` builds from `.pandora/`.
 `-uid` image caches user `agent` at host's UID/GID.
 """
 
+import json
 import os
 import re
 from collections.abc import Iterable
@@ -61,6 +63,37 @@ def data_dir() -> Path:
     return Path(str(files("pandora") / "data"))
 
 
+def load_digests() -> dict[str, str]:
+    """{exact tag: digest} the release pushed; empty in a source checkout (tags unpinned)."""
+    return json.loads((data_dir() / "images" / "digests.json").read_text())
+
+
+DIGESTS = load_digests()  # release.yml writes the file before it builds the package
+
+
+def _repo(tag: str) -> str:
+    return tag.rpartition(":")[0]
+
+
+def _usable(name: str, digest: str | None) -> bool:
+    """Whether the local image name exists and, given a digest, was pulled at it."""
+    data = docker.inspect_image(name)
+    if data is None or digest is None:
+        return data is not None
+    return f"{_repo(name)}@{digest}" in (data.get("RepoDigests") or [])
+
+
+def _pull(tag: str) -> None:
+    """Pull tag, at its pinned digest when the release pinned one (docker checks it)."""
+    digest = DIGESTS.get(tag)
+    if digest is None:
+        docker.pull(tag)
+        return
+    pinned = f"{_repo(tag)}@{digest}"
+    docker.pull(pinned)
+    docker.tag(pinned, tag)
+
+
 def base_build_argv(variant: str, *, pull: bool = True) -> list[str]:
     """`docker build` of a base image; pull to get the distro's updates."""
     if variant not in BASE_TAGS:
@@ -86,22 +119,27 @@ def build_base(variant: str, *, pull: bool = True) -> str:
 def pull_base(variant: str) -> None:
     """Pull this release's base image, then give it the names a build gives."""
     exact = BASE_TAGS[variant]
-    docker.pull(exact)
+    _pull(exact)
     for t in _base_tags(variant):
         if t != exact:
             docker.tag(exact, t)
 
 
 def ensure_base(project: Project, *, build: bool = False) -> None:
-    """Get this release's base the project Dockerfile names, when missing: pulled, or built
-    (no `--pull`) when build. Refuses another release's base tag."""
+    """Get this release's base the project Dockerfile names, when missing or (unless build)
+    not at the pinned digest: pulled, or built (no `--pull`) when build. Refuses another
+    release's base tag."""
     # else docker build would use an older release's compatible tag, or pull it
     image = _from_image(project)
     variant = _VARIANT_OF.get(image)
     if variant is None:
         _refuse_other_version(image)
         return
-    if docker.inspect_image(BASE_TAGS[variant]) is not None:
+    exact = BASE_TAGS[variant]
+    digest = None if build else DIGESTS.get(exact)
+    # pinned: the FROM tag itself must hold the digest; unpinned, an older release's image
+    # may hold the compatible tag, so this release's exact tag decides
+    if _usable(image if digest else exact, digest):
         return
     if build:
         build_base(variant, pull=False)
@@ -238,14 +276,14 @@ def build_firewall(*, pull: bool = True) -> str:
 
 
 def ensure_firewall(*, build: bool = False) -> str:
-    """The firewall image, pulled first when missing (built, no `--pull`, when build);
-    return its tag."""
-    if docker.inspect_image(FIREWALL_TAG) is not None:
+    """The firewall image, pulled first when missing or (unless build) not at the pinned
+    digest; built, no `--pull`, when build. Return its tag."""
+    if _usable(FIREWALL_TAG, None if build else DIGESTS.get(FIREWALL_TAG)):
         return FIREWALL_TAG
     if build:
         build_firewall(pull=False)
     else:
-        docker.pull(FIREWALL_TAG)
+        _pull(FIREWALL_TAG)
     return FIREWALL_TAG
 
 

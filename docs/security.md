@@ -43,6 +43,7 @@ project directory is bind-mounted read-write. That setup has three holes:
 | Your repo: every worktree and `.git` | you; never mounted | trusted; Pandora only adds the `pandora` remote to its config |
 | `.pandora/` in your main worktree (with `-W`, the current one) | you and your team, through git | applied as-is: your responsibility (below) |
 | The agent's clone, in a Docker volume | the agent | untrusted; the host only receives git pack data from it |
+| Base and firewall images on GHCR | Pandora's release workflow | trusted at the digests the release's package pins ([images.md](images.md#pinned-digests)); from a source checkout, by tag |
 | The firewall container | Pandora only | trusted; the only container with `NET_ADMIN` |
 | The agent container | the agent | untrusted; no capabilities, no new privileges (with `nested_containers`: see [docker-in-docker.md](docker-in-docker.md)) |
 

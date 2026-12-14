@@ -8,13 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-      artifact-metadata: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       compatible: ${{ steps.version.outputs.compatible }}
@@ -55,6 +50,122 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "compatible=$compatible" >> "$GITHUB_OUTPUT"
+
+  # before the package: it pins the digests pushed here (data/images/digests.json)
+  images:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    outputs:
+      debian: ${{ steps.debian.outputs.digest }}
+      arch: ${{ steps.arch.outputs.digest }}
+      firewall: ${{ steps.firewall.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and publish Debian base image
+        id: debian
+        uses: docker/build-push-action@v6
+        with:
+          context: src/pandora/data
+          file: src/pandora/data/images/debian/Dockerfile
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/andypondering/pandora:${{ needs.test.outputs.version }}-debian
+            ghcr.io/andypondering/pandora:${{ needs.test.outputs.compatible }}-debian
+            ghcr.io/andypondering/pandora:${{ needs.test.outputs.version }}
+            ghcr.io/andypondering/pandora:${{ needs.test.outputs.compatible }}
+            docker.io/andypondering/pandora:${{ needs.test.outputs.version }}-debian
+            docker.io/andypondering/pandora:${{ needs.test.outputs.compatible }}-debian
+            docker.io/andypondering/pandora:${{ needs.test.outputs.version }}
+            docker.io/andypondering/pandora:${{ needs.test.outputs.compatible }}
+      - name: Build and publish Arch base image
+        id: arch
+        uses: docker/build-push-action@v6
+        with:
+          context: src/pandora/data
+          file: src/pandora/data/images/arch/Dockerfile
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/andypondering/pandora:${{ needs.test.outputs.version }}-arch
+            ghcr.io/andypondering/pandora:${{ needs.test.outputs.compatible }}-arch
+            docker.io/andypondering/pandora:${{ needs.test.outputs.version }}-arch
+            docker.io/andypondering/pandora:${{ needs.test.outputs.compatible }}-arch
+      - name: Build and publish firewall image
+        id: firewall
+        uses: docker/build-push-action@v6
+        with:
+          context: src/pandora/data/images/firewall
+          file: src/pandora/data/images/firewall/Dockerfile
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/andypondering/pandora-fw:${{ needs.test.outputs.version }}
+            docker.io/andypondering/pandora-fw:${{ needs.test.outputs.version }}
+      - uses: actions/attest@v4
+        with:
+          subject-name: ghcr.io/andypondering/pandora
+          subject-digest: ${{ steps.debian.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/attest@v4
+        with:
+          subject-name: ghcr.io/andypondering/pandora
+          subject-digest: ${{ steps.arch.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/attest@v4
+        with:
+          subject-name: ghcr.io/andypondering/pandora-fw
+          subject-digest: ${{ steps.firewall.outputs.digest }}
+          push-to-registry: true
+
+  build:
+    needs: [test, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Pin the image digests
+        env:
+          VERSION: ${{ needs.test.outputs.version }}
+          DEBIAN: ${{ needs.images.outputs.debian }}
+          ARCH: ${{ needs.images.outputs.arch }}
+          FIREWALL: ${{ needs.images.outputs.firewall }}
+        run: |
+          repo=ghcr.io/andypondering
+          jq -n --arg v "$VERSION" --arg d "$DEBIAN" --arg a "$ARCH" --arg f "$FIREWALL" --arg r "$repo" \
+            '{($r + "/pandora:" + $v + "-debian"): $d, ($r + "/pandora:" + $v + "-arch"): $a,
+              ($r + "/pandora-fw:" + $v): $f}' > src/pandora/data/images/digests.json
+          cat src/pandora/data/images/digests.json
+          # every image Pandora pulls is pinned, at a digest
+          uv run --locked python -c 'from pandora import images as i
+          assert set(i.DIGESTS) == {i.FIREWALL_TAG, *i.BASE_TAGS.values()}, i.DIGESTS
+          assert all(d.startswith("sha256:") for d in i.DIGESTS.values()), i.DIGESTS'
       - run: uv build
       - name: Create checksums
         run: | # bare names: `sha256sum -c` next to the downloaded release assets
@@ -87,7 +198,6 @@ jobs:
       url: https://pypi.org/project/pandora-agentbox/
     permissions:
       contents: write
-      packages: write
       id-token: write
     steps:
       - uses: actions/checkout@v6
@@ -103,55 +213,6 @@ jobs:
         with:
           packages-dir: dist
           skip-existing: true
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Build and publish Debian base image
-        uses: docker/build-push-action@v6
-        with:
-          context: src/pandora/data
-          file: src/pandora/data/images/debian/Dockerfile
-          push: true
-          provenance: false
-          tags: |
-            ghcr.io/andypondering/pandora:${{ needs.build.outputs.version }}-debian
-            ghcr.io/andypondering/pandora:${{ needs.build.outputs.compatible }}-debian
-            ghcr.io/andypondering/pandora:${{ needs.build.outputs.version }}
-            ghcr.io/andypondering/pandora:${{ needs.build.outputs.compatible }}
-            docker.io/andypondering/pandora:${{ needs.build.outputs.version }}-debian
-            docker.io/andypondering/pandora:${{ needs.build.outputs.compatible }}-debian
-            docker.io/andypondering/pandora:${{ needs.build.outputs.version }}
-            docker.io/andypondering/pandora:${{ needs.build.outputs.compatible }}
-      - name: Build and publish Arch base image
-        uses: docker/build-push-action@v6
-        with:
-          context: src/pandora/data
-          file: src/pandora/data/images/arch/Dockerfile
-          push: true
-          provenance: false
-          tags: |
-            ghcr.io/andypondering/pandora:${{ needs.build.outputs.version }}-arch
-            ghcr.io/andypondering/pandora:${{ needs.build.outputs.compatible }}-arch
-            docker.io/andypondering/pandora:${{ needs.build.outputs.version }}-arch
-            docker.io/andypondering/pandora:${{ needs.build.outputs.compatible }}-arch
-      - name: Build and publish firewall image
-        uses: docker/build-push-action@v6
-        with:
-          context: src/pandora/data/images/firewall
-          file: src/pandora/data/images/firewall/Dockerfile
-          push: true
-          provenance: false
-          tags: |
-            ghcr.io/andypondering/pandora-fw:${{ needs.build.outputs.version }}
-            docker.io/andypondering/pandora-fw:${{ needs.build.outputs.version }}
-
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
