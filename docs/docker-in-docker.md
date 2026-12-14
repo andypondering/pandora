@@ -96,7 +96,9 @@ keeps it so: it refuses an image with a setuid or setgid program, or a file with
 `cap_setuid` or `cap_setgid` capability other than `newuidmap` and `newgidmap`, and names
 them. Such a program, `sudo` for one, would run as user ID 0, which is the host's root, and
 the unmasked `/proc/sys` (below) lets that user take over the host. Remove them in `.pandora/Dockerfile`:
-`RUN chmod ug-s <path>`, or `setcap -r <path>`. The firewall's
+`RUN chmod ug-s <path>`, or `setcap -r <path>`. The check covers the image only: `mounts`
+and volumes come without `nosuid`, so mount no host dir that holds such a program, even
+`readonly`. The firewall's
 rules stay out of reach: what the agent gains, it gains inside namespaces it creates. The
 cost is the kernel:
 
