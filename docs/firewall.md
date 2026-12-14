@@ -101,7 +101,7 @@ firewall container  pandora-<key>-fw   NET_ADMIN only; owns the netns and its ru
 agent container     pandora-<key>      --network container:<firewall>, --cap-drop ALL
 ```
 
-- The firewall runs on Docker's default bridge, from Pandora's own image (`ghcr.io/andypondering/pandora-fw:0.1.0`,
+- The firewall runs on Docker's default bridge, from Pandora's own image (`ghcr.io/andypondering/pandora-fw:0.2.0`,
   Debian with `nftables`, `tcpdump`, `dnsmasq` and `haproxy`), with `NET_ADMIN` and
   `NET_BIND_SERVICE` (dnsmasq listens on port 53). Nothing in it comes from your project.
 - The agent container joins with `--network container:<firewall>`, `--cap-drop ALL` and

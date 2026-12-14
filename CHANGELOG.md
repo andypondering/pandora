@@ -3,7 +3,7 @@
 Pandora follows [Semantic Versioning](https://semver.org/). Image tags follow the Pandora
 release version; see [the image versioning guide](https://github.com/andypondering/pandora/blob/main/docs/images.md#versions).
 
-## Unreleased
+## 0.2.0 — 2026-12-14
 
 - **Breaking:** base and firewall images come from GHCR: `pandora init` writes
   `FROM ghcr.io/andypondering/pandora:<compatible>`, and `pandora up` pulls this release's

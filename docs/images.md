@@ -5,12 +5,12 @@ built on your machine:
 
 | Image | From | When |
 |---|---|---|
-| `ghcr.io/andypondering/pandora:0.1` (Debian, also `:0.1-debian`), `ghcr.io/andypondering/pandora:0.1-arch` | pulled, as this release's `:0.1.0-debian` or `:0.1.0-arch` | when missing or not at the release's [pinned digest](#pinned-digests) |
-| `ghcr.io/andypondering/pandora-fw:0.1.0` | pulled | when missing or not at the release's [pinned digest](#pinned-digests) |
+| `ghcr.io/andypondering/pandora:0.2` (Debian, also `:0.2-debian`), `ghcr.io/andypondering/pandora:0.2-arch` | pulled, as this release's `:0.2.0-debian` or `:0.2.0-arch` | when missing or not at the release's [pinned digest](#pinned-digests) |
+| `ghcr.io/andypondering/pandora-fw:0.2.0` | pulled | when missing or not at the release's [pinned digest](#pinned-digests) |
 | `pandora-<key>` | your project's `.pandora/Dockerfile` | every `up` and `build` (Docker's cache decides what rebuilds) |
 | `pandora-<key>-uid` | the project image, with `agent` at your UID/GID | with the project image, when your IDs are not 1000:1000 |
 
-The tags above are Pandora 0.1.0's: see [Versions](#versions). The same images are on
+The tags above are Pandora 0.2.0's: see [Versions](#versions). The same images are on
 [Docker Hub](https://hub.docker.com/r/andypondering/pandora) as `andypondering/pandora` and
 `andypondering/pandora-fw`; Pandora pulls from GHCR, which has no anonymous pull limit
 (Docker Hub's is per IP address).
@@ -33,9 +33,9 @@ images. A pull that fails (offline, the registry's limit) stops `up` with Docker
 
 One Dockerfile per variant, chosen by tag:
 
-- **`ghcr.io/andypondering/pandora:0.1`**: Debian 13 (slim), the default. Also tagged
-  `:0.1-debian`.
-- **`ghcr.io/andypondering/pandora:0.1-arch`**: Arch Linux, with the packages current when
+- **`ghcr.io/andypondering/pandora:0.2`**: Debian 13 (slim), the default. Also tagged
+  `:0.2-debian`.
+- **`ghcr.io/andypondering/pandora:0.2-arch`**: Arch Linux, with the packages current when
   the release was built.
 
 Each holds common tools (bash, git, curl, jq, less, vim, nano, man pages, dnsutils/bind,
@@ -52,17 +52,17 @@ setuid program would make the agent root on the host, so `up` refuses an image w
 steps install as root; containers run as `agent`. For system packages, see
 [dev-env.md](dev-env.md#system-packages-and-root).
 
-`pandora init` writes `FROM ghcr.io/andypondering/pandora:0.1`, the Debian image of this
+`pandora init` writes `FROM ghcr.io/andypondering/pandora:0.2`, the Debian image of this
 Pandora release. To use Arch, edit the `FROM` line of `.pandora/Dockerfile` to
-`ghcr.io/andypondering/pandora:0.1-arch`; it may also name your own image built
-`FROM ghcr.io/andypondering/pandora:0.1`.
+`ghcr.io/andypondering/pandora:0.2-arch`; it may also name your own image built
+`FROM ghcr.io/andypondering/pandora:0.2`.
 
 ## The project image
 
 `.pandora/Dockerfile` is the team's, committed, written once by `pandora init`:
 
 ```dockerfile
-FROM ghcr.io/andypondering/pandora:0.1
+FROM ghcr.io/andypondering/pandora:0.2
 
 # Agents: uncomment an agent's line to install it, then run `pandora up`.
 # RUN pandora-install agy:latest
@@ -122,10 +122,10 @@ machine.
 Pandora's images carry Pandora's version, and every release publishes its own, changed or
 not (`ghcr.io/andypondering/` left out below):
 
-- `pandora:<version>[-<variant>]`, e.g. `pandora:0.1.0-arch`: this release's image. Pandora
+- `pandora:<version>[-<variant>]`, e.g. `pandora:0.2.0-arch`: this release's image. Pandora
   pulls this one.
 - `pandora:<compatible>[-<variant>]`, the tag your `FROM` names: `0.Y` while Pandora is 0.x
-  (`pandora:0.1`), the major version from 1.0 (`pandora:1`). Pandora points it at the
+  (`pandora:0.2`), the major version from 1.0 (`pandora:1`). Pandora points it at the
   release's image it pulled.
 - `pandora-fw:<version>`: the firewall, used by Pandora only.
 
@@ -146,7 +146,7 @@ run from a source checkout has no digests and uses the tags.
 Releases attest their images. To check one yourself:
 
 ```sh
-gh attestation verify oci://ghcr.io/andypondering/pandora-fw:0.1.0 -R andypondering/pandora
+gh attestation verify oci://ghcr.io/andypondering/pandora-fw:0.2.0 -R andypondering/pandora
 ```
 
 ### Building the images yourself
@@ -159,7 +159,7 @@ digest. Remove an image to rebuild it:
 
 ```sh
 pandora down
-docker image rm ghcr.io/andypondering/pandora:0.1.0-debian ghcr.io/andypondering/pandora-fw:0.1.0
+docker image rm ghcr.io/andypondering/pandora:0.2.0-debian ghcr.io/andypondering/pandora-fw:0.2.0
 pandora up
 ```
 

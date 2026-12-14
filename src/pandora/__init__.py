@@ -2,7 +2,7 @@
 
 # NOTE: keep in step with pyproject.toml's version (tests check it);
 # the ./pandora wrapper runs uninstalled, so importlib.metadata can't supply it.
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 # Prefix of every git command Pandora runs on the host: the project's config may be
 # agent-written, so its hooks and fsmonitor must not run.
