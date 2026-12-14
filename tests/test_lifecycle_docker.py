@@ -163,7 +163,7 @@ def test_up_detects_a_config_change_and_recreates_on_yes(project):
     up(p)
     changed = dataclasses.replace(CONFIG, env=("PANDORA_TEST=1",))
     asked, said = up(p, cfg=changed, answer=False)
-    assert len(asked) == 1 and "  + PANDORA_TEST=1" in said
+    assert len(asked) == 1 and "  + PANDORA_TEST=***" in said
     env = sh("docker", "exec", p.container, "env")
     assert "PANDORA_TEST" not in env
 
