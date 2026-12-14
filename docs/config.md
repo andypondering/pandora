@@ -36,6 +36,8 @@ and lists from every file are combined ([Merging](#merging)):
 | `log.max_file` | int | `5` | last file wins |
 | `session.request_timeout` | int | `10` | last file wins |
 | `session.max_connections` | int | `32` | last file wins |
+| `session.git_push_fetch_timeout` | int | `10` | last file wins |
+| `session.stop_grace_period` | int | `2` | last file wins |
 | `<agent>.skip_permissions` | bool | `true` | last file wins |
 | `<agent>.args` | string[] | `[]` | appended |
 | `<agent>.mounts` | string[] | `[]` | appended, after the same file's `mounts` |
@@ -418,19 +420,27 @@ log.max_file = 5             # files kept, the current one included
   `json-file` driver without a size limit: the `local` driver can't be unlimited.
 - The agent can't write the log unless `log.dir` is inside one of your `mounts`: keep it out.
 
-### `session.request_timeout`, `session.max_connections`
+### `session.request_timeout`, `session.max_connections`, `session.git_push_fetch_timeout`, `session.stop_grace_period`
 
 Limits of the socket a `pandora AGENT` session serves the agent's `origin` on
-([git.md](git.md#the-agents-origin)): both `int`, at least 1; the last file that sets one wins.
+([git.md](git.md#the-agents-origin)): all `int`, at least 1; the last file that sets one wins.
 
 ```toml
-session.request_timeout = 10   # seconds a connection gets to send its request line
-session.max_connections = 32   # connections served at once (fetches, push signals)
+session.request_timeout = 10        # seconds a connection gets to send its request line
+session.max_connections = 32        # connections served at once (fetches, push signals)
+session.git_push_fetch_timeout = 10 # seconds a running fetch of a push gets at session end
+session.stop_grace_period = 2       # seconds from SIGTERM to SIGKILL at session end
 ```
 
 Each fetch holds a connection while it runs. At the limit, a new connection waits until one
 ends, so the agent can't tie up your session with idle connections. Raise it if the agent
 fetches many repos at once.
+
+When the session ends, its connections and the agent's running fetches stop at once. A
+`git fetch pandora` of the agent's last push gets `git_push_fetch_timeout` to finish; past
+it, the activity log says so, and the push waits in the outbox for your own
+`git fetch pandora`. Raise it if the agent commits large files. Each stopped git process,
+with what it started, gets SIGTERM, then SIGKILL after `stop_grace_period`.
 
 ### Agent settings
 

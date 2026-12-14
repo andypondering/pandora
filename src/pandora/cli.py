@@ -428,6 +428,8 @@ def _session(
             p,
             request_timeout=cfg.request_timeout(),
             max_connections=cfg.max_connections(),
+            push_fetch_timeout=cfg.push_fetch_timeout(),
+            stop_grace_period=cfg.stop_grace_period(),
         ):
             code = docker.run_child(argv)
     except Error as e:
@@ -592,6 +594,10 @@ def config_text(
         + _set_in(layers, lambda c: c.session_request_timeout),
         f"session.max_connections: {cfg.max_connections()}"
         + _set_in(layers, lambda c: c.session_max_connections),
+        f"session.git_push_fetch_timeout: {cfg.push_fetch_timeout()}"
+        + _set_in(layers, lambda c: c.session_push_fetch_timeout),
+        f"session.stop_grace_period: {cfg.stop_grace_period()}"
+        + _set_in(layers, lambda c: c.session_stop_grace_period),
         *_listed("allowlist (base, agents', config's)",
                  (e + _from(layers, e, lambda c: c.allowlist_for(names))
                   for e in allowlist if not e.startswith(firewall.MARKS))),

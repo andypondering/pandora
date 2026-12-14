@@ -387,6 +387,8 @@ def test_env_file_relative_to_main_worktree(tmp_path):
         ('[session]\nmax_connections = "4"', "session.max_connections"),
         ("[session]\nmax_connections = true", "session.max_connections"),
         ("[session]\nmax_conns = 4", "session.max_conns"),
+        ("[session]\ngit_push_fetch_timeout = 0", "session.git_push_fetch_timeout"),
+        ('[session]\nstop_grace_period = "2"', "session.stop_grace_period"),
         ('[log]\nmax_file = "5"', "log.max_file"),
         ("[log]\nmax_file = true", "log.max_file"),
         ('base_image = "x"', "unknown key base_image"),
@@ -936,3 +938,11 @@ def test_session_limits_and_their_defaults(tmp_path):
     assert (Config().request_timeout(), Config().max_connections()) == (10, 32)
     merged = merge([c, Config(session_max_connections=8)])  # the last file wins
     assert (merged.request_timeout(), merged.max_connections()) == (3, 8)
+
+
+def test_session_end_limits_and_their_defaults(tmp_path):
+    c = load_text(tmp_path, "[session]\ngit_push_fetch_timeout = 30\nstop_grace_period = 5")
+    assert (c.push_fetch_timeout(), c.stop_grace_period()) == (30, 5)
+    assert (Config().push_fetch_timeout(), Config().stop_grace_period()) == (10, 2)
+    merged = merge([c, Config(session_stop_grace_period=1)])  # the last file wins
+    assert (merged.push_fetch_timeout(), merged.stop_grace_period()) == (30, 1)

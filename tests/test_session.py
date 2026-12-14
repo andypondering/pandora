@@ -322,6 +322,76 @@ def test_published_refuses_malformed_objects(project, tmp_path):
     assert git(host, "cat-file", "-e", commit, check=False).returncode != 0
 
 
+def running(marker: str) -> bool:
+    """Whether a process whose command line holds marker is running."""
+    ps = subprocess.run(["ps", "-A", "-o", "args="], capture_output=True, text=True)
+    return any(marker in ln and "ps -A" not in ln for ln in ps.stdout.splitlines())
+
+
+def test_session_end_closes_a_connection_still_sending_its_request(project):
+    with session.serving(project, request_timeout=30) as sock:
+        c = connect(sock)
+        start = time.monotonic()
+    with c:
+        assert c.recv(1) == b""
+    assert time.monotonic() - start < 2
+
+
+def test_session_end_stops_a_running_upload_pack(project):
+    with session.serving(project) as sock:
+        c = connect(sock)
+        c.sendall(b"upload-pack proj\n")
+        assert c.recv(4)  # the ref advertisement: upload-pack now waits for wants
+        start = time.monotonic()
+    with c:
+        with suppress(OSError):
+            while c.recv(65536):
+                pass
+    assert time.monotonic() - start < 2
+    assert not running(f"upload-pack --strict {project.main_worktree}")
+    assert wait_for(
+        lambda: "agent fetch [proj]: stopped at session end" in logged(project)
+    )
+
+
+def slow_pandora_remote(project: Project, tmp_path: Path, uploadpack: str) -> str:
+    """A pandora remote with an agent commit, fetched through uploadpack; the commit."""
+    host = project.main_worktree
+    pushed = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", str(host), str(pushed))
+    git(pushed, "commit", "-q", "--allow-empty", "-m", "agent work")
+    git(host, "remote", "add", "pandora", str(pushed))
+    git(host, "config", "remote.pandora.fetch", "+refs/heads/*:refs/remotes/pandora/*")
+    git(host, "config", "remote.pandora.uploadpack", uploadpack)
+    return git(pushed, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_session_end_lets_a_push_fetch_finish(project, tmp_path):
+    head = slow_pandora_remote(project, tmp_path, "sleep 1.25 && git-upload-pack")
+    with session.serving(project, push_fetch_timeout=10) as sock:
+        with connect(sock) as c:
+            c.sendall(b"published proj\n")
+        assert wait_for(lambda: running("sleep 1.25"))
+    host = project.main_worktree
+    assert git(host, "rev-parse", "pandora/main").stdout.strip() == head
+    assert any("fetched pandora" in m for m in logged(project))
+
+
+@pytest.mark.parametrize("trap", ["", "trap '' TERM; "], ids=["term", "kill"])
+def test_session_end_stops_a_push_fetch_past_its_timeout(project, tmp_path, trap):
+    # the shell's ignored TERM is inherited by sleep: only the SIGKILL ends it
+    slow_pandora_remote(project, tmp_path, f"{trap}sleep 29.75 && git-upload-pack")
+    with session.serving(project, push_fetch_timeout=1, stop_grace_period=1) as sock:
+        with connect(sock) as c:
+            c.sendall(b"published proj\n")
+        assert wait_for(lambda: running("sleep 29.75"))
+        start = time.monotonic()
+    assert time.monotonic() - start < 4
+    assert not running("sleep 29.75")  # the whole process group, not just git
+    stopped = "agent push [proj]: fetch stopped at session end: run `git fetch pandora`"
+    assert wait_for(lambda: stopped in logged(project))
+
+
 def logged(project: Project) -> list[str]:
     """The activity log's messages, timestamps cut."""
     return [ln[20:] for ln in activity.read(activity.log_dir(project))]

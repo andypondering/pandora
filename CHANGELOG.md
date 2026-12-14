@@ -13,6 +13,10 @@ release version; see [the image versioning guide](https://github.com/andyponderi
 - Install script: `curl -fsSL https://github.com/andypondering/pandora/releases/latest/download/install.sh | sh`
   ([README](README.md#installation)). Releases list it in `SHA256SUMS` and attest it;
   `SHA256SUMS` names files without a directory.
+- A session's end stops the git processes it started for the agent; a fetch of the
+  agent's last push gets `session.git_push_fetch_timeout` (10 s) to finish, and
+  `session.stop_grace_period` (2 s) sets SIGTERM-to-SIGKILL
+  ([config.md](docs/config.md#sessionrequest_timeout-sessionmax_connections-sessiongit_push_fetch_timeout-sessionstop_grace_period)).
 
 ## 0.1.0 — 2026-12-13
 

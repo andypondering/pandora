@@ -319,7 +319,10 @@ def test_agent_command_serves_with_the_configs_session_limits(agent_run, monkeyp
     cfg = config.Config(session_request_timeout=3)
     monkeypatch.setattr(config, "load", lambda main_worktree, env: cfg)
     assert main(["fake"]) == 0
-    assert agent_run.limits == {"request_timeout": 3, "max_connections": 32}
+    assert agent_run.limits == {
+        "request_timeout": 3, "max_connections": 32,
+        "push_fetch_timeout": 10, "stop_grace_period": 2,
+    }  # fmt: skip
 
 
 def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkeypatch):
@@ -516,7 +519,10 @@ def test_config_text():
     project_cfg = config.Config(
         allowlist=("github.com",), denylist=("x.example",), repos=(backend,)
     )
-    local = config.Config(git_name="Me", log_max_file=3, session_max_connections=4)
+    local = config.Config(
+        git_name="Me", log_max_file=3, session_max_connections=4,
+        session_stop_grace_period=5,
+    )  # fmt: skip
     layers: list[tuple[config.Layer, Path, config.Config]] = [
         ("user", Path("/u/config.toml"), user),
         ("project", Path("/p/.pandora/config.toml"), project_cfg),
@@ -547,6 +553,8 @@ def test_config_text():
     assert "log.max_file: 3 (local)" in lines
     assert "session.request_timeout: 10 (default)" in lines
     assert "session.max_connections: 4 (local)" in lines
+    assert "session.git_push_fetch_timeout: 10 (default)" in lines
+    assert "session.stop_grace_period: 5 (local)" in lines
     assert f"log dir: {config.Config().log_dir_for(PROJECT.key)} (default)" in lines
     i = lines.index("allowlist (base, agents', config's):")
     assert lines[i + 1 : i + 4] == [

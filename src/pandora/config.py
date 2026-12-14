@@ -44,7 +44,12 @@ _TABLES = {
     "git": {"name", "email"},
     "images": {"build"},
     "log": {"dir", "max_size", "max_file"},
-    "session": {"request_timeout", "max_connections"},
+    "session": {
+        "request_timeout",
+        "max_connections",
+        "git_push_fetch_timeout",
+        "stop_grace_period",
+    },
 }
 _PLAIN = {"dest", "mounts", "symlinks", "repos", "env", "env_file", "nested_containers"}
 _AGENT_KEYS = {"skip_permissions", "args", "mounts", "symlinks", "firewall"}
@@ -69,6 +74,8 @@ _SIZE = re.compile(r"(\d+(?:\.\d+)?) ?([kmgtp])?i?b?", re.IGNORECASE)
 LOG_MAX_SIZE, LOG_MAX_FILE = "20m", 5  # Docker's `local` log driver's defaults
 # the session socket's: seconds to send the request line; connections served at once
 REQUEST_TIMEOUT, MAX_CONNECTIONS = 10, 32
+# at the session's end: seconds a push's fetch may finish in; from SIGTERM to SIGKILL
+PUSH_FETCH_TIMEOUT, STOP_GRACE_PERIOD = 10, 2
 AGENT_HOME = "/home/agent"
 
 
@@ -105,6 +112,8 @@ class Config:
     log_dir: Path | None = None
     session_request_timeout: int | None = None
     session_max_connections: int | None = None
+    session_push_fetch_timeout: int | None = None
+    session_stop_grace_period: int | None = None
     # merge's file order of mounts and links, each owned by an agent or None (top-level);
     # None: one file's, top-level then agents'
     mount_order: Owned[str] | None = field(default=None, compare=False)
@@ -122,6 +131,12 @@ class Config:
 
     def max_connections(self) -> int:
         return self.session_max_connections or MAX_CONNECTIONS
+
+    def push_fetch_timeout(self) -> int:
+        return self.session_push_fetch_timeout or PUSH_FETCH_TIMEOUT
+
+    def stop_grace_period(self) -> int:
+        return self.session_stop_grace_period or STOP_GRACE_PERIOD
 
     def log_dir_for(self, key: str) -> Path:
         """The activity log's dir for the project with key: <log.dir>/<key>."""
@@ -254,6 +269,8 @@ def merge(configs: Iterable[Config]) -> Config:
         log_dir=_last(c.log_dir for c in files),
         session_request_timeout=_last(c.session_request_timeout for c in files),
         session_max_connections=_last(c.session_max_connections for c in files),
+        session_push_fetch_timeout=_last(c.session_push_fetch_timeout for c in files),
+        session_stop_grace_period=_last(c.session_stop_grace_period for c in files),
         mount_order=tuple(e for c in files for e in c.ordered_mounts()),
         symlink_order=tuple(e for c in files for e in c.ordered_links()),
     )
@@ -356,6 +373,12 @@ def _parse(
         ),
         session_max_connections=_positive(
             sess.get("max_connections"), "session.max_connections"
+        ),
+        session_push_fetch_timeout=_positive(
+            sess.get("git_push_fetch_timeout"), "session.git_push_fetch_timeout"
+        ),
+        session_stop_grace_period=_positive(
+            sess.get("stop_grace_period"), "session.stop_grace_period"
         ),
         log_dir=None if "dir" not in log else path(_log_dir(log["dir"]), "log.dir"),
         agents_settings={

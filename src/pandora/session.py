@@ -8,9 +8,12 @@ its path under /workspaces (DEST); the project's recorded repos map it to a host
   the primary) in the host repo, into its `<remote>/*`.
 An unknown DEST is logged and closed; anything else, including pandora-origin's empty
 liveness probe, just closes.
+At the session's end, open connections and upload-packs stop at once; a push's fetch gets
+push_fetch_timeout to finish. Each child runs in its own process group, stopped whole.
 """
 
 import os
+import signal
 import socket
 import subprocess
 import threading
@@ -18,6 +21,7 @@ import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import Any
 
 from pandora import HOST_GIT, Error, activity, clone, config
 from pandora.project import Project, Repo, make_state_dir
@@ -51,6 +55,8 @@ def serving(
     *,
     request_timeout: float = config.REQUEST_TIMEOUT,
     max_connections: int = config.MAX_CONNECTIONS,
+    push_fetch_timeout: float = config.PUSH_FETCH_TIMEOUT,
+    stop_grace_period: float = config.STOP_GRACE_PERIOD,
 ) -> Generator[Path]:
     """Serve the agent's origin on <state dir>/origin/<pid>.sock until the block exits.
     WARN: binds via chdir, process-wide: enter before starting other threads."""
@@ -68,6 +74,7 @@ def serving(
         thread.join()
         listener.close()
         path.unlink(missing_ok=True)
+        server.stop(push_fetch_timeout, stop_grace_period)
 
 
 def read_request(conn: socket.socket, timeout: float | None = None) -> str:
@@ -101,22 +108,74 @@ def upload_pack_env(environ: Mapping[str, str]) -> dict[str, str]:
     return {k: v for k, v in environ.items() if k != "GIT_PROTOCOL"}
 
 
+class Children:
+    """Child processes, each in its own process group; stop() ends them and refuses more."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._procs: set[subprocess.Popen] = set()
+        self.stopped = False
+
+    def run(self, argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess | None:
+        """subprocess.run's result; None if stop() refused or ended it. Raises OSError."""
+        with self._lock:
+            if self.stopped:
+                return None
+            # its own group: stop() reaches its children too (git's remote helper, docker)
+            p = subprocess.Popen(argv, start_new_session=True, **kwargs)
+            self._procs.add(p)
+        try:
+            out, err = p.communicate()
+        finally:
+            with self._lock:
+                self._procs.discard(p)
+        if self.stopped and p.returncode < 0:
+            return None
+        return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+    def stop(self, grace: float) -> None:
+        """SIGTERM each group, SIGKILL what is left after grace seconds."""
+        with self._lock:
+            self.stopped = True
+            procs = list(self._procs)
+        for p in procs:
+            _signal_group(p, signal.SIGTERM)
+        end = time.monotonic() + grace
+        for p in procs:
+            try:
+                p.wait(max(0, end - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                pass
+            _signal_group(p, signal.SIGKILL)  # the leader may be gone, its group not
+            p.wait()
+
+
+def _signal_group(p: subprocess.Popen, sig: int) -> None:
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(p.pid, sig)
+
+
 class Fetcher:
     """Runs fetch on trigger(), in a thread; triggers during a run coalesce into one more."""
 
     def __init__(self, fetch: Callable[[], None]):
         self._fetch = fetch
-        self._lock = threading.Lock()
+        self._idle = threading.Condition()
         self._running = False
         self._queued = False
 
     @property
     def busy(self) -> bool:
-        with self._lock:
+        with self._idle:
             return self._running
 
+    def wait_idle(self, timeout: float) -> bool:
+        """Wait for the run and any queued one to end; False past timeout."""
+        with self._idle:
+            return self._idle.wait_for(lambda: not self._running, max(0, timeout))
+
     def trigger(self) -> None:
-        with self._lock:
+        with self._idle:
             if self._running:
                 self._queued = True
                 return
@@ -127,9 +186,10 @@ class Fetcher:
         while True:
             with suppress(Exception):  # a failed fetch must not wedge the worker
                 self._fetch()
-            with self._lock:
+            with self._idle:
                 if not self._queued:
                     self._running = False
+                    self._idle.notify_all()
                     return
                 self._queued = False
 
@@ -150,6 +210,24 @@ class _Server:
         self.stopped = threading.Event()
         self._fetchers: dict[Repo, Fetcher] = {}  # one per repo: coalesced per repo
         self._lock = threading.Lock()
+        self._conns: set[socket.socket] = set()  # open client connections
+        self.packs, self.fetches = Children(), Children()  # upload-packs, push fetches
+
+    def stop(self, push_fetch_timeout: float, grace: float) -> None:
+        """End the session's work: connections and upload-packs at once; push fetches
+        after push_fetch_timeout. Call once accept_loop has returned."""
+        with self._lock:
+            conns, fetchers = list(self._conns), list(self._fetchers.values())
+        for conn in conns:  # also ends reads of a request line and upload-pack's I/O
+            with suppress(OSError):
+                conn.shutdown(socket.SHUT_RDWR)
+        self.packs.stop(grace)
+        end = time.monotonic() + push_fetch_timeout
+        for f in fetchers:
+            f.wait_idle(end - time.monotonic())
+        self.fetches.stop(grace)
+        for f in fetchers:  # a stopped fetch logs it: wait for that, briefly
+            f.wait_idle(grace)
 
     def accept_loop(self) -> None:
         self.listener.settimeout(ACCEPT_POLL)
@@ -164,9 +242,13 @@ class _Server:
             threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
 
     def handle(self, conn: socket.socket) -> None:
+        with self._lock:
+            self._conns.add(conn)
         try:
             self.serve(conn)
         finally:
+            with self._lock:
+                self._conns.discard(conn)
             self.slots.release()
 
     def serve(self, conn: socket.socket) -> None:
@@ -223,12 +305,14 @@ class _Server:
         except Error as e:
             self.log(event, f"failed: {e}")
             return
-        r = subprocess.run(
+        r = self.packs.run(
             upload_pack_argv(git_dir),
             stdin=conn.fileno(), stdout=conn.fileno(), stderr=subprocess.PIPE,
-            env=upload_pack_env(os.environ), check=False,
+            env=upload_pack_env(os.environ),
         )  # fmt: skip
-        if r.returncode:
+        if r is None:
+            self.log(event, "stopped at session end")
+        elif r.returncode:
             error = r.stderr.decode(errors="replace").strip()
             self.log(event, f"failed: {error}")
         else:
@@ -243,12 +327,15 @@ class _Server:
         argv.append(repo.remote)
         event = f"agent push [{repo.dest}]"
         try:
-            r = subprocess.run(
-                argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                check=False,
+            r = self.fetches.run(
+                argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True,
             )  # fmt: skip
         except OSError as e:
             self.log(event, f"fetch failed: {e}")
+            return
+        if r is None:  # the push stays in the outbox
+            self.log(event, f"fetch stopped at session end: run `git fetch {repo.remote}`")
             return
         if r.returncode:
             self.log(event, f"fetch failed: {r.stderr.strip()}")
