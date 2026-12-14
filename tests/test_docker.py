@@ -78,6 +78,14 @@ def test_image_id_refuses_a_missing_image(tmp_path, monkeypatch):
         docker.image_id("nope")
 
 
+def test_exec_in_escapes_the_containers_stderr(tmp_path, monkeypatch):
+    """A hook's stderr in the clone can't drive the user's terminal."""
+    fake_docker(tmp_path, monkeypatch, r"printf 'bad\033[31m\n' >&2; exit 1")
+    with pytest.raises(Error) as e:
+        docker.exec_in("c", ["git", "status"])
+    assert str(e.value).endswith(r"failed: bad\x1b[31m")
+
+
 def test_check_owner():
     docker.check_owner("volume", "v", {"pandora.project": "/a"}, Path("/a"))
     with pytest.raises(Error, match="volume v belongs to /b, not /a"):

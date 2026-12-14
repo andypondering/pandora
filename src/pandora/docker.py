@@ -14,7 +14,7 @@ import tarfile
 from pathlib import Path
 from typing import NoReturn
 
-from pandora import Error
+from pandora import Error, activity
 
 USER = "agent"  # the agent's user in the images, at the host's UID in the -uid image
 LOG_LINES = 10  # of an exited container's output, in its error
@@ -119,9 +119,8 @@ def exec_in(
         text=True,
     )
     if r.returncode:
-        raise Error(
-            f"in {container}: {what or ' '.join(argv)} failed: {r.stderr.strip()}"
-        )
+        err = activity.escape(r.stderr.strip())  # the agent's hooks may write it
+        raise Error(f"in {container}: {what or ' '.join(argv)} failed: {err}")
     return r.stdout
 
 
