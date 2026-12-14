@@ -2,7 +2,8 @@
 
 Base and firewall images: pulled from the registry by this release's exact version, at the
 digest the release pinned in `data/images/digests.json`; built from `data/` instead under
-`images.build` (Pandora's developers).
+`images.build` (Pandora's developers). Another release's base runs when its contract label
+is one this release supports.
 
 Downstream project `.pandora/Dockerfile` seeded at project init, with commented out
 ARG/RUN pair per known agent. Version ARG passthrough to agent installer -> Docker cache.
@@ -18,6 +19,7 @@ import re
 from collections.abc import Iterable
 from importlib.resources import files
 from pathlib import Path
+from typing import NoReturn
 
 from pandora import Error, __version__, agents, docker
 from pandora.project import Project
@@ -41,6 +43,12 @@ BASE_REPO = f"{REGISTRY}/pandora"
 BASE_TAGS = {v: f"{BASE_REPO}:{__version__}-{v}" for v in VARIANTS}  # this release's own
 DEFAULT_TAG = f"{BASE_REPO}:{COMPATIBLE}"  # `init` writes FROM it
 FIREWALL_TAG = f"{REGISTRY}/pandora-fw:{__version__}"
+# What Pandora needs from a base (agent 1000:1000, its dirs, pandora-origin's protocol,
+# pandora-install and /etc/pandora/*): bump the label in data/images/*/Dockerfile on an
+# incompatible change, and the range when this release drops or adds one.
+CONTRACT_LABEL = "io.github.andypondering.pandora.base-contract"
+BASE_CONTRACTS = range(1, 2)
+UNLABELLED_CONTRACT = "1"  # 0.1.0 and 0.2.0's images carry no label
 # bare `pandora:` too: so up names the tag to write for a Dockerfile from before the registry
 _VERSION_TAG = re.compile(rf"(?:{re.escape(BASE_REPO)}|pandora):\d+(\.\d+)*(-[a-z]+)?")
 # WARN: keep --provenance=false while building with BuildKit. On the containerd image store
@@ -127,13 +135,13 @@ def pull_base(variant: str) -> None:
 
 def ensure_base(project: Project, *, build: bool = False) -> None:
     """Get this release's base the project Dockerfile names, when missing or (unless build)
-    not at the pinned digest: pulled, or built (no `--pull`) when build. Refuses another
-    release's base tag."""
+    not at the pinned digest: pulled, or built (no `--pull`) when build. Another release's
+    base: pulled when missing, refused unless its contract is supported."""
     # else docker build would use an older release's compatible tag, or pull it
     image = _from_image(project)
     variant = _VARIANT_OF.get(image)
     if variant is None:
-        _refuse_other_version(image)
+        _check_other_base(image)
         return
     exact = BASE_TAGS[variant]
     digest = None if build else DIGESTS.get(exact)
@@ -147,15 +155,35 @@ def ensure_base(project: Project, *, build: bool = False) -> None:
         pull_base(variant)
 
 
-def _refuse_other_version(image: str) -> None:
-    """Refuse a version-shaped base tag that is not this release's."""
+def _check_other_base(image: str) -> None:
+    """Refuse a version-shaped base tag this release can't run; any other image is the
+    user's own."""
     if not _VERSION_TAG.fullmatch(image):
         return
+    if not image.startswith(f"{BASE_REPO}:"):
+        _refuse(image)
+    data = docker.inspect_image(image)
+    if data is None:  # by tag, as docker build would: this release pins only its own
+        docker.pull(image)
+        data = docker.inspect_image(image) or {}
+    labels = (data.get("Config") or {}).get("Labels") or {}
+    contract = labels.get(CONTRACT_LABEL, UNLABELLED_CONTRACT)
+    if contract.isdigit() and int(contract) in BASE_CONTRACTS:
+        return
+    _refuse(image, newer=contract.isdigit() and int(contract) > BASE_CONTRACTS[-1])
+
+
+def _refuse(image: str, *, newer: bool = False) -> NoReturn:
+    """Refuse FROM image, naming this release's tag of its variant to write instead."""
     suffix = image.rpartition(":")[2].partition("-")[2]
     want = DEFAULT_TAG + (f"-{suffix}" if suffix in VARIANTS[1:] else "")
+    why = (
+        f"needs a newer Pandora than {__version__}: upgrade Pandora, or"
+        if newer
+        else f"is not a base image Pandora {__version__} can run:"
+    )
     raise Error(
-        f"FROM {image} is not a base image of Pandora {__version__}: "
-        f"edit .pandora/Dockerfile to FROM {want} (docs/images.md)"
+        f"FROM {image} {why} edit .pandora/Dockerfile to FROM {want} (docs/images.md)"
     )
 
 

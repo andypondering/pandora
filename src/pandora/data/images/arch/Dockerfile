@@ -42,6 +42,9 @@ RUN find / -xdev -type f -perm /6000 -exec chmod ug-s {} +
 
 ENV SHELL=/bin/bash EDITOR=vim VISUAL=vim
 
+# what Pandora needs from this image; images.CONTRACT_LABEL says when to bump it
+LABEL io.github.andypondering.pandora.base-contract=1
+
 COPY --chmod=755 bin/pandora-install bin/pandora-origin /usr/local/bin/
 COPY agents/ /opt/pandora/agents/
 COPY extensions/ /opt/pandora/extensions/

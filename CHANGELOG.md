@@ -3,6 +3,13 @@
 Pandora follows [Semantic Versioning](https://semver.org/). Image tags follow the Pandora
 release version; see [the image versioning guide](https://github.com/andypondering/pandora/blob/main/docs/images.md#versions).
 
+## Unreleased
+
+- `pandora up` runs a base image of an older or newer Pandora release, as long as its
+  contract (the image's `io.github.andypondering.pandora.base-contract` label) is one this
+  release supports; a Pandora upgrade no longer requires editing `FROM` in
+  `.pandora/Dockerfile` ([images.md](docs/images.md#versions)).
+
 ## 0.2.0 — 2026-12-14
 
 - **Breaking:** base and firewall images come from GHCR: `pandora init` writes

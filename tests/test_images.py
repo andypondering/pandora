@@ -240,9 +240,10 @@ def unpinned(monkeypatch):
 class FakeImages:
     """Stands in for docker's image calls: images present; builds, pulls and tags recorded."""
 
-    def __init__(self, monkeypatch, present: set[str], repo_digests=None):
+    def __init__(self, monkeypatch, present: set[str], repo_digests=None, labels=None):
         self.present = present
         self.repo_digests: dict[str, list[str]] = repo_digests or {}
+        self.labels: dict[str, dict[str, str]] = labels or {}
         self.built: list[list[str]] = []
         self.pulled: list[str] = []
         self.tagged: list[tuple[str, str]] = []
@@ -250,15 +251,23 @@ class FakeImages:
         monkeypatch.setattr(
             images.docker, "build", lambda what, argv, df=None: self.built.append(argv)
         )
-        monkeypatch.setattr(images.docker, "pull", self.pulled.append)
+        monkeypatch.setattr(images.docker, "pull", self.pull)
         monkeypatch.setattr(
             images.docker, "tag", lambda src, dst: self.tagged.append((src, dst))
         )
 
+    def pull(self, name):
+        self.pulled.append(name)
+        self.present.add(name)
+
     def inspect_image(self, name):
         if name not in self.present:
             return None
-        return {"Id": "sha256:1", "RepoDigests": self.repo_digests.get(name, [])}
+        return {
+            "Id": "sha256:1",
+            "RepoDigests": self.repo_digests.get(name, []),
+            "Config": {"Labels": self.labels.get(name)},
+        }
 
 
 V = pandora.__version__
@@ -326,17 +335,60 @@ def test_ensure_base_refuses_a_dockerfile_without_from(tmp_path, monkeypatch):
         images.ensure_base(p)
 
 
+OTHER_RELEASES = [f"{REPO}:0.0", f"{REPO}:0.0-arch", f"{REPO}:0.0.9-debian"]
+CONTRACT = images.CONTRACT_LABEL
+
+
+@pytest.mark.parametrize("base", OTHER_RELEASES)
+@pytest.mark.parametrize("label", [None, {CONTRACT: "1"}])  # None: 0.1.0, 0.2.0's images
+def test_ensure_base_runs_another_releases_base_of_a_supported_contract(
+    tmp_path, monkeypatch, base, label
+):
+    p = project_with_dockerfile(tmp_path, f"FROM {base}\n")
+    fake = FakeImages(monkeypatch, present={base}, labels={base: label})
+    images.ensure_base(p)
+    assert (fake.pulled, fake.built, fake.tagged) == ([], [], [])
+
+
+@pytest.mark.parametrize("build", [False, True])
+def test_ensure_base_pulls_a_missing_other_releases_base_by_its_tag(
+    tmp_path, monkeypatch, build
+):
+    base = f"{REPO}:0.0-arch"
+    p = project_with_dockerfile(tmp_path, f"FROM {base}\n")
+    fake = FakeImages(monkeypatch, present=set())
+    images.ensure_base(p, build=build)  # this release builds only its own base
+    assert (fake.pulled, fake.built) == ([base], [])
+
+
 @pytest.mark.parametrize(
-    "base",
-    [f"{REPO}:1", f"{REPO}:0.0-arch", f"{REPO}:0.0.9",
-     f"pandora:{C}", "pandora:0.0-arch"],  # bare: the names before the registry
-)  # fmt: skip
-def test_ensure_base_refuses_another_versions_base(tmp_path, monkeypatch, base):
+    ("contract", "why"), [("0", "can run"), ("x", "can run"), ("99", "newer Pandora")]
+)
+def test_ensure_base_refuses_a_contract_this_release_does_not_support(
+    tmp_path, monkeypatch, contract, why
+):
+    base = f"{REPO}:0.0-arch"
+    p = project_with_dockerfile(tmp_path, f"FROM {base}\n")
+    FakeImages(monkeypatch, present={base}, labels={base: {CONTRACT: contract}})
+    with pytest.raises(Error, match=rf"FROM {base} .*{why}.* FROM {REPO}:{C}-arch\b"):
+        images.ensure_base(p)
+
+
+@pytest.mark.parametrize("base", [f"pandora:{C}", "pandora:0.0-arch"])
+def test_ensure_base_refuses_a_bare_pandora_base(tmp_path, monkeypatch, base):
+    # the names before the registry: bare `pandora:` resolves to docker.io/library
     p = project_with_dockerfile(tmp_path, f"FROM {base}\n")
     FakeImages(monkeypatch, present={base})
     want = f"{REPO}:{C}-arch" if base.endswith("-arch") else f"{REPO}:{C}"
     with pytest.raises(Error, match=rf"FROM {base} .* {want}\b"):
         images.ensure_base(p)
+
+
+def test_base_images_carry_a_supported_contract_label():
+    for variant in images.VARIANTS:
+        df = (images.data_dir() / "images" / variant / "Dockerfile").read_text()
+        want = f"LABEL {CONTRACT}={max(images.BASE_CONTRACTS)}"
+        assert want in df.splitlines()
 
 
 @pytest.mark.parametrize(("build", "pulled", "built"), [(False, 1, 0), (True, 0, 1)])

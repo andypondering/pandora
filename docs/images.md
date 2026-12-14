@@ -22,7 +22,7 @@ The tags above are Pandora 0.2.0's: see [Versions](#versions). The same images a
 | your Dockerfile changes applied | `pandora up` (builds, then asks to recreate) |
 | a new agent release | `pandora build --no-cache`, then `pandora up` |
 | the base or firewall image again | `pandora down` (Docker won't remove an image a container uses), `docker image rm` it, then `pandora up` pulls it |
-| a newer Pandora's breaking release | edit `FROM` in `.pandora/Dockerfile` to the tag `pandora up` names, then `pandora up` |
+| a newer base image after a Pandora upgrade | edit `FROM` in `.pandora/Dockerfile` to the tag `pandora init` writes now (`pandora up` names it when the old base no longer fits), then `pandora up` |
 | old releases' images gone | `docker image rm` their `ghcr.io/andypondering/pandora:<version>…` and `ghcr.io/andypondering/pandora-fw:<version>` tags |
 | Pandora's own images changed and built | [Building the images yourself](#building-the-images-yourself) |
 
@@ -129,11 +129,19 @@ not (`ghcr.io/andypondering/` left out below):
   release's image it pulled.
 - `pandora-fw:<version>`: the firewall, used by Pandora only.
 
-Your `FROM` names a version, never `:latest`: the base image works with the Pandora release
-that made it, and the compatible tag takes every patch release without an edit. After an
-update, `pandora up` pulls the release's images once. Pandora is alpha: a 0.x minor release
-(0.1 to 0.2) may change the base image incompatibly. `pandora up` then refuses the old
-`FROM` and names the tag to write.
+Your `FROM` names a version, never `:latest`, and an upgrade of Pandora leaves it alone, as
+an upgrade of Docker leaves your `FROM` alone. With this release's compatible tag (the one
+`pandora init` writes), `pandora up` pulls each new release's image once, so patch releases
+arrive without an edit. With an older release's tag, `pandora up` keeps building on that
+image (pulled by its tag when missing) and says nothing; edit `FROM` to the newer tag when
+you want its updates.
+
+What Pandora needs from a base image (user `agent`, its directories, `pandora-origin`,
+`pandora-install`) is its contract, a number in the image's label
+`io.github.andypondering.pandora.base-contract` (images without the label: contract 1).
+Each Pandora release runs a range of contracts; the number only changes when that list
+changes incompatibly. `pandora up` refuses a base outside the range and names the tag to
+write, or asks for a newer Pandora when the base is newer than it.
 
 ### Pinned digests
 
