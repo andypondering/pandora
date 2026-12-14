@@ -243,11 +243,19 @@ def describe_change(
         return ["config changed (no record of the previous one)"]
     old_argv, old_inputs = saved["argv"], saved["inputs"]
     lines = ["image rebuilt"] if old_inputs[:1] != inputs[:1] else []
-    lines += [f"- {a}" for a in old_argv if a not in argv]
-    lines += [f"+ {a}" for a in argv if a not in old_argv]
+    lines += [f"- {m}" for a, m in _masked(old_argv) if a not in argv]
+    lines += [f"+ {m}" for a, m in _masked(argv) if a not in old_argv]
     lines += [f"- {_entry(e)}" for e in old_inputs[1:] if e not in inputs[1:]]
     lines += [f"+ {_entry(e)}" for e in inputs[1:] if e not in old_inputs[1:]]
     return lines or ["an env file or a host env value changed"]  # private_inputs
+
+
+def _masked(argv: list[str]) -> list[tuple[str, str]]:
+    """Each argument with how describe_change shows it: a -e KEY=VAL as KEY=*** (secrets)."""
+    return [
+        (a, f"{a.partition('=')[0]}=***" if prev == "-e" and "=" in a else a)
+        for prev, a in zip(["", *argv], argv)
+    ]
 
 
 def _entry(entry: str) -> str:

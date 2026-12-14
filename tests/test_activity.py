@@ -85,6 +85,16 @@ def test_write_with_worktree_follows_its_log_dir(tmp_path):
     assert (wt / "logs" / "k" / activity.LOG).read_text().endswith(" create agent\n")
 
 
+def test_append_keeps_the_log_private(tmp_path):
+    """Owner-only dir and files, an existing dir made so too."""
+    d = tmp_path / "logs" / "k"
+    d.mkdir(parents=True, mode=0o755)
+    activity.append(d, "a\nb\n", max_size=2, max_file=3)
+    assert d.stat().st_mode & 0o777 == 0o700
+    for f in d.iterdir():
+        assert f.stat().st_mode & 0o777 == 0o600, f.name
+
+
 def test_append_rotates_before_passing_max_size(tmp_path):
     for i in range(4):
         activity.append(tmp_path, f"{i}234\n", max_size=10, max_file=5)

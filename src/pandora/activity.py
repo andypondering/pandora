@@ -86,11 +86,12 @@ def append(
     """Append entry's lines to the log name in log_dir, rotating first whenever the next
     line would pass max_size."""
     log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    log_dir.chmod(0o700)  # mkdir's mode skips an existing dir; it holds the agent's activity
     path = log_dir / name
-    with (log_dir / LOCK).open("a") as lock:
+    with _open_private(log_dir / LOCK) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         size = path.stat().st_size if path.exists() else 0
-        f = path.open("a")
+        f = _open_private(path)
         try:
             for ln in entry.splitlines():
                 ln += "\n"
@@ -98,11 +99,18 @@ def append(
                 if max_size is not None and size and size + n > max_size:
                     f.close()
                     _rotate(path, max_file)
-                    f, size = path.open("a"), 0
+                    f, size = _open_private(path), 0
                 f.write(ln)
                 size += n
         finally:
             f.close()
+
+
+def _open_private(path: Path) -> TextIO:
+    """path opened to append, created 0600, an existing file made so."""
+    f = open(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a")
+    os.fchmod(f.fileno(), 0o600)
+    return f
 
 
 def _rotate(path: Path, max_file: int) -> None:

@@ -335,7 +335,15 @@ def test_describe_change():
     lines = containers.describe_change(
         saved, ["create", "-e", "A=2", "img"], ["sha256:2", "github.com", "pypi.org"]
     )
-    assert lines == ["image rebuilt", "- A=1", "+ A=2", "+ allowlist pypi.org"]
+    assert lines == ["image rebuilt", "- A=***", "+ A=***", "+ allowlist pypi.org"]
+
+
+def test_describe_change_hides_env_values():
+    """env = ["KEY=VAL"] may hold a secret: the change lines name the key only."""
+    saved = {"argv": ["create", "-e", "TOKEN=old", "-e", "A", "img"], "inputs": ["sha256:1"]}
+    argv = ["create", "-e", "TOKEN=new", "-e", "A", "img"]
+    lines = containers.describe_change(saved, argv, ["sha256:1"])
+    assert lines == ["- TOKEN=***", "+ TOKEN=***"]
 
 
 def test_describe_change_names_carve_outs_as_denied():

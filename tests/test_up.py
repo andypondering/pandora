@@ -318,7 +318,7 @@ def test_up_asks_before_recreating_a_changed_agent_and_shows_what_changed(fake, 
         [RUN_ID],
     )
     asked, said = up(p)
-    assert "  - A=1" in said
+    assert "  - A=***" in said
     assert len(asked) == 1 and "ecreate" in asked[0]
     assert fake.events[-5:] == [
         f"remove {p.container}", "docker create --name", f"docker start {p.container}",

@@ -220,6 +220,9 @@ digit).
 env = ["NODE_ENV=development", "OPENAI_API_KEY"]
 ```
 
+When a `KEY=VAL` changes, `up` names its key only (`- KEY=***`, `+ KEY=***`), on the terminal
+and in the activity log.
+
 ### `env_file`
 
 `path[]`, default `[]`; appended across files.
@@ -409,6 +412,7 @@ log.max_file = 5             # files kept, the current one included
 - A relative `log.dir` in a project file keeps each clone's logs inside it (gitignore that
   dir).
 - Each project gets its own `<project-key>` dir, so projects can share one `log.dir`.
+  Pandora keeps that dir `0700` and its files `0600`.
 - The firewall gets `max_size`/`max_file` when it is created; a change waits for the next
   create (`up --recreate`, or another change that recreates it). `"-1"` gives it Docker's
   `json-file` driver without a size limit: the `local` driver can't be unlimited.
