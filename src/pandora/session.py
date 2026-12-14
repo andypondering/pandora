@@ -57,8 +57,10 @@ def serving(
     max_connections: int = config.MAX_CONNECTIONS,
     push_fetch_timeout: float = config.PUSH_FETCH_TIMEOUT,
     stop_grace_period: float = config.STOP_GRACE_PERIOD,
+    say: Callable[[str], None] = lambda _: None,
 ) -> Generator[Path]:
-    """Serve the agent's origin on <state dir>/origin/<pid>.sock until the block exits.
+    """Serve the agent's origin on <state dir>/origin/<pid>.sock until the block exits;
+    say: tells the user the exit waits on a push's fetch.
     WARN: binds via chdir, process-wide: enter before starting other threads."""
     d = make_socket_dir(project)
     _remove_stale(d)
@@ -74,7 +76,7 @@ def serving(
         thread.join()
         listener.close()
         path.unlink(missing_ok=True)
-        server.stop(push_fetch_timeout, stop_grace_period)
+        server.stop(push_fetch_timeout, stop_grace_period, say)
 
 
 def read_request(conn: socket.socket, timeout: float | None = None) -> str:
@@ -213,7 +215,9 @@ class _Server:
         self._conns: set[socket.socket] = set()  # open client connections
         self.packs, self.fetches = Children(), Children()  # upload-packs, push fetches
 
-    def stop(self, push_fetch_timeout: float, grace: float) -> None:
+    def stop(
+        self, push_fetch_timeout: float, grace: float, say: Callable[[str], None]
+    ) -> None:
         """End the session's work: connections and upload-packs at once; push fetches
         after push_fetch_timeout. Call once accept_loop has returned."""
         with self._lock:
@@ -222,6 +226,11 @@ class _Server:
             with suppress(OSError):
                 conn.shutdown(socket.SHUT_RDWR)
         self.packs.stop(grace)
+        if any(f.busy for f in fetchers):
+            say(
+                f"fetching the agent's push, up to {push_fetch_timeout:g} s"
+                " (session.git_push_fetch_timeout)"
+            )
         end = time.monotonic() + push_fetch_timeout
         for f in fetchers:
             f.wait_idle(end - time.monotonic())

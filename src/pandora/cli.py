@@ -430,6 +430,7 @@ def _session(
             max_connections=cfg.max_connections(),
             push_fetch_timeout=cfg.push_fetch_timeout(),
             stop_grace_period=cfg.stop_grace_period(),
+            say=_say,
         ):
             code = docker.run_child(argv)
     except Error as e:

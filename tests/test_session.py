@@ -338,7 +338,8 @@ def test_session_end_closes_a_connection_still_sending_its_request(project):
 
 
 def test_session_end_stops_a_running_upload_pack(project):
-    with session.serving(project) as sock:
+    said = []
+    with session.serving(project, say=said.append) as sock:
         c = connect(sock)
         c.sendall(b"upload-pack proj\n")
         assert c.recv(4)  # the ref advertisement: upload-pack now waits for wants
@@ -348,6 +349,7 @@ def test_session_end_stops_a_running_upload_pack(project):
             while c.recv(65536):
                 pass
     assert time.monotonic() - start < 2
+    assert said == []  # only a push's fetch is waited for
     assert not running(f"upload-pack --strict {project.main_worktree}")
     assert wait_for(
         lambda: "agent fetch [proj]: stopped at session end" in logged(project)
@@ -368,13 +370,17 @@ def slow_pandora_remote(project: Project, tmp_path: Path, uploadpack: str) -> st
 
 def test_session_end_lets_a_push_fetch_finish(project, tmp_path):
     head = slow_pandora_remote(project, tmp_path, "sleep 1.25 && git-upload-pack")
-    with session.serving(project, push_fetch_timeout=10) as sock:
+    said = []
+    with session.serving(project, push_fetch_timeout=10, say=said.append) as sock:
         with connect(sock) as c:
             c.sendall(b"published proj\n")
         assert wait_for(lambda: running("sleep 1.25"))
     host = project.main_worktree
     assert git(host, "rev-parse", "pandora/main").stdout.strip() == head
     assert any("fetched pandora" in m for m in logged(project))
+    assert said == [
+        "fetching the agent's push, up to 10 s (session.git_push_fetch_timeout)"
+    ]
 
 
 @pytest.mark.parametrize("trap", ["", "trap '' TERM; "], ids=["term", "kill"])

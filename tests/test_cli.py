@@ -319,6 +319,7 @@ def test_agent_command_serves_with_the_configs_session_limits(agent_run, monkeyp
     cfg = config.Config(session_request_timeout=3)
     monkeypatch.setattr(config, "load", lambda main_worktree, env: cfg)
     assert main(["fake"]) == 0
+    assert agent_run.limits.pop("say") is cli._say  # the exit's wait is told
     assert agent_run.limits == {
         "request_timeout": 3, "max_connections": 32,
         "push_fetch_timeout": 10, "stop_grace_period": 2,

@@ -437,9 +437,9 @@ ends, so the agent can't tie up your session with idle connections. Raise it if 
 fetches many repos at once.
 
 When the session ends, its connections and the agent's running fetches stop at once. A
-`git fetch pandora` of the agent's last push gets `git_push_fetch_timeout` to finish; past
-it, the activity log says so, and the push waits in the outbox for your own
-`git fetch pandora`. Raise it if the agent commits large files. Each stopped git process,
+`git fetch pandora` of the agent's last push gets `git_push_fetch_timeout` to finish, and
+Pandora says it is waiting; past it, the activity log says so, and the push waits in the
+outbox for your own `git fetch pandora`. Raise it if the agent commits large files. Each stopped git process,
 with what it started, gets SIGTERM, then SIGKILL after `stop_grace_period`.
 
 ### Agent settings
