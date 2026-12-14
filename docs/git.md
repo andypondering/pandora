@@ -101,7 +101,8 @@ On the first `pandora up`, Pandora adds a remote to your repo:
 - `tagOpt = --no-tags`: a fetch takes the agent's branches, never its tags. A tag the agent
   made would land in your `refs/tags/` and leave with your next `git push --tags`. Fetch one
   on purpose with `git fetch pandora tag v2.0`; all of them with `git config
-  remote.pandora.tagOpt --tags`.
+  remote.pandora.tagOpt --tags`. Pandora's own fetch after an agent push passes `--no-tags`
+  whatever `tagOpt` says.
 - `fetch.fsckObjects = true`: git checks every object a fetch brings, so an object crafted
   against git's parsers fails the fetch instead of waiting in your repo for a checkout. Git
   has no per-remote setting: it applies to your other remotes too. Pandora writes it only

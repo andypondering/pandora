@@ -238,8 +238,9 @@ class _Server:
         # --no-write-fetch-head: a `git pull` of the user's may be reading it
         # fsck: objects crafted against git's parsers stay out of the user's repo
         argv = [*HOST_GIT, "-C", str(repo.host), "-c", "transfer.fsckObjects=true"]
-        # not -q: hides it
-        argv += ["fetch", "--porcelain", "--no-write-fetch-head", repo.remote]
+        # not -q: hides it. --no-tags: agent tags stay out, whatever the remote's tagOpt
+        argv += ["fetch", "--porcelain", "--no-write-fetch-head", "--no-tags"]
+        argv.append(repo.remote)
         event = f"agent push [{repo.dest}]"
         try:
             r = subprocess.run(

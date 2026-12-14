@@ -285,6 +285,22 @@ def test_published_fetches_into_pandora_refs(project, tmp_path):
     assert not (host / ".git" / "FETCH_HEAD").exists()
 
 
+def test_published_fetches_no_tags_without_the_remotes_tag_opt(project, tmp_path):
+    """--no-tags on the command line: a remote missing tagOpt still keeps agent tags out."""
+    host = project.main_worktree
+    pushed = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", str(host), str(pushed))
+    git(pushed, "commit", "-q", "--allow-empty", "-m", "agent work")
+    git(pushed, "tag", "agent-tag")
+    git(host, "remote", "add", "pandora", str(pushed))
+    git(host, "config", "remote.pandora.fetch", "+refs/heads/*:refs/remotes/pandora/*")
+    with session.serving(project) as sock:
+        with connect(sock) as c:
+            c.sendall(b"published proj\n")
+        assert wait_for(lambda: any("fetched pandora" in m for m in logged(project)))
+    assert git(host, "tag", "-l", "agent-tag").stdout == ""
+
+
 def test_published_refuses_malformed_objects(project, tmp_path):
     host = project.main_worktree
     pushed = tmp_path / "clone"
