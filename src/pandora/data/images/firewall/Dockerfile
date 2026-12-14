@@ -1,4 +1,4 @@
-# Pandora's firewall image `pandora-fw:<version>`: owns the agent's network namespace and its rules.
+# Pandora's firewall image `ghcr.io/andypondering/pandora-fw:<version>`: owns the agent's network namespace and its rules.
 # Nothing here comes from a project. Pandora copies the ruleset in before the first start;
 # the entrypoint loads it at every start, runs dnsmasq (the agent's resolver), HAProxy (the
 # hostname relay) and the blocked-packet log reader.

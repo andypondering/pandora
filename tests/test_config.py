@@ -410,6 +410,8 @@ def test_env_file_relative_to_main_worktree(tmp_path):
         ("[git]\nnope = 1", "git.nope"),
         ("[firewall]\ncheck_hostnames = 1", "firewall.check_hostnames"),
         ('nested_containers = "yes"', "nested_containers must be true or false"),
+        ('[images]\nbuild = "yes"', "images.build"),
+        ("[images]\nnope = 1", "images.nope"),
         ("[git]\nname = 1", "git.name"),
         ('[git]\nemail = ""', "git.email"),
     ],
@@ -896,6 +898,21 @@ def test_project_template_github_example(tmp_path):
         "objects.githubusercontent.com",
         "raw.githubusercontent.com",
     )
+
+
+def test_images_build_unset_by_default(tmp_path):
+    # None: no file sets it, which means pull
+    assert load_text(tmp_path, "").images_build is None
+    assert load_text(tmp_path, "[images]\nbuild = true").images_build is True
+
+
+@pytest.mark.parametrize(
+    "files, want",
+    [((True, None, None), True), ((None, True, False), False), ((None, None, None), None)],
+)
+def test_merge_images_build_last_file_wins(files, want):
+    configs = (Config(images_build=v) for v in files)
+    assert merge(configs).images_build is want
 
 
 def test_an_empty_agent_table_sets_nothing(tmp_path):

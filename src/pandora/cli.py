@@ -521,7 +521,8 @@ def _build(args: argparse.Namespace) -> None:
     _note_worktree(p)
     activity.write(p, "build", "started" + (" (--no-cache)" if args.no_cache else ""))
     try:
-        images.ensure_base(p)
+        build = config.load(p.config_root, os.environ).images_build is True
+        images.ensure_base(p, build=build)
         image = images.build_project(p, no_cache=args.no_cache)
     except Error as e:
         activity.write(p, "build", f"failed: {e}")
@@ -578,6 +579,8 @@ def config_text(
         + _set_in(layers, lambda c: c.check_hostnames),
         "nested_containers: " + str(cfg.nested_containers is True).lower()
         + _set_in(layers, lambda c: c.nested_containers),
+        "images.build: " + str(cfg.images_build is True).lower()
+        + _set_in(layers, lambda c: c.images_build),
         _git_line("name", cfg.git_name, layers),
         _git_line("email", cfg.git_email, layers),
         f"log.max_size: {cfg.log_max_size or config.LOG_MAX_SIZE}"

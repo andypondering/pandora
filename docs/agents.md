@@ -20,7 +20,7 @@ Agents are installed at build time, in the project's committed `.pandora/Dockerf
 uncommented, the agent is installed; commented, it isn't.
 
 ```dockerfile
-FROM pandora:0.1
+FROM ghcr.io/andypondering/pandora:0.1
 
 # Agents: uncomment an agent's line to install it, then run `pandora up`.
 # RUN pandora-install agy:latest

@@ -95,7 +95,7 @@ def relocate(
     moves = dest_moves(before, after)
     _tag_images(old, new)
     # as up: from the cache when tagged; built when old had none (git and agent's UID)
-    images.ensure_base(new)
+    images.ensure_base(new, build=cfg.images_build is True)
     image = images.build_project(new)
     made: list[str] = []
     try:

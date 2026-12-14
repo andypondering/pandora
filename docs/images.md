@@ -1,14 +1,19 @@
 # Images
 
-| Image | Built from | When |
+Base and firewall images come from GHCR (`ghcr.io/andypondering`), the project images are
+built on your machine:
+
+| Image | From | When |
 |---|---|---|
-| `pandora:0.1.0` (also `pandora:0.1.0-debian`, `pandora:0.1`), `pandora:0.1.0-arch` (also `pandora:0.1-arch`) | base Dockerfiles shipped with Pandora | when this release's tag is missing |
-| `pandora-fw:0.1.0` | the firewall Dockerfile shipped with Pandora | when missing |
+| `ghcr.io/andypondering/pandora:0.1` (Debian, also `:0.1-debian`), `ghcr.io/andypondering/pandora:0.1-arch` | pulled, as this release's `:0.1.0-debian` or `:0.1.0-arch` | when this release's image is missing |
+| `ghcr.io/andypondering/pandora-fw:0.1.0` | pulled | when missing |
 | `pandora-<key>` | your project's `.pandora/Dockerfile` | every `up` and `build` (Docker's cache decides what rebuilds) |
 | `pandora-<key>-uid` | the project image, with `agent` at your UID/GID | with the project image, when your IDs are not 1000:1000 |
 
-All are built locally; there is no registry yet. Teammates build their own. The tags above
-are Pandora 0.1.0's: see [Versions](#versions).
+The tags above are Pandora 0.1.0's: see [Versions](#versions). The same images are on
+[Docker Hub](https://hub.docker.com/r/andypondering/pandora) as `andypondering/pandora` and
+`andypondering/pandora-fw`; Pandora pulls from GHCR, which has no anonymous pull limit
+(Docker Hub's is per IP address).
 
 ## Quick ref: Common tasks
 
@@ -16,24 +21,22 @@ are Pandora 0.1.0's: see [Versions](#versions).
 |---|---|
 | your Dockerfile changes applied | `pandora up` (builds, then asks to recreate) |
 | a new agent release | `pandora build --no-cache`, then `pandora up` |
-| a fresh base image | `docker image rm pandora:0.1.0-debian` (or `pandora:0.1.0-arch`), then `pandora up` |
-| a fresh firewall image | `pandora down` (Docker won't remove an image a container uses), `docker image rm pandora-fw:0.1.0`, then `pandora up` |
+| the base or firewall image again | `pandora down` (Docker won't remove an image a container uses), `docker image rm` it, then `pandora up` pulls it |
 | a newer Pandora's breaking release | edit `FROM` in `.pandora/Dockerfile` to the tag `pandora up` names, then `pandora up` |
-| old releases' images gone | `docker image rm` their `pandora:<version>…` and `pandora-fw:<version>` tags |
+| old releases' images gone | `docker image rm` their `ghcr.io/andypondering/pandora:<version>…` and `ghcr.io/andypondering/pandora-fw:<version>` tags |
+| Pandora's own images changed and built | [Building the images yourself](#building-the-images-yourself) |
 
-Pandora builds a missing base or firewall image without `--pull`. To get the distro's
-latest packages, pull the upstream image first (`docker pull debian:13-slim`, `docker pull
-archlinux:base`).
-
-An existing image is never rebuilt; each Pandora release builds its own (see
-[Versions](#versions)).
+A release's images are fixed: distro updates arrive with the next Pandora release, as new
+images. A pull that fails (offline, the registry's limit) stops `up` with Docker's error.
 
 ## Base images
 
 One Dockerfile per variant, chosen by tag:
 
-- **`pandora:0.1`**: Debian 13 (slim), the default. Also tagged `pandora:0.1-debian`.
-- **`pandora:0.1-arch`**: Arch Linux. Rolling: each build gets the packages current then.
+- **`ghcr.io/andypondering/pandora:0.1`**: Debian 13 (slim), the default. Also tagged
+  `:0.1-debian`.
+- **`ghcr.io/andypondering/pandora:0.1-arch`**: Arch Linux, with the packages current when
+  the release was built.
 
 Each holds common tools (bash, git, curl, jq, less, vim, nano, man pages, dnsutils/bind,
 iproute2, unzip, gnupg, openssh-client, poppler for PDFs, socat), user `agent` (UID/GID
@@ -49,16 +52,17 @@ setuid program would make the agent root on the host, so `up` refuses an image w
 steps install as root; containers run as `agent`. For system packages, see
 [dev-env.md](dev-env.md#system-packages-and-root).
 
-`pandora init` writes `FROM pandora:0.1`, the Debian image of this Pandora release. To use
-Arch, edit the `FROM` line of `.pandora/Dockerfile` to `pandora:0.1-arch`; it may also name
-your own image built `FROM pandora:0.1`.
+`pandora init` writes `FROM ghcr.io/andypondering/pandora:0.1`, the Debian image of this
+Pandora release. To use Arch, edit the `FROM` line of `.pandora/Dockerfile` to
+`ghcr.io/andypondering/pandora:0.1-arch`; it may also name your own image built
+`FROM ghcr.io/andypondering/pandora:0.1`.
 
 ## The project image
 
 `.pandora/Dockerfile` is the team's, committed, written once by `pandora init`:
 
 ```dockerfile
-FROM pandora:0.1
+FROM ghcr.io/andypondering/pandora:0.1
 
 # Agents: uncomment an agent's line to install it, then run `pandora up`.
 # RUN pandora-install agy:latest
@@ -115,24 +119,37 @@ machine.
 
 ## Versions
 
-Pandora's images carry Pandora's version, and every release tags its own, changed or not:
+Pandora's images carry Pandora's version, and every release publishes its own, changed or
+not (`ghcr.io/andypondering/` left out below):
 
-- `pandora:<version>[-<variant>]`, e.g. `pandora:0.1.0-arch`: this release's build.
+- `pandora:<version>[-<variant>]`, e.g. `pandora:0.1.0-arch`: this release's image. Pandora
+  pulls this one.
 - `pandora:<compatible>[-<variant>]`, the tag your `FROM` names: `0.Y` while Pandora is 0.x
-  (`pandora:0.1`), the major version from 1.0 (`pandora:1`). Pandora moves it to each
-  release's build.
+  (`pandora:0.1`), the major version from 1.0 (`pandora:1`). Pandora points it at the
+  release's image it pulled.
 - `pandora-fw:<version>`: the firewall, used by Pandora only.
 
-Each release also publishes the base images to GHCR (`ghcr.io/andypondering/pandora`) and
-[Docker Hub](https://hub.docker.com/r/andypondering/pandora). The firewall image uses
-`ghcr.io/andypondering/pandora-fw` and `andypondering/pandora-fw` on Docker Hub. Pandora
-still builds a local image when it is missing; pulling the published images automatically is
-a separate choice.
+Your `FROM` names a version, never `:latest`: the base image works with the Pandora release
+that made it, and the compatible tag takes every patch release without an edit. After an
+update, `pandora up` pulls the release's images once. Pandora is alpha: a 0.x minor release
+(0.1 to 0.2) may change the base image incompatibly. `pandora up` then refuses the old
+`FROM` and names the tag to write.
 
-After an update, `pandora up` builds the release's images once; Docker's layer cache makes
-an unchanged Dockerfile's rebuild quick. Pandora is alpha: a 0.x minor release (0.1 to 0.2)
-may change the base image incompatibly. `pandora up` then refuses the old `FROM` and names
-the tag to write.
+### Building the images yourself
+
+For work on Pandora's own image Dockerfiles: set
+[`images.build = true`](config.md#imagesbuild) in your user config. A missing base or
+firewall image is then built from the Dockerfiles shipped with Pandora (the `data/images/`
+dirs of the package), under the same names, instead of pulled. Remove an image to rebuild it:
+
+```sh
+pandora down
+docker image rm ghcr.io/andypondering/pandora:0.1.0-debian ghcr.io/andypondering/pandora-fw:0.1.0
+pandora up
+```
+
+The build doesn't pull the distro's image: to get its latest packages, pull it first
+(`docker pull debian:13-slim`, `docker pull archlinux:base`).
 
 ## Gotcha: provenance and image IDs
 

@@ -117,7 +117,7 @@ Run the agent:
 pandora claude
 ```
 
-The first run builds the images, creates the containers, seeds the agent's clone with your
+The first run pulls Pandora's images, builds your project's, creates the containers, seeds the agent's clone with your
 branches and tags, and adds a `pandora` remote to your repo. Sign in when the agent asks;
 the sign-in persists for this project.
 

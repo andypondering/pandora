@@ -221,6 +221,21 @@ def build(what: str, argv: list[str], dockerfile: str | None = None) -> None:
         raise Error(f"docker build of {what} failed")
 
 
+def pull(image: str) -> None:
+    """`docker pull` image, its output streamed to stderr after a `pull <image>` line."""
+    print(f"pull {image}", file=sys.stderr, flush=True)
+    r = subprocess.run(["docker", "pull", image], check=False, stdout=2)
+    if r.returncode:  # docker's cause (offline, rate limit, no such tag) is already shown
+        raise Error(
+            f"docker pull {image} failed; to build it locally instead, set "
+            "images.build = true (docs/config.md)"
+        )
+
+
+def tag(source: str, target: str) -> None:
+    run(["docker", "tag", source, target])
+
+
 def _inspect(args: list[str]) -> dict | None:
     # NOTE: "no such object" and "docker unreachable" both exit 1; both mean "not usable".
     r = subprocess.run(["docker", *args], check=False, capture_output=True, text=True)

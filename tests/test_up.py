@@ -66,9 +66,19 @@ class Fake:
             docker, "image_id", lambda i: RUN_ID if i == RUN_IMAGE else FW_ID
         )
         monkeypatch.setattr(config, "write_gitconfig", lambda *a: self.log("gitconfig"))
-        monkeypatch.setattr(images, "ensure_base", lambda p: self.log("ensure_base"))
+        self.gets: list[tuple[str, bool]] = []  # (image, build) ensured
+
+        def ensure_base(p, *, build):
+            self.gets.append(("base", build))
+            self.log("ensure_base")
+
+        def ensure_firewall(*, build):
+            self.gets.append(("firewall", build))
+            return images.FIREWALL_TAG
+
+        monkeypatch.setattr(images, "ensure_base", ensure_base)
         monkeypatch.setattr(images, "build_project", lambda p: RUN_IMAGE)
-        monkeypatch.setattr(images, "ensure_firewall", lambda: images.FIREWALL_TAG)
+        monkeypatch.setattr(images, "ensure_firewall", ensure_firewall)
         monkeypatch.setattr(images, "installed_agents", lambda i: (AGENT,))
         monkeypatch.setattr(firewall, "start", self.firewall_start)
         monkeypatch.setattr(
@@ -226,6 +236,12 @@ def test_up_takes_nested_containers_with_the_podman_extension(fake, p, monkeypat
     agent = next(a for a in runs if a[1] == "create" and a[3] == p.container)
     assert "/dev/net/tun" in agent
     assert volume_create(p, f"pandora-{p.key}-containers") in fake.events
+
+
+@pytest.mark.parametrize("setting, want", [(None, False), (False, False), (True, True)])
+def test_up_builds_missing_pandora_images_only_under_images_build(fake, p, setting, want):
+    up(p, cfg=Config(allowlist=("github.com",), images_build=setting))
+    assert fake.gets == [("base", want), ("firewall", want)]
 
 
 def test_up_makes_the_session_socket_dir(fake, p):

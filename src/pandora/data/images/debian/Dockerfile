@@ -1,4 +1,4 @@
-# pandora:<version>-debian, also bare (the default), the Debian base image:
+# ghcr.io/andypondering/pandora:<version>-debian, also bare (the default), the Debian base image:
 # user agent (1000:1000), tools, /workspaces, /var/lib/pandora/outbox (the outboxes of the
 # agent's pushes to origin), pandora-origin (the agent's way to origin),
 # and pandora-install with every shipped agent's and extension's install.sh.

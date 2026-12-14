@@ -36,6 +36,28 @@ def fake_docker(tmp_path, monkeypatch, script: str) -> None:
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
 
 
+def test_pull_streams_its_output_to_stderr(tmp_path, monkeypatch, capfd):
+    fake_docker(tmp_path, monkeypatch, 'echo "$*"; echo err >&2')
+    docker.pull("ghcr.io/o/img:1")
+    cap = capfd.readouterr()
+    assert cap.out == ""
+    assert cap.err == "pull ghcr.io/o/img:1\npull ghcr.io/o/img:1\nerr\n"
+
+
+def test_failed_pull_names_the_image_and_points_at_images_build(tmp_path, monkeypatch, capfd):
+    fake_docker(tmp_path, monkeypatch, "echo 'toomanyrequests' >&2; exit 1")
+    with pytest.raises(Error) as e:
+        docker.pull("ghcr.io/o/img:1")
+    assert "toomanyrequests" in capfd.readouterr().err  # docker's cause, shown once
+    assert "ghcr.io/o/img:1" in str(e.value) and "images.build" in str(e.value)
+
+
+def test_tag(tmp_path, monkeypatch):
+    fake_docker(tmp_path, monkeypatch, 'echo "$*" > "$0.args"')
+    docker.tag("a:1", "a:2")
+    assert (tmp_path / "docker.args").read_text() == "tag a:1 a:2\n"
+
+
 def test_replace_without_the_program_is_an_error(monkeypatch):
     monkeypatch.setenv("PATH", "")
     with pytest.raises(Error, match="cannot run docker"):

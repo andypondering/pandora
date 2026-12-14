@@ -92,8 +92,9 @@ container, its caches, and the addresses the firewall's resolver allowed.
 
 ### `up`
 
-1. Builds the project image (Docker's cache decides what rebuilds), and the base and
-   firewall images if they are missing ([images.md](images.md)).
+1. Pulls the base and firewall images if they are missing (builds them under
+   `images.build`), then builds the project image (Docker's cache decides what rebuilds)
+   ([images.md](images.md)).
 2. Compares each container with what it would create now: image, arguments, mounts, env,
    env files' contents, the allowlist. A changed container is shown with its changes, and
    Pandora asks before recreating it. Say no and the old containers keep running with the

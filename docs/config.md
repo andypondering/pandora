@@ -28,6 +28,7 @@ and lists from every file are combined ([Merging](#merging)):
 | `env` | string[] | `[]` | appended; a name's last value wins |
 | `env_file` | path[] | `[]` | appended |
 | `nested_containers` | bool | `false` | last file wins |
+| `images.build` | bool | `false` | last file wins |
 | `git.name` | string | host git's `user.name` | last file wins |
 | `git.email` | string | host git's `user.email` | last file wins |
 | `log.dir` | path | Pandora's state dir | last file wins |
@@ -109,8 +110,8 @@ allowlist entry. Any user's files override it: it is not a policy the user can't
   given twice is Docker's error.
 - **`symlinks`** are made in file order: for a link path given twice, the last one wins.
 - **`repos`** from every file apply, in file order; two entries for one clone are refused.
-- **`git.*`, `log.*`, `session.*`, `firewall.check_hostnames`, `nested_containers` and
-  `<agent>.skip_permissions`**: the last file that sets one wins.
+- **`git.*`, `log.*`, `session.*`, `images.build`, `firewall.check_hostnames`,
+  `nested_containers` and `<agent>.skip_permissions`**: the last file that sets one wins.
 - **`<agent>.args`, `<agent>.mounts`, `<agent>.symlinks`** from every file apply, in file
   order. Within a file, an installed agent's `mounts` and `symlinks` come after the file's
   top-level ones: a later file's link wins over an earlier file's, table or not.
@@ -344,6 +345,18 @@ for what it costs before you turn it on.
 nested_containers = true
 ```
 
+### `images.build`
+
+`bool`, default `false`; the last file that sets it wins.
+
+For working on Pandora's own images. When this release's base or firewall image is missing,
+`up` and `build` build it from the Dockerfiles shipped with Pandora instead of pulling it
+from the registry, under the same names ([images.md](images.md#building-the-images-yourself)).
+
+```toml
+images.build = true
+```
+
 ### `git.name`, `git.email`
 
 `string`, non-empty, default your `user.name` and `user.email` as host git resolves them in
@@ -458,6 +471,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions`, `args`, `session.*` | the next agent run |
+| `images.build` | the next `up` or `build` that finds this release's base or firewall image missing |
 | `log.*` | the next line written to the activity log; a new `log.dir` starts a new log, the old one stays where it was; the firewall's live log at its next create |
 
 Recreating is cheap: the clone and the agents' sign-ins live in volumes. To see what `up`

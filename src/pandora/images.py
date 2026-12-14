@@ -1,6 +1,7 @@
 """Pandora's images: the base images, the project Dockerfile, the `-uid` and firewall images.
 
-Base images: build from `data/`.
+Base and firewall images: pulled from the registry by this release's exact version; built
+from `data/` instead under `images.build` (Pandora's developers).
 
 Downstream project `.pandora/Dockerfile` seeded at project init, with commented out
 ARG/RUN pair per known agent. Version ARG passthrough to agent installer -> Docker cache.
@@ -29,14 +30,17 @@ def compatible_version(release: str) -> str:
 
 
 # NOTE: every release tags its images, changed or not, so an upgrade never runs a stale
-# local image; users write the compatible tag, moved to each release's build.
+# local image; users write the compatible tag, moved to each release's image.
 COMPATIBLE = compatible_version(__version__)
 VARIANTS = ("debian", "arch")
 DEFAULT_VARIANT = "debian"
-BASE_TAGS = {v: f"pandora:{__version__}-{v}" for v in VARIANTS}  # this release's own
-DEFAULT_TAG = f"pandora:{COMPATIBLE}"  # `init` writes FROM it
-FIREWALL_TAG = f"pandora-fw:{__version__}"
-_VERSION_TAG = re.compile(r"pandora:\d+(\.\d+)*(-[a-z]+)?")
+REGISTRY = "ghcr.io/andypondering"  # release.yml pushes here, and to Docker Hub
+BASE_REPO = f"{REGISTRY}/pandora"
+BASE_TAGS = {v: f"{BASE_REPO}:{__version__}-{v}" for v in VARIANTS}  # this release's own
+DEFAULT_TAG = f"{BASE_REPO}:{COMPATIBLE}"  # `init` writes FROM it
+FIREWALL_TAG = f"{REGISTRY}/pandora-fw:{__version__}"
+# bare `pandora:` too: so up names the tag to write for a Dockerfile from before the registry
+_VERSION_TAG = re.compile(rf"(?:{re.escape(BASE_REPO)}|pandora):\d+(\.\d+)*(-[a-z]+)?")
 # WARN: keep --provenance=false while building with BuildKit. On the containerd image store
 # its default provenance attestation holds the build time, so every rebuild gets a new image
 # ID, and up (which compares IDs) recreates unchanged agents.
@@ -46,7 +50,7 @@ BUILD = ["docker", "build", "--provenance=false"]
 def _base_tags(variant: str) -> list[str]:
     """Every tag a variant's build gets: exact and compatible, bare too for the default."""
     suffixes = ["", f"-{variant}"] if variant == DEFAULT_VARIANT else [f"-{variant}"]
-    return [f"pandora:{v}{s}" for v in (__version__, COMPATIBLE) for s in suffixes]
+    return [f"{BASE_REPO}:{v}{s}" for v in (__version__, COMPATIBLE) for s in suffixes]
 
 
 _VARIANT_OF = {t: v for v in VARIANTS for t in _base_tags(v)}
@@ -79,26 +83,38 @@ def build_base(variant: str, *, pull: bool = True) -> str:
     return BASE_TAGS[variant]
 
 
-def ensure_base(project: Project) -> None:
-    """Build this release's base the project Dockerfile names, when missing (no pull).
+def pull_base(variant: str) -> None:
+    """Pull this release's base image, then give it the names a build gives."""
+    exact = BASE_TAGS[variant]
+    docker.pull(exact)
+    for t in _base_tags(variant):
+        if t != exact:
+            docker.tag(exact, t)
 
-    Refuses another release's base tag."""
-    # else docker build would look for it on Docker Hub
+
+def ensure_base(project: Project, *, build: bool = False) -> None:
+    """Get this release's base the project Dockerfile names, when missing: pulled, or built
+    (no `--pull`) when build. Refuses another release's base tag."""
+    # else docker build would use an older release's compatible tag, or pull it
     image = _from_image(project)
     variant = _VARIANT_OF.get(image)
     if variant is None:
         _refuse_other_version(image)
         return
-    if docker.inspect_image(BASE_TAGS[variant]) is None:
+    if docker.inspect_image(BASE_TAGS[variant]) is not None:
+        return
+    if build:
         build_base(variant, pull=False)
+    else:
+        pull_base(variant)
 
 
 def _refuse_other_version(image: str) -> None:
-    """Refuse a version-shaped `pandora:` tag that is not this release's."""
+    """Refuse a version-shaped base tag that is not this release's."""
     if not _VERSION_TAG.fullmatch(image):
         return
-    suffix = image.partition("-")[2]
-    want = f"pandora:{COMPATIBLE}" + (f"-{suffix}" if suffix in VARIANTS[1:] else "")
+    suffix = image.rpartition(":")[2].partition("-")[2]
+    want = DEFAULT_TAG + (f"-{suffix}" if suffix in VARIANTS[1:] else "")
     raise Error(
         f"FROM {image} is not a base image of Pandora {__version__}: "
         f"edit .pandora/Dockerfile to FROM {want} (docs/images.md)"
@@ -220,10 +236,15 @@ def build_firewall(*, pull: bool = True) -> str:
     return FIREWALL_TAG
 
 
-def ensure_firewall() -> str:
-    """The firewall image, built first when missing (no pull); return its tag."""
-    if docker.inspect_image(FIREWALL_TAG) is None:
+def ensure_firewall(*, build: bool = False) -> str:
+    """The firewall image, pulled first when missing (built, no `--pull`, when build);
+    return its tag."""
+    if docker.inspect_image(FIREWALL_TAG) is not None:
+        return FIREWALL_TAG
+    if build:
         build_firewall(pull=False)
+    else:
+        docker.pull(FIREWALL_TAG)
     return FIREWALL_TAG
 
 

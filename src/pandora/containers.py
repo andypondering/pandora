@@ -325,9 +325,10 @@ def up(
     clone.check_placed(project, repos)
     session.make_socket_dir(project)  # makes the private state dir, before its files
     config.write_gitconfig(project.state_dir / "gitconfig", project.main_worktree, cfg)
-    images.ensure_base(project)
+    build = cfg.images_build is True
+    images.ensure_base(project, build=build)
     run_image = images.build_project(project)
-    fw_image = images.ensure_firewall()
+    fw_image = images.ensure_firewall(build=build)
     installed = images.installed_agents(run_image)
     _check_nested(cfg, run_image)
     fw_id, run_id = docker.image_id(fw_image), docker.image_id(run_image)

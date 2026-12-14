@@ -22,7 +22,10 @@ from pandora.clone import workspace
 pytestmark = pytest.mark.docker
 
 ROOT = Path(__file__).resolve().parent.parent  # holds the git-remote-pandora wrapper
-CONFIG = Config(allowlist=("github.com",), git_name="a", git_email="a@a")
+# images_build: test this checkout's base and firewall Dockerfiles, not the released images
+CONFIG = Config(
+    allowlist=("github.com",), git_name="a", git_email="a@a", images_build=True
+)
 
 
 def sh(*args: str, cwd: Path | None = None, check: bool = True) -> str:

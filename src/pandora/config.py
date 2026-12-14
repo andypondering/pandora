@@ -42,6 +42,7 @@ Layer = Literal["system", "user", "project", "local"]
 _TABLES = {
     "firewall": {"allowlist", "denylist", "check_hostnames", "private_dns"},
     "git": {"name", "email"},
+    "images": {"build"},
     "log": {"dir", "max_size", "max_file"},
     "session": {"request_timeout", "max_connections"},
 }
@@ -87,6 +88,7 @@ class Config:
     check_hostnames: bool | None = None  # None: not set in this file, which means true
     private_dns: tuple[str, ...] = ()  # domains whose answers may hold private addresses
     nested_containers: bool | None = None  # None: not set in this file, which means false
+    images_build: bool | None = None  # None: not set in this file, which means pull
     mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
     # (target, link), absolute in the container
     symlinks: tuple[tuple[str, str], ...] = ()
@@ -231,6 +233,7 @@ def merge(configs: Iterable[Config]) -> Config:
         check_hostnames=_last(c.check_hostnames for c in files),
         private_dns=tuple(dict.fromkeys(e for c in files for e in c.private_dns)),
         nested_containers=_last(c.nested_containers for c in files),
+        images_build=_last(c.images_build for c in files),
         mounts=tuple(m for c in files for m in c.mounts),
         # in order: the last one wins
         symlinks=tuple(lk for c in files for lk in c.symlinks),
@@ -316,6 +319,8 @@ def _parse(
     _check_keys(log, _TABLES["log"], "log.")
     sess = _table(data, "session")
     _check_keys(sess, _TABLES["session"], "session.")
+    imgs = _table(data, "images")
+    _check_keys(imgs, _TABLES["images"], "images.")
 
     def path(value: str, what: str) -> Path:
         return base / _expand(value, env, what)  # an absolute path wins
@@ -326,6 +331,7 @@ def _parse(
         check_hostnames=_bool(_table(data, "firewall"), "check_hostnames", "firewall."),
         private_dns=_private_dns(_table(data, "firewall")),
         nested_containers=_bool(data, "nested_containers"),
+        images_build=_bool(imgs, "build", "images."),
         mounts=tuple(
             _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
         ),

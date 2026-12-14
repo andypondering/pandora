@@ -164,7 +164,9 @@ class Fake:
         monkeypatch.setattr(
             docker, "inspect_image", lambda i: {} if i in self.images else None
         )
-        monkeypatch.setattr(images, "ensure_base", lambda p: self.events.append("base"))
+        monkeypatch.setattr(
+            images, "ensure_base", lambda p, *, build: self.events.append("base")
+        )
 
         def build_project(p):  # as up: from the cache when tagged, else a build
             self.events.append("build" if p.image in self.images else "build anew")

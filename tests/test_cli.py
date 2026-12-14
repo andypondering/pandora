@@ -26,7 +26,7 @@ from pandora import (
 )
 from pandora.agents import Agent
 from pandora.cli import main
-from pandora.config import AgentSettings
+from pandora.config import AgentSettings, Config
 from pandora.project import RepoEntry
 from pandora.clone import workspace
 
@@ -473,7 +473,10 @@ def test_build(replaced, logged, monkeypatch, argv, no_cache):
     from pandora import images
 
     built: list[tuple] = []
-    monkeypatch.setattr(images, "ensure_base", lambda p: built.append(("base", p)))
+    monkeypatch.setattr(config, "load", lambda root, env: Config(images_build=True))
+    monkeypatch.setattr(
+        images, "ensure_base", lambda p, *, build: built.append(("base", p, build))
+    )
 
     def build_project(p, *, no_cache):
         built.append(("project", no_cache))
@@ -481,7 +484,7 @@ def test_build(replaced, logged, monkeypatch, argv, no_cache):
 
     monkeypatch.setattr(images, "build_project", build_project)
     assert main(argv) == 0
-    assert built == [("base", PROJECT), ("project", no_cache)]
+    assert built == [("base", PROJECT, True), ("project", no_cache)]
     started = "started" + (" (--no-cache)" if no_cache else "")
     assert logged == [("build", started), ("build", "built img-uid")]
 
@@ -489,7 +492,7 @@ def test_build(replaced, logged, monkeypatch, argv, no_cache):
 def test_a_failed_build_is_logged(replaced, logged, monkeypatch):
     from pandora import images
 
-    monkeypatch.setattr(images, "ensure_base", lambda p: None)
+    monkeypatch.setattr(images, "ensure_base", lambda p, *, build: None)
 
     def build_project(p, *, no_cache):
         raise Error("docker build failed")
@@ -537,6 +540,7 @@ def test_config_text():
     assert "fake: args = --settings '/a b.json' (user)" in lines
     assert "firewall.check_hostnames: true (default)" in lines
     assert "nested_containers: false (default)" in lines
+    assert "images.build: false (default)" in lines
     assert "git.name: Me (local)" in lines
     assert "git.email: from host git" in lines
     assert "log.max_size: 20m (default)" in lines
@@ -862,7 +866,7 @@ def test_build_notes_the_containers_worktree(
 ):
     from pandora import images
 
-    monkeypatch.setattr(images, "ensure_base", lambda p: None)
+    monkeypatch.setattr(images, "ensure_base", lambda p, *, build: None)
     monkeypatch.setattr(images, "build_project", lambda p, *, no_cache: "img")
     worktree.note = "The containers run with the config of worktree /wt, not ..."
     assert main(["build"]) == 0

@@ -75,8 +75,8 @@ def test_compatible_version_is_semver_caret(release, compatible):
 def test_image_tags_follow_pandora_version():
     v = pandora.__version__
     c = images.compatible_version(v)
-    assert images.FIREWALL_TAG == f"pandora-fw:{v}"
-    assert images.DEFAULT_TAG == f"pandora:{c}"  # what init writes
+    assert images.FIREWALL_TAG == f"ghcr.io/andypondering/pandora-fw:{v}"
+    assert images.DEFAULT_TAG == f"ghcr.io/andypondering/pandora:{c}"  # what init writes
 
 
 @pytest.mark.parametrize(
@@ -89,7 +89,7 @@ def test_image_tags_follow_pandora_version():
 def test_base_build_argv(variant, names):
     v = pandora.__version__
     c = images.compatible_version(v)
-    tags = [a for n in names for a in ("-t", "pandora:" + n.format(v=v, c=c))]
+    tags = [a for n in names for a in ("-t", f"{REPO}:" + n.format(v=v, c=c))]
     data = images.data_dir()
     assert images.base_build_argv(variant) == [
         "docker", "build", "--provenance=false", "--pull", *tags,
@@ -100,7 +100,10 @@ def test_base_build_argv(variant, names):
 @pytest.mark.parametrize("variant", ["debian", "arch"])
 def test_build_base_returns_release_tag(variant, monkeypatch):
     monkeypatch.setattr(images.docker, "build", lambda what, argv: None)
-    assert images.build_base(variant) == f"pandora:{pandora.__version__}-{variant}"
+    assert images.build_base(variant) == f"{REPO}:{pandora.__version__}-{variant}"
+
+
+REPO = "ghcr.io/andypondering/pandora"
 
 
 def test_unknown_base_variant_is_refused():
@@ -162,7 +165,7 @@ def test_project_dockerfile_refuses_unknown_agent():
 # Project image build
 
 
-def project_with_dockerfile(tmp_path, text: str = "FROM pandora:0.1\n") -> Project:
+def project_with_dockerfile(tmp_path, text: str = f"FROM {REPO}:0.1\n") -> Project:
     p = project(str(tmp_path / "proj"))
     (p.main_worktree / ".pandora").mkdir(parents=True)
     (p.main_worktree / ".pandora" / "Dockerfile").write_text(text)
@@ -229,14 +232,20 @@ def test_build_argv_without_pull():
 
 
 class FakeImages:
-    """Stands in for docker's image calls: images present, builds recorded."""
+    """Stands in for docker's image calls: images present; builds, pulls and tags recorded."""
 
     def __init__(self, monkeypatch, present: set[str]):
         self.present = present
         self.built: list[list[str]] = []
+        self.pulled: list[str] = []
+        self.tagged: list[tuple[str, str]] = []
         monkeypatch.setattr(images.docker, "inspect_image", self.inspect_image)
         monkeypatch.setattr(
             images.docker, "build", lambda what, argv, df=None: self.built.append(argv)
+        )
+        monkeypatch.setattr(images.docker, "pull", self.pulled.append)
+        monkeypatch.setattr(
+            images.docker, "tag", lambda src, dst: self.tagged.append((src, dst))
         )
 
     def inspect_image(self, name):
@@ -245,75 +254,91 @@ class FakeImages:
 
 V = pandora.__version__
 C = images.compatible_version(V)
+MISSING = [(f"{REPO}:{C}", "debian"), (f"{REPO}:{C}-arch", "arch"), (f"{REPO}:{V}-debian", "debian")]
 
 
-@pytest.mark.parametrize(
-    ("base", "variant"),
-    [
-        (f"pandora:{C}", "debian"),
-        (f"pandora:{C}-arch", "arch"),
-        (f"pandora:{V}-debian", "debian"),
-    ],
-)
-def test_ensure_base_builds_a_missing_pandora_base_without_pull(
+@pytest.mark.parametrize(("base", "variant"), MISSING)
+def test_ensure_base_pulls_a_missing_release_base_and_tags_it(
     tmp_path, monkeypatch, base, variant
 ):
     p = project_with_dockerfile(tmp_path, f"FROM {base}\nRUN true\n")
     fake = FakeImages(monkeypatch, present=set())
     images.ensure_base(p)
+    exact = f"{REPO}:{V}-{variant}"
+    assert (fake.pulled, fake.built) == ([exact], [])
+    argv = images.base_build_argv(variant)
+    others = [argv[i + 1] for i, a in enumerate(argv) if a == "-t" and argv[i + 1] != exact]
+    assert fake.tagged == [(exact, t) for t in others]  # the names a build gets
+
+
+@pytest.mark.parametrize(("base", "variant"), MISSING)
+def test_ensure_base_builds_a_missing_release_base_under_images_build(
+    tmp_path, monkeypatch, base, variant
+):
+    p = project_with_dockerfile(tmp_path, f"FROM {base}\nRUN true\n")
+    fake = FakeImages(monkeypatch, present=set())
+    images.ensure_base(p, build=True)
     assert fake.built == [images.base_build_argv(variant, pull=False)]
+    assert (fake.pulled, fake.tagged) == ([], [])
 
 
-def test_ensure_base_builds_this_release_when_the_compatible_tag_is_older(
+def test_ensure_base_gets_this_release_when_the_compatible_tag_is_older(
     tmp_path, monkeypatch
 ):
-    # an earlier release's build holds pandora:<C>; this release's own tag decides
-    p = project_with_dockerfile(tmp_path, f"FROM pandora:{C}\n")
-    fake = FakeImages(monkeypatch, present={f"pandora:{C}"})
+    # an earlier release's image holds <repo>:<C>; this release's own tag decides
+    p = project_with_dockerfile(tmp_path, f"FROM {REPO}:{C}\n")
+    fake = FakeImages(monkeypatch, present={f"{REPO}:{C}"})
     images.ensure_base(p)
-    assert fake.built == [images.base_build_argv("debian", pull=False)]
+    assert fake.pulled == [f"{REPO}:{V}-debian"]
 
 
 @pytest.mark.parametrize(
     "dockerfile",
     [
-        f"FROM pandora:{C}\n",  # this release's build present
+        f"FROM {REPO}:{C}\n",  # this release's image present
         "# a comment\nFROM --platform=linux/amd64 ghcr.io/me/base:2 AS b\n",  # not Pandora's
         "FROM pandora:custom\n",  # not a version: the user's own image
+        f"FROM {REPO}:custom\n",
     ],
 )
 def test_ensure_base_leaves_a_present_or_foreign_base(
     tmp_path, monkeypatch, dockerfile
 ):
     p = project_with_dockerfile(tmp_path, dockerfile)
-    fake = FakeImages(monkeypatch, present={f"pandora:{V}-debian"})
+    fake = FakeImages(monkeypatch, present={f"{REPO}:{V}-debian"})
     images.ensure_base(p)
-    assert fake.built == []
+    assert (fake.built, fake.pulled) == ([], [])
 
 
 def test_ensure_base_refuses_a_dockerfile_without_from(tmp_path, monkeypatch):
-    p = project_with_dockerfile(tmp_path, "# FROM pandora:0.1\nRUN true\n")
+    p = project_with_dockerfile(tmp_path, f"# FROM {REPO}:0.1\nRUN true\n")
     FakeImages(monkeypatch, present=set())
     with pytest.raises(Error, match="no FROM line"):
         images.ensure_base(p)
 
 
-@pytest.mark.parametrize("base", ["pandora:1", "pandora:0.0-arch", "pandora:0.0.9"])
+@pytest.mark.parametrize(
+    "base",
+    [f"{REPO}:1", f"{REPO}:0.0-arch", f"{REPO}:0.0.9",
+     f"pandora:{C}", "pandora:0.0-arch"],  # bare: the names before the registry
+)  # fmt: skip
 def test_ensure_base_refuses_another_versions_base(tmp_path, monkeypatch, base):
     p = project_with_dockerfile(tmp_path, f"FROM {base}\n")
     FakeImages(monkeypatch, present={base})
-    want = f"pandora:{C}-arch" if base.endswith("-arch") else f"pandora:{C}"
+    want = f"{REPO}:{C}-arch" if base.endswith("-arch") else f"{REPO}:{C}"
     with pytest.raises(Error, match=rf"FROM {base} .* {want}\b"):
         images.ensure_base(p)
 
 
-def test_ensure_firewall_builds_it_only_when_missing(monkeypatch):
+@pytest.mark.parametrize(("build", "pulled", "built"), [(False, 1, 0), (True, 0, 1)])
+def test_ensure_firewall_gets_it_only_when_missing(monkeypatch, build, pulled, built):
     fake = FakeImages(monkeypatch, present=set())
-    assert images.ensure_firewall() == images.FIREWALL_TAG
-    assert fake.built == [images.firewall_build_argv(pull=False)]
+    assert images.ensure_firewall(build=build) == images.FIREWALL_TAG
+    assert fake.pulled == [images.FIREWALL_TAG] * pulled
+    assert fake.built == [images.firewall_build_argv(pull=False)] * built
     fake.present.add(images.FIREWALL_TAG)
-    images.ensure_firewall()
-    assert len(fake.built) == 1
+    images.ensure_firewall(build=build)
+    assert len(fake.pulled) + len(fake.built) == 1
 
 
 def test_installed_extensions_reads_the_image_and_takes_none_from_an_older_base(
