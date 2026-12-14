@@ -55,6 +55,8 @@ jobs:
   images:
     needs: test
     runs-on: ubuntu-latest
+    # the Docker Hub secrets are the pypi environment's; its protection rules gate the push too
+    environment: pypi
     permissions:
       contents: read
       packages: write
