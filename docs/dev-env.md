@@ -84,6 +84,25 @@ pandora cp :report.html ./report.html
 A copy is not a sync. A file copied out was written by the agent: review it before you open
 or run it. For the agent's code, prefer commits: `git fetch pandora` ([git.md](git.md)).
 
+## A shared scratch dir
+
+For notes, scripts and outputs you pass back and forth often, mount a dir read-write and
+link it into the clone. Both sides see the same files at once, with no copying:
+
+```toml
+# .pandora/config.local.toml
+mounts = ["type=bind,src=scratchpad,dst=/mnt/scratchpad"]
+symlinks = ["/mnt/scratchpad:/workspaces/myproject/scratchpad"]
+```
+
+`src` resolves from your main worktree. Create the dir before `up` and add `/scratchpad/`
+to `.gitignore`, so it stays out of both your repo and the agent's clone.
+
+The security rules are the same as for `pandora cp`: anything the agent wrote there needs
+your review before you run or open it. The one difference is that the agent can still change a file
+after you've read it. So copy out what you mean to run, review the copy, and run that.
+Don't point host tools at the dir (git, editors, a host-side agent).
+
 ## Setting things up by hand
 
 ```sh
