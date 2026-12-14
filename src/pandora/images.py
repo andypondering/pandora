@@ -155,8 +155,9 @@ PRIVILEGED_SCRIPT = (
     "find / -xdev -type f -perm /6000 -printf 'mode %p\\n'"
     " && find / -xdev -type f -exec getcap {} +"
 )
-# nested_containers' own: the podman extension gives them their file caps
-ID_MAPPERS = ("newuidmap", "newgidmap")
+# nested_containers' own: the podman extension gives them their file caps; exact paths, so a
+# copy elsewhere is still reported (Debian and Arch both install them here)
+ID_MAPPERS = ("/usr/bin/newuidmap", "/usr/bin/newgidmap")
 
 
 def privileged_files(image: str) -> tuple[str, ...]:
@@ -176,7 +177,7 @@ def _privileged(line: str) -> str | None:
     # getcap: `path caps`; older libcap: `path = caps`; all caps: `path =ep`
     path, _, caps = line.rpartition(" ")
     path = path.removesuffix(" =")
-    if not path or path.rsplit("/", 1)[-1] in ID_MAPPERS:
+    if not path or path in ID_MAPPERS:
         return None
     every = caps.startswith("=")
     return path if every or "cap_setuid" in caps or "cap_setgid" in caps else None

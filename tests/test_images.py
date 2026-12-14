@@ -367,6 +367,7 @@ def test_privileged_files_reads_setuid_bits_and_setuid_caps_as_root(monkeypatch)
             "mode /usr/bin/sudo\n"
             "/usr/bin/newuidmap cap_setuid=ep\n"
             "/usr/bin/newgidmap cap_setgid=ep\n"
+            "/opt/newuidmap cap_setuid=ep\n"
             "/usr/bin/ping cap_net_raw=ep\n"
             "/opt/tool cap_net_admin,cap_setgid=ep\n"
             "/opt/my tool = cap_setuid+ep\n"
@@ -375,7 +376,7 @@ def test_privileged_files_reads_setuid_bits_and_setuid_caps_as_root(monkeypatch)
 
     monkeypatch.setattr(images.docker, "run", run)
     assert images.privileged_files("img") == (
-        "/usr/bin/sudo", "/opt/tool", "/opt/my tool", "/opt/all",
+        "/usr/bin/sudo", "/opt/newuidmap", "/opt/tool", "/opt/my tool", "/opt/all",
     )  # fmt: skip
     assert calls == [
         ["docker", "run", "--rm", "--network", "none", "-u", "0", "--entrypoint", "sh",

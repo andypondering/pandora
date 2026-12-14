@@ -28,8 +28,8 @@ else
 fi
 
 find / -xdev -type f -perm /6000 -exec chmod ug-s {} +
-setcap cap_setuid=ep "$(command -v newuidmap)"
-setcap cap_setgid=ep "$(command -v newgidmap)"
+setcap cap_setuid=ep /usr/bin/newuidmap  # images.ID_MAPPERS: the only paths up accepts
+setcap cap_setgid=ep /usr/bin/newgidmap
 
 # the -uid image keeps the name agent, so the ranges hold after its UID change
 for f in /etc/subuid /etc/subgid; do
