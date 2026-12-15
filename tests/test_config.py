@@ -11,6 +11,7 @@ from pandora import HOST_GIT, Error, config
 from pandora.config import (
     LOCAL_FILE,
     PROJECT_FILE,
+    Port,
     AgentSettings,
     Config,
     RepoEntry,
@@ -946,3 +947,47 @@ def test_session_end_limits_and_their_defaults(tmp_path):
     assert (Config().push_fetch_timeout(), Config().stop_grace_period()) == (10, 2)
     merged = merge([c, Config(session_stop_grace_period=1)])  # the last file wins
     assert (merged.push_fetch_timeout(), merged.stop_grace_period()) == (30, 1)
+
+
+@pytest.mark.parametrize(
+    "entry, want",
+    [
+        ("3000", Port("127.0.0.1", 3000, 3000)),  # loopback unless an address is given
+        ("8080:80", Port("127.0.0.1", 8080, 80)),
+        ("0.0.0.0:5173:5173", Port("0.0.0.0", 5173, 5173)),
+        ("[::1]:3000:3001", Port("::1", 3000, 3001)),
+        ("3000/tcp", Port("127.0.0.1", 3000, 3000)),  # Docker's protocol suffix
+    ],
+)
+def test_ports_entries(tmp_path, entry, want):
+    assert load_text(tmp_path, f'ports = ["{entry}"]').ports == (want,)
+
+
+@pytest.mark.parametrize(
+    "entry, message",
+    [
+        ("3000/udp", "TCP only"),
+        ("3000-3005", "not"),
+        ("0", "1-65535"),
+        ("70000", "1-65535"),
+        ("8080:0", "1-65535"),
+        ("localhost:3000:3000", "an IP address"),
+        ("::1:3000:3000", "not"),  # IPv6 needs brackets
+        ("[127.0.0.1]:3000:3000", "not"),
+        ("1:2:3:4", "not"),
+        ("", "not"),
+    ],
+)
+def test_ports_bad_entries(tmp_path, entry, message):
+    with pytest.raises(Error, match=f"ports entry {re.escape(repr(entry))}.*{message}"):
+        load_text(tmp_path, f'ports = ["{entry}"]')
+
+
+def test_merge_ports_appended_a_host_port_last_wins():
+    user = Config(ports=(Port("127.0.0.1", 3000, 3000), Port("127.0.0.1", 8080, 80)))
+    local = Config(ports=(Port("127.0.0.1", 3000, 4000), Port("::1", 3000, 3000)))
+    assert merge([user, local]).ports == (
+        Port("127.0.0.1", 3000, 4000),
+        Port("127.0.0.1", 8080, 80),
+        Port("::1", 3000, 3000),
+    )

@@ -9,6 +9,8 @@ home.
 `repos` entries are "HOST_PATH[:DEST]": another git repo, cloned at /workspaces/DEST.
 An agent's own `mounts`, `symlinks` and `firewall.allowlist` (`claude.mounts`) join the
 top-level ones when it is installed.
+`ports` entries are Docker's `-p` "[IP:]HOST:CONTAINER" or "PORT", TCP only; without an
+IP the host side binds 127.0.0.1.
 """
 
 import csv
@@ -23,7 +25,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, NamedTuple, TypeVar
 
 from pandora import HOST_GIT, Error, agents, firewall
 from pandora.project import RepoEntry, state_home
@@ -51,7 +53,16 @@ _TABLES = {
         "stop_grace_period",
     },
 }
-_PLAIN = {"dest", "mounts", "symlinks", "repos", "env", "env_file", "nested_containers"}
+_PLAIN = {
+    "dest",
+    "mounts",
+    "symlinks",
+    "repos",
+    "env",
+    "env_file",
+    "nested_containers",
+    "ports",
+}
 _AGENT_KEYS = {"skip_permissions", "args", "mounts", "symlinks", "firewall"}
 _AGENT_FIREWALL = {"allowlist"}
 
@@ -79,6 +90,14 @@ PUSH_FETCH_TIMEOUT, STOP_GRACE_PERIOD = 10, 2
 AGENT_HOME = "/home/agent"
 
 
+class Port(NamedTuple):
+    """A `ports` entry: the host's address and port, forwarded to the agent's port."""
+
+    address: str
+    host: int
+    container: int
+
+
 @dataclass(frozen=True)
 class AgentSettings:
     skip_permissions: bool | None = None  # None: not set in this file, which means true
@@ -103,6 +122,7 @@ class Config:
     dest: str | None = None  # the primary's clone under /workspaces; None: its dir name
     env: tuple[str, ...] = ()  # `docker -e` values: KEY=VAL, or KEY for the host's
     env_file: tuple[Path, ...] = ()
+    ports: tuple[Port, ...] = ()
     agents_settings: Mapping[str, AgentSettings] = field(default_factory=dict)
     git_name: str | None = None
     git_email: str | None = None
@@ -256,6 +276,7 @@ def merge(configs: Iterable[Config]) -> Config:
         dest=_last(c.dest for c in files),
         env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
         env_file=tuple(f for c in files for f in c.env_file),
+        ports=_merge_ports(p for c in files for p in c.ports),
         agents_settings={
             a: _merge_agent(
                 [c.agents_settings[a] for c in files if a in c.agents_settings]
@@ -285,6 +306,14 @@ def _merge_agent(tables: list[AgentSettings]) -> AgentSettings:
         symlinks=tuple(x for t in tables for x in t.symlinks),
         allowlist=tuple(dict.fromkeys(x for t in tables for x in t.allowlist)),
     )
+
+
+def _merge_ports(ports: Iterable[Port]) -> tuple[Port, ...]:
+    """In order; a later entry for the same host address and port replaces the earlier."""
+    merged: dict[tuple[str, int], Port] = {}
+    for p in ports:
+        merged[p.address, p.host] = p
+    return tuple(merged.values())
 
 
 def _last(values: Iterable[T | None]) -> T | None:
@@ -364,6 +393,7 @@ def _parse(
             path(f, f"env_file {f!r}")
             for f in _str_list(data.get("env_file", []), "env_file")
         ),
+        ports=tuple(_port(e) for e in _str_list(data.get("ports", []), "ports")),
         git_name=git.get("name"),
         git_email=git.get("email"),
         log_max_size=_max_size(log.get("max_size")),
@@ -546,6 +576,36 @@ def _firewall_range(value: str, key: str) -> str:
     if net.prefixlen == net.max_prefixlen:
         return str(net.network_address)
     return str(net)
+
+
+def _port(entry: str) -> Port:
+    """A `ports` entry: Docker's `-p` syntax, TCP only, no ranges; bare: 127.0.0.1."""
+    spec, _, proto = entry.partition("/")
+    if proto not in ("", "tcp"):
+        raise Error(f"ports entry {entry!r}: TCP only")
+    m = _PORT.fullmatch(spec)
+    if not m:
+        raise Error(f"ports entry {entry!r} is not [IP:]HOST:CONTAINER or PORT")
+    address = m["v6"] or m["v4"] or LOOPBACK
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        raise Error(f"ports entry {entry!r}: the host side takes an IP address") from None
+    if bool(m["v6"]) != (ip.version == 6):  # brackets for IPv6 only
+        raise Error(f"ports entry {entry!r} is not [IP:]HOST:CONTAINER or PORT")
+    host = int(m["host"])
+    container = int(m["container"] or host)
+    for port in (host, container):
+        if not 1 <= port <= 65535:
+            raise Error(f"ports entry {entry!r}: port {port} is not 1-65535")
+    return Port(str(ip), host, container)
+
+
+LOOPBACK = "127.0.0.1"  # a `ports` entry's host address unless it names one
+# [IPv6]:HOST:CONTAINER, IP:HOST:CONTAINER, HOST:CONTAINER, PORT; the IP checked after
+_PORT = re.compile(
+    r"(?:\[(?P<v6>[^\]]+)\]:|(?P<v4>[^:\[\]]+):(?=\d+:))?(?P<host>\d+)(?::(?P<container>\d+))?"
+)
 
 
 def _env_entry(entry: str) -> str:

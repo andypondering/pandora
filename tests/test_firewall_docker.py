@@ -4,12 +4,14 @@ Docker tests are slow: `uv run pytest -m docker` to run these.
 """
 
 import json
+import socket
 import subprocess
 import time
 
 import pytest
 
-from pandora import docker, firewall, images
+from pandora import docker, firewall, forward, images
+from pandora.config import Port
 from pandora.project import Project, project_key
 
 pytestmark = pytest.mark.docker
@@ -582,3 +584,26 @@ def test_reload_refuses_a_bad_config_and_keeps_the_running_one(fw):
 def test_a_relay_death_after_a_reload_still_stops_the_firewall(fw, fw_image):
     reload(fw, fw_image, ["github.com"])
     test_log_reader_or_resolver_death_stops_the_firewall(fw, "haproxy")
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "::1"])
+def test_ports_reach_the_agents_loopback_server(fw, address):
+    """A server on the agent's loopback only (a dev server's default) answers through
+    `ports`; the ruleset's input chain stays loopback and replies only."""
+    sh("docker", "exec", "-d", fw.container,
+       "sh", "-c", f"echo hi | nc -N -l {address} 8000")  # fmt: skip
+    time.sleep(0.5)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        host_port = s.getsockname()[1]
+    lines: list[str] = []
+    with forward.forwarding(
+        fw.firewall, [Port("127.0.0.1", host_port, 8000)], log=lines.append
+    ):
+        end = time.monotonic() + 5
+        while not lines and time.monotonic() < end:
+            time.sleep(0.05)
+        with socket.create_connection(("127.0.0.1", host_port), timeout=10) as c:
+            c.shutdown(socket.SHUT_WR)
+            got = b"".join(iter(lambda: c.recv(4096), b""))
+    assert got == b"hi\n", lines

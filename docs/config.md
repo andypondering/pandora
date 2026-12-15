@@ -28,6 +28,7 @@ and lists from every file are combined ([Merging](#merging)):
 | `env` | string[] | `[]` | appended; a name's last value wins |
 | `env_file` | path[] | `[]` | appended |
 | `nested_containers` | bool | `false` | last file wins |
+| `ports` | string[] | `[]` | appended; a host address and port's last entry wins |
 | `images.build` | bool | `false` | last file wins |
 | `git.name` | string | host git's `user.name` | last file wins |
 | `git.email` | string | host git's `user.email` | last file wins |
@@ -297,6 +298,23 @@ done
 
 A `:` inside a path is not supported. You may skip `symlinks` for custom behaviour.
 
+### `ports`
+
+`string[]`, default `[]`; appended across files, a host address and port's last entry wins.
+
+Ports of the agent's container to open on your host while a session (`pandora AGENT`,
+`pandora exec`) runs, in Docker's `-p` syntax, TCP only: `PORT`, `HOST:CONTAINER`,
+`IP:HOST:CONTAINER` (`[::1]:HOST:CONTAINER` for IPv6). Without an IP, the host side listens
+on `127.0.0.1`, not on every address as Docker's `-p` does.
+
+```toml
+ports = ["5173", "8080:80"]
+```
+
+Off by default, and a loosening: the page you open runs the agent's code in your browser,
+outside the firewall. Read [dev-server.md](dev-server.md) before listing one, and check a
+project file's `ports` as you would its code.
+
 ### `repos`
 
 `string[]`, default `[]`; appended across files.
@@ -486,7 +504,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | `dest` | `up` refuses until `pandora repair` moves the clone ([cli.md](cli.md#moving-or-renaming-the-repo)) |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
-| `skip_permissions`, `args`, `session.*` | the next agent run |
+| `skip_permissions`, `args`, `session.*`, `ports` | the next agent run (`pandora AGENT`, `pandora exec`) |
 | `images.build` | the next `up` or `build` that finds this release's base or firewall image missing |
 | `log.*` | the next line written to the activity log; a new `log.dir` starts a new log, the old one stays where it was; the firewall's live log at its next create |
 

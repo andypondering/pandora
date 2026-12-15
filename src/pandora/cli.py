@@ -27,6 +27,7 @@ from pandora import (
     containers,
     docker,
     firewall,
+    forward,
     images,
     move,
     passthrough,
@@ -432,7 +433,14 @@ def _session(
             stop_grace_period=cfg.stop_grace_period(),
             say=_say,
         ):
-            code = docker.run_child(argv)
+            with forward.forwarding(
+                p.firewall,
+                cfg.ports,
+                log=lambda message: activity.write(p, "forward", message),
+                max_connections=cfg.max_connections(),
+                stop_grace_period=cfg.stop_grace_period(),
+            ):
+                code = docker.run_child(argv)
     except Error as e:
         activity.write(p, source, f"session failed: {e}")
         raise
@@ -616,8 +624,16 @@ def config_text(
         *_listed("env", (e + _from(layers, e, lambda c: c.env) for e in cfg.env)),
         *_listed("env_file", (f"{f}" + _from(layers, f, lambda c: c.env_file)
                               for f in cfg.env_file)),
+        *_listed("ports (host -> the agent's port)",
+                 (_port_text(pt) + _from(layers, pt, lambda c: c.ports)
+                  for pt in cfg.ports)),
     ]  # fmt: skip
     return "\n".join(lines)
+
+
+def _port_text(port: config.Port) -> str:
+    host = f"[{port.address}]" if ":" in port.address else port.address
+    return f"{host}:{port.host} -> {port.container}"
 
 
 def _set_in(layers: Layers, get: Callable[[config.Config], object]) -> str:

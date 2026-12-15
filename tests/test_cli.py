@@ -18,6 +18,7 @@ from pandora import (
     config,
     containers,
     docker,
+    forward,
     images,
     move,
     passthrough,
@@ -269,10 +270,14 @@ AGENT = Agent(
 
 class AgentRun(list):
     """The docker argvs the agent command ran as its child; exit_code is the child's;
-    limits: the session's."""
+    limits: the session's; forwarded: each forwarding's (firewall, ports, keyword names)."""
 
     exit_code = 0
     limits: dict = {}
+
+    def __init__(self):
+        super().__init__()
+        self.forwarded: list[tuple] = []
 
 
 @pytest.fixture
@@ -301,12 +306,18 @@ def agent_run(calls, monkeypatch) -> AgentRun:
         finally:
             calls.append(("served", p))
 
+    @contextlib.contextmanager
+    def forwarding(firewall, ports, **kwargs):
+        run.forwarded.append((firewall, tuple(ports), sorted(kwargs)))
+        yield
+
     def run_child(argv):
         calls.append(("child",))
         run.append(argv)
         return run.exit_code
 
     monkeypatch.setattr(session, "serving", serving)
+    monkeypatch.setattr(forward, "forwarding", forwarding)
     monkeypatch.setattr(docker, "run_child", run_child)
     return run
 
@@ -324,6 +335,17 @@ def test_agent_command_serves_with_the_configs_session_limits(agent_run, monkeyp
         "request_timeout": 3, "max_connections": 32,
         "push_fetch_timeout": 10, "stop_grace_period": 2,
     }  # fmt: skip
+
+
+def test_agent_command_forwards_the_configs_ports(agent_run, monkeypatch):
+    monkeypatch.setattr("sys.stdin", Tty("y\n"))
+    ports = (config.Port("127.0.0.1", 3000, 3000),)
+    cfg = config.Config(ports=ports, session_max_connections=4)
+    monkeypatch.setattr(config, "load", lambda main_worktree, env: cfg)
+    assert main(["fake"]) == 0
+    assert agent_run.forwarded == [
+        (PROJECT.firewall, ports, ["log", "max_connections", "stop_grace_period"])
+    ]
 
 
 def test_agent_command_passes_every_word_after_the_name(agent_run, calls, monkeypatch):
@@ -522,7 +544,7 @@ def test_config_text():
     )
     local = config.Config(
         git_name="Me", log_max_file=3, session_max_connections=4,
-        session_stop_grace_period=5,
+        session_stop_grace_period=5, ports=(config.Port("::1", 8080, 80),),
     )  # fmt: skip
     layers: list[tuple[config.Layer, Path, config.Config]] = [
         ("user", Path("/u/config.toml"), user),
@@ -568,6 +590,8 @@ def test_config_text():
     i = lines.index("env:")
     assert lines[i + 1 : i + 3] == ["  A=1 (user)", "  HOST (user)"]
     assert "env_file: -" in lines
+    i = lines.index("ports (host -> the agent's port):")
+    assert lines[i + 1] == "  [::1]:8080 -> 80 (local)"
     i = lines.index("mounts (config's, installed agents'):")
     assert lines[i + 1 : i + 3] == [
         "  type=bind,src=/a,dst=/a (user)",
