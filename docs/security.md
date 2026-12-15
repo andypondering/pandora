@@ -88,7 +88,8 @@ worktree's `.pandora/` as-is at every `up`. A change to it can:
 - **`config.toml`**: add domains to the allowlist, giving the agent new places to send data;
   mount your host files, pass your host env values or env files into the container, giving
   it your secrets; list other repos in `repos`, handing the agent their whole history;
-  change the agent's args and permissions.
+  change the agent's args and permissions; list `ports`, taking host ports for every
+  teammate's sessions ([dev-server.md](dev-server.md)).
 
 Changes arrive by:
 
@@ -125,6 +126,7 @@ credentials in its env and mounts. Your choices that weaken the sandbox, and are
 | a private address or range in the allowlist, or a domain in `firewall.private_dns` | the agent reaches that host on your LAN, your Docker host or a cloud VM's metadata service |
 | a read-write mount | the agent writes that host path, as your user |
 | `nested_containers = true` | user namespaces and a wider seccomp profile: the agent reaches more of the host's kernel ([docker-in-docker.md](docker-in-docker.md#containers-inside-the-agent-container)) |
+| a port in `ports`, opened in your browser | the agent's page runs in your browser, unreviewed: it sends anything anywhere, past the firewall, and reaches your other local services and `localhost` cookies; bound beyond `127.0.0.1`, anyone who reaches your host connects to it ([dev-server.md](dev-server.md#what-opening-the-agents-server-hands-over)) |
 | a mount of the Docker socket | root on the Docker host: the sandbox is gone ([docker-in-docker.md](docker-in-docker.md#the-hosts-docker-socket)) |
 | a token in `env` or `env_file` | the agent can do whatever the token allows, from anywhere its firewall allows ([git.md](git.md#signing-and-pushing)) |
 | a signing key, or your SSH agent's or gpg-agent's socket, in a mount | the agent signs anything as that key; through your SSH agent, it also logs in as you to any SSH server its firewall allows ([git.md](git.md#signing-and-pushing)) |

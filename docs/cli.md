@@ -62,8 +62,10 @@ it ([Output and errors](#output-and-errors)).
 
 While the agent runs, Pandora stays in the foreground as its parent and serves the agent's
 `origin`: the agent can `git fetch`, `git pull` and `git push` as in any clone
-([git.md](git.md)). Pandora forwards `SIGINT`, `SIGTERM` and `SIGHUP` to the agent's
-`docker exec`; on a terminal, ^C goes to the agent as a keystroke.
+([git.md](git.md)). With [`ports`](config.md#ports) set, it also opens those ports of the
+agent's container on your host ([dev-server.md](dev-server.md)). Pandora forwards `SIGINT`,
+`SIGTERM` and `SIGHUP` to the agent's `docker exec`; on a terminal, ^C goes to the agent as
+a keystroke.
 
 Applying a config change is `up`'s job: the agent command never recreates a container. An
 agent not installed in the project image is refused.
@@ -316,7 +318,8 @@ running), and three additions, so that `pandora AGENT` is only a shortcut for it
   options, so Docker keeps yours. For a root shell, see
   [dev-env.md](dev-env.md#system-packages-and-root);
 - Pandora stays in the foreground and serves the clone's `origin` while the command runs,
-  as for an agent: `git pull` in a `pandora exec bash` shell works ([git.md](git.md)).
+  as for an agent: `git pull` in a `pandora exec bash` shell works ([git.md](git.md)), and
+  opens `ports` ([dev-server.md](dev-server.md)).
   It forwards `SIGINT`, `SIGTERM` and `SIGHUP` to the `docker exec`;
 - when COMMAND is an installed agent's command, the agent's skip-permissions flag and
   `args` from your config go before your ARGS, as with `pandora AGENT`. An agent not

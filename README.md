@@ -219,6 +219,11 @@ env = ["OPENAI_API_KEY"]   # your shell's value
 mounts = ["type=bind,src=~/.config/myproject,dst=/opt/config,readonly"]
 ```
 
+**See the agent's work running.** Run its branch in your own dev server
+(`git fetch pandora`, then check it out); the agent tests its own copy in its container.
+Opening the agent's server on your host is a loosening, off by default (`ports`): read
+[dev-server.md](https://github.com/andypondering/pandora/blob/main/docs/dev-server.md) first.
+
 **Copy files in or out.**
 
 ```sh
@@ -274,6 +279,8 @@ domain: give it dev-only, scoped credentials. And know what these choices give a
 - a **Docker socket mount** is root on the Docker host, and containers started through it
   bypass the firewall; running the app on your Docker keeps the sandbox
   ([docker-in-docker.md](https://github.com/andypondering/pandora/blob/main/docs/docker-in-docker.md));
+- a port in **`ports`**, opened in your browser, runs the agent's page there unreviewed,
+  past the firewall ([dev-server.md](https://github.com/andypondering/pandora/blob/main/docs/dev-server.md));
 - **`protocol.pandora.allow always`**, set globally, lets any repo's `.gitmodules` reach your
   Pandora clones: set it per repo ([git.md](https://github.com/andypondering/pandora/blob/main/docs/git.md#submodules)).
 

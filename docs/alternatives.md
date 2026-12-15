@@ -105,6 +105,22 @@ lists the others, each cloned under `/workspaces`. Table and placement:
 Pandora passes Docker's own `--mount`, `-e` and `--env-file` through, and `pandora cp` for
 one-off files ([dev-env.md](dev-env.md)).
 
+## Ports: seeing the agent's running app
+
+| Tool | How you reach the agent's server | Default |
+|---|---|---|
+| Pandora | `ports`, forwarded through the firewall to loopback, during a session | off; `127.0.0.1` |
+| sbx | `-p`, `sbx ports publish` | off; `127.0.0.1` |
+| Dev containers | `appPort` (published), `forwardPorts` (VS Code's tunnel), VS Code auto-forward | auto-forward on |
+| container-use | ports the agent asks for, through a Dagger tunnel | every host address |
+| Cursor cloud agents | every listening port, to your `localhost` | on |
+| Copilot cloud sandbox | a forwarded port, at a private URL behind GitHub sign-in | off |
+| Claude Desktop | previews in its own pane, own cookies | SSH forwarding off |
+| Codex cloud, Claude Code on the web, Jules | none: the work comes back as a branch | n/a |
+
+What opening the agent's server hands over, and the alternative of running its branch
+yourself: [dev-server.md](dev-server.md).
+
 ## Not yet researched
 
 Known only by name, or not yet researched:

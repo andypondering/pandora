@@ -102,7 +102,7 @@ agent container     pandora-<key>      --network container:<firewall>, --cap-dro
 ```
 
 - The firewall runs on Docker's default bridge, from Pandora's own image (`ghcr.io/andypondering/pandora-fw:0.2.0`,
-  Debian with `nftables`, `tcpdump`, `dnsmasq` and `haproxy`), with `NET_ADMIN` and
+  Debian with `nftables`, `tcpdump`, `dnsmasq`, `haproxy` and `socat`), with `NET_ADMIN` and
   `NET_BIND_SERVICE` (dnsmasq listens on port 53). Nothing in it comes from your project.
 - The agent container joins with `--network container:<firewall>`, `--cap-drop ALL` and
   `--security-opt no-new-privileges`. With no `NET_ADMIN` it cannot change a rule; with no
@@ -136,7 +136,8 @@ Pandora builds one `table inet pandora` (IPv4 and IPv6 together):
   - accept dnsmasq's answers (`resolved_v4`, `resolved_v6`), on any port;
   - log, then reject everything else (`admin-prohibited`, so the agent's tools fail fast
     instead of timing out).
-- **input**, policy drop: loopback and replies only.
+- **input**, policy drop: loopback and replies only. `ports` forwarding arrives on
+  loopback, through `docker exec` ([dev-server.md](dev-server.md#how-forwarding-works)).
 - **forward**, policy drop, no rules: nothing in the namespace routes.
 - **nat_output**, with the hostname check only: the agent's TCP to dnsmasq's answers on
   port 443 goes to the relay at `127.0.0.1:15443`, on port 80 to `127.0.0.1:15080`
