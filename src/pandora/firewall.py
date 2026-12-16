@@ -154,8 +154,8 @@ def dnsmasq_conf(
     domains: Iterable[str], carved: Iterable[str] = (), private: Iterable[str] = ()
 ) -> str:
     """dnsmasq's config: add the domains' (and subdomains') answers to the allowed sets. Their
-    upstream servers come from SERVERS; any other name, and each carved name, gets none. An
-    answer with a private address is dropped whole, unless its domain is under private."""
+    upstream servers come from SERVERS; any other name, and each carved name, gets NXDOMAIN.
+    An answer with a private address is dropped whole, unless its domain is under private."""
     sets = f"4#inet#{TABLE}#resolved_v4,6#inet#{TABLE}#resolved_v6"
     lines = [
         "# Pandora's firewall: the agent's resolver; pandora-firewall runs it",
@@ -175,6 +175,10 @@ def dnsmasq_conf(
         # private, loopback, link-local, CG-NAT and test-net answers: dropped (and logged)
         # before they reach the sets, so a domain's DNS can't open the LAN or the host
         "stop-dns-rebind",
+        # any other name: NXDOMAIN, which log-queries logs (no server would give REFUSED,
+        # never logged); the entrypoint's dns-log keeps only those of the per-query lines
+        "local=/#/",
+        "log-queries",
     ]
     for domain in domains:
         _check_domain(domain)  # the config's syntax uses / and #

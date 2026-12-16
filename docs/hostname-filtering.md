@@ -124,9 +124,11 @@ Each of these was hit on a real host:
 - **The relay can't drop privileges** without `CAP_SETUID`/`CAP_SETGID`, which the
   firewall container doesn't hold. HAProxy runs as root there, as dnsmasq does; the
   redirect skips uid 0's own traffic, and the agent never runs as root.
-- **dnsmasq's catch-all didn't block.** `address=/#/` without an address left other names
-  going to the upstream servers. Pandora runs dnsmasq with `no-resolv` and writes one
-  upstream line per allowed domain, so other names have no server and get REFUSED.
+- **dnsmasq's catch-all didn't block** while dnsmasq had default upstream servers:
+  `address=/#/` without an address left other names going to them. Pandora runs dnsmasq
+  with `no-resolv` and writes one upstream line per allowed domain, so other names have no
+  server; its `local=/#/` then answers them NXDOMAIN, which dnsmasq logs (a name without a
+  server gets REFUSED, never logged).
 - **Docker rewrites `/etc/resolv.conf` at every container start**, despite its "will not
   change" header. The firewall saves the upstream nameservers and points the file at
   dnsmasq on every start, not only the first. A container joined with `--network

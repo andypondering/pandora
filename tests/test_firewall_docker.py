@@ -146,6 +146,20 @@ def test_dns_answers_no_denied_subdomain_of_an_allowed_domain(fw):
     assert lookup(fw.container, "www.github.com").stdout.strip()
 
 
+def test_blocked_lookups_are_logged_with_the_name(fw):
+    lookup(fw.container, "github.com")
+    lookup(fw.container, "example.com")  # not allowlisted
+    lookup(fw.container, "docs.github.com")  # carved out of github.com
+    want = ["pandora dns: blocked example.com", "pandora dns: blocked docs.github.com"]
+    for _ in range(50):  # dnsmasq's stderr reaches docker logs a moment later
+        log = docker.output(fw.firewall)
+        if all(w in log for w in want):
+            break
+        time.sleep(0.1)
+    assert all(log.count(w + " (") == 1 for w in want), log  # a lookup's queries: one line
+    assert "blocked github.com" not in log and "query[" not in log, log
+
+
 def test_agent_resolves_only_through_the_firewall(fw):
     upstream = sh("docker", "exec", fw.firewall, "cat", firewall.UPSTREAM).stdout
     for server in firewall.nameservers(upstream):

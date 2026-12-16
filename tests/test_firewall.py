@@ -3,6 +3,8 @@ text, checks of what it loaded."""
 
 import dataclasses
 import json
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -491,6 +493,10 @@ def test_dnsmasq_conf_forwards_and_adds_only_allowlisted_domains():
         "filter-rr=HTTPS,SVCB",
         # drop answers with private, loopback or link-local addresses
         "stop-dns-rebind",
+        # any other name: NXDOMAIN, which log-queries logs (a name without a server gets
+        # REFUSED, never logged); pandora-firewall dns-log keeps only those lines
+        "local=/#/",
+        "log-queries",
         "nftset=/github.com/4#inet#pandora#resolved_v4,6#inet#pandora#resolved_v6",
         "nftset=/pypi.org/4#inet#pandora#resolved_v4,6#inet#pandora#resolved_v6",
     ]
@@ -750,6 +756,62 @@ def test_entrypoint_loads_the_copied_ruleset_then_logs_its_log_group():
     assert firewall.RELAY_CONF in script and firewall.RELAY_V6_VAR in script
     for port in (firewall.RELAY_TLS_PORT, firewall.RELAY_HTTP_PORT):
         assert f"tcp {port} 0A" in script  # waits for the relay's listeners
+
+
+def dns_log(text: str) -> str:
+    """The entrypoint's dns-log mode on dnsmasq's text, run here (bash only)."""
+    script = images.data_dir() / "images" / "firewall" / "pandora-firewall"
+    r = subprocess.run(["bash", str(script), "dns-log"], input=text,
+                       capture_output=True, text=True, check=True)  # fmt: skip
+    return r.stdout
+
+
+_DNS_STAMP = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d "  # activity merges by it
+
+
+def test_dns_log_names_each_blocked_lookup_once_with_its_type():
+    out = dns_log(
+        "dnsmasq[7]: query[A] example.com from 127.0.0.1\n"
+        "dnsmasq[7]: config example.com is NXDOMAIN\n"
+        "dnsmasq[7]: query[AAAA] example.com from 127.0.0.1\n"
+        "dnsmasq[7]: config example.com is NXDOMAIN\n"
+        "dnsmasq[7]: query[PTR] 4.3.2.1.in-addr.arpa from 127.0.0.1\n"
+        "dnsmasq[7]: config 4.3.2.1.in-addr.arpa is NXDOMAIN\n"
+    )
+    lines = out.splitlines()
+    assert len(lines) == 2, out
+    assert re.fullmatch(_DNS_STAMP + r"pandora dns: blocked example\.com \(A\)", lines[0])
+    assert lines[1].endswith("pandora dns: blocked 4.3.2.1.in-addr.arpa (PTR)")
+
+
+def test_dns_log_drops_allowed_lookups_and_keeps_dnsmasqs_other_lines():
+    out = dns_log(
+        "dnsmasq[7]: started, version 2.91 cachesize 150\n"
+        "dnsmasq[7]: query[A] github.com from 127.0.0.1\n"
+        "dnsmasq[7]: forwarded github.com to 192.168.65.7\n"
+        "dnsmasq[7]: nftset add inet#pandora#resolved_v4 github.com 140.82.121.4\n"
+        "dnsmasq[7]: reply github.com is 140.82.121.4\n"
+        "dnsmasq[7]: cached github.com is 140.82.121.4\n"
+        "dnsmasq[7]: possible DNS-rebind attack detected: x.nip.io\n"
+    )
+    assert out == (
+        "dnsmasq[7]: started, version 2.91 cachesize 150\n"
+        "dnsmasq[7]: possible DNS-rebind attack detected: x.nip.io\n"
+    )
+
+
+def test_dns_log_names_a_blocked_name_again_after_another():
+    out = dns_log(
+        "dnsmasq[7]: query[A] a.example from 127.0.0.1\n"
+        "dnsmasq[7]: config a.example is NXDOMAIN\n"
+        "dnsmasq[7]: query[A] b.example from 127.0.0.1\n"
+        "dnsmasq[7]: config b.example is NXDOMAIN\n"
+        "dnsmasq[7]: query[A] a.example from 127.0.0.1\n"
+        "dnsmasq[7]: config a.example is NXDOMAIN\n"
+    )
+    assert [ln.split("blocked ")[1] for ln in out.splitlines()] == [
+        "a.example (A)", "b.example (A)", "a.example (A)",
+    ]  # fmt: skip
 
 
 class FakeDocker:

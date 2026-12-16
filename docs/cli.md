@@ -32,7 +32,7 @@ Global options, before the command:
 | `config` | prints the effective config |
 | `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
 | `firewall reload` (or `fw reload`) | applies the `firewall.*` settings to the running firewall; the agent keeps running |
-| `logs [-f] [-n N] [firewall\|pandora]` | the firewall's log (blocked packets, refused connections, reloads) and Pandora's activity log, merged; one of them by name |
+| `logs [-f] [-n N] [firewall\|pandora]` | the firewall's log (blocked lookups, packets and connections, reloads) and Pandora's activity log, merged; one of them by name |
 | `fw logs [-f] [-n N]` | `logs firewall` |
 | `exec [OPTIONS] COMMAND` | `docker exec` in the clone, while Pandora serves its `origin`; an agent's command gets the agent's flags |
 | `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |

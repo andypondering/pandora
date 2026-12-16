@@ -3,7 +3,8 @@
 # A stopped container's netns loses its rules, so a plain `docker start` must reload them:
 # refuse a netns that already has rules. Save the nameservers Docker wrote to resolv.conf
 # (firewall.py's UPSTREAM) and point it at dnsmasq: the agent's container reads this file too.
-# Start dnsmasq (its upstream per allowlisted domain in SERVERS), then the hostname relay
+# Start dnsmasq (its upstream per allowlisted domain in SERVERS; its log through dns-log),
+# then the hostname relay
 # (HAProxy, RELAY_CONF; its refusals go to the log), then load the ruleset (RULES)
 # with the upstream nameservers in its DNS sets and the Docker host's addresses (/etc/hosts)
 # in its host sets, in one transaction: the loaded table tells Pandora the firewall is
@@ -12,6 +13,7 @@
 # saves it to the host before it removes the firewall.
 # `pandora-firewall reload` (docker exec): the running entrypoint checks the *.new files
 # Pandora copied in, then applies them (see reload); the agent keeps the netns.
+# `pandora-firewall dns-log`: dnsmasq's log on stdin, a line per blocked name on stdout.
 # If dnsmasq, the relay or the log reader dies, the container stops: the agent loses its
 # network.
 set -euo pipefail
@@ -41,6 +43,29 @@ if [ "${1:-}" = reload ]; then
     sleep 0.1
   done
   fail "reload: no result in time"
+fi
+
+# dnsmasq's log (log-queries) less its per-query lines, but for a line per blocked name: a
+# name with no server= line gets local=/#/'s NXDOMAIN (a carved one its local='s); the
+# lookup's queries (A, AAAA) come in a row: the same name within 2s of its line is dropped
+if [ "${1:-}" = dns-log ]; then
+  p='^dnsmasq[^:]*: '
+  type='' qname='' last='' last_at=0
+  while IFS= read -r line; do
+    if [[ $line =~ ${p}query\[([^]]*)\]\ ([^ ]*)\ from ]]; then
+      type=${BASH_REMATCH[1]} qname=${BASH_REMATCH[2]}
+    elif [[ $line =~ ${p}config\ ([^ ]*)\ is\ NXDOMAIN$ ]]; then
+      name=${BASH_REMATCH[1]}
+      [ "$name" = "$qname" ] || type=''
+      if [ "$name" != "$last" ] || ((EPOCHSECONDS - last_at >= 2)); then
+        printf '%(%F %T)T pandora dns: blocked %s%s\n' -1 "$name" "${type:+ ($type)}"
+        last=$name last_at=$EPOCHSECONDS
+      fi
+    elif ! [[ $line =~ ${p}(forwarded|reply|cached|cached-stale|nftset\ add|validation|config)\  ]]; then
+      printf '%s\n' "$line"
+    fi
+  done
+  exit 0
 fi
 
 [ -f "$rules" ] || fail "no $rules"
@@ -120,7 +145,7 @@ await() { # NAME PID PROTO PORT STATE
 
 start_dnsmasq() {
   write_servers
-  dnsmasq --keep-in-foreground --conf-file="$conf" &
+  dnsmasq --keep-in-foreground --conf-file="$conf" 2> >(pandora-firewall dns-log >&2) &
   dnsmasq_pid=$!
   await dnsmasq "$dnsmasq_pid" udp 53 07
 }

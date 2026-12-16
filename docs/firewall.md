@@ -77,7 +77,10 @@ firewall stopped or gone. A firewall removed with `docker rm` instead loses what
 Each line is a rejected packet's destination address and port. Map an address back to a
 domain with `dig -x` or your tools' error output, then allowlist the domain. A domain that
 isn't allowlisted fails earlier, at its lookup: the agent's tools report that the name
-couldn't be resolved, and nothing reaches the log. A line starting `pandora relay:` is a
+couldn't be resolved, and the log gets a line `pandora dns: blocked example.com (A)`, the
+name and the record type asked for; allowlist that domain if the agent needs it. One line
+per lookup: its repeats within 2 seconds are left out. Reverse lookups (`dig -x`, tools
+naming a peer) show as `blocked 4.3.2.1.in-addr.arpa (PTR)`. A line starting `pandora relay:` is a
 connection the hostname relay refused (HAProxy's log line). It ends with the name the agent
 asked for, in braces: allowlist that domain if the agent needs it. Empty braces or `{-}`
 mean it sent none. A line `pandora-firewall: reloaded` marks a `pandora fw reload`.
@@ -213,8 +216,9 @@ only resolver (the agent's container reads the firewall's `/etc/resolv.conf`, wh
 - an answer holding a private, loopback, link-local or CG-NAT address is dropped whole
   (dnsmasq's `stop-dns-rebind`): the agent gets no address and none is allowed. Domains in
   [`firewall.private_dns`](config.md#firewallprivate_dns) are exempt;
-- any other name has no upstream nameserver in dnsmasq's config: dnsmasq answers REFUSED,
-  and no DNS query leaves with it.
+- any other name has no upstream nameserver in dnsmasq's config: dnsmasq answers NXDOMAIN
+  (`local=/#/`, as DNS blocklists do), the log gets a `pandora dns: blocked` line, and no
+  DNS query leaves with it.
 
 Added addresses stay for the firewall's lifetime. This is how Cilium's DNS-based policies,
 OpenWrt's dnsmasq `nftset` allowlists and Docker Sandboxes' resolver work.
