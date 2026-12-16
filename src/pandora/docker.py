@@ -124,6 +124,14 @@ def exec_in(
     return r.stdout
 
 
+def exec_shown(container: str, argv: list[str], *, workdir: str) -> int:
+    """Run argv as USER in workdir of the running container, its output on the terminal;
+    its exit code."""
+    sys.stdout.flush()
+    cmd = ["docker", "exec", "-u", USER, "-w", workdir, container, *argv]
+    return subprocess.run(cmd, check=False, stdin=subprocess.DEVNULL).returncode
+
+
 def read_file(container: str, path: str) -> str | None:
     """A file's text from the container, running or not; None when it has no such file."""
     r = subprocess.run(["docker", "cp", f"{container}:{path}", "-"], check=False,

@@ -29,6 +29,7 @@ and lists from every file are combined ([Merging](#merging)):
 | `env_file` | path[] | `[]` | appended |
 | `nested_containers` | bool | `false` | last file wins |
 | `ports` | string[] | `[]` | appended; a host address and port's last entry wins |
+| `post_start` | string[] | `[]` | appended |
 | `images.build` | bool | `false` | last file wins |
 | `git.name` | string | host git's `user.name` | last file wins |
 | `git.email` | string | host git's `user.email` | last file wins |
@@ -315,6 +316,30 @@ Off by default, and a loosening: the page you open runs the agent's code in your
 outside the firewall. Read [dev-server.md](dev-server.md) before listing one, and check a
 project file's `ports` as you would its code.
 
+### `post_start`
+
+`string[]`, default `[]`; appended across files.
+
+Shell lines to run in the agent container after each start Pandora makes: `up` creating
+or starting the agent, `start`, `restart`, and the agent command starting stopped
+containers. Not the firewall container's. They run in order, as compose's `post_start`
+hooks do: `bash -c` as user `agent`, in the primary clone, with the container's env, after
+the clones are seeded and the `symlinks` made. Their output shows as they run.
+
+```toml
+post_start = ["[ -d node_modules ] || npm ci", "uv sync"]
+```
+
+The first line that exits non-zero ends the rest and fails the command
+(`post_start failed (exit N): LINE`); the containers keep running. The agent command then
+doesn't start the agent: fix the line, or drop it from the file that sets it
+(`pandora config` names it).
+
+They don't run on a plain `docker start`, or when `up` finds the agent already running.
+Pandora doesn't track whether a line ran before: a line that is only needed once checks
+for itself ([dev-env.md](dev-env.md#lifecycle-commands)). A line that needs the network
+needs its registry's domains in the allowlist.
+
 ### `repos`
 
 `string[]`, default `[]`; appended across files.
@@ -493,13 +518,15 @@ other `firewall` key. agy uses `args` to pass your own `settings.json`:
 
 ## When a change takes effect
 
-Config is read at `up`. The agent command and `start` use the containers as they are.
+Config is read at `up`. The agent command and `start` use the containers as they are,
+reading only `post_start`.
 
 | Change | Applied by |
 |---|---|
 | allowlist (an agent's too), denylist, `firewall.check_hostnames`, `firewall.private_dns` | `fw reload`: the running firewall applies them, the agent keeps running; or `up`: asks to recreate the firewall and agent |
 | `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`), `nested_containers` | `up`: asks to recreate the agent |
 | `symlinks` (an agent's too) | `up` makes them, in the running container; no recreate |
+| `post_start` | the next start Pandora makes: `up --recreate` or `restart` to run it now |
 | `repos` | `up` clones a new entry; no recreate. A removed entry's clone stays until `down -v` |
 | `dest` | `up` refuses until `pandora repair` moves the clone ([cli.md](cli.md#moving-or-renaming-the-repo)) |
 | `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |

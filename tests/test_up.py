@@ -60,7 +60,9 @@ class Fake:
         self.installed = "agy\n"  # the agent container's /etc/pandora/agents
         self.allowlist = ["agy.example.com", "github.com"]  # the firewall should get
         self.check_hostnames: bool | None = None  # what the firewall got
-        for name in ("run", "remove", "inspect_container", "inspect_volume", "exec_in"):
+        self.hook_exits: dict[str, int] = {}  # post_start line -> its exit code
+        for name in ("run", "remove", "inspect_container", "inspect_volume", "exec_in",
+                     "exec_shown"):
             monkeypatch.setattr(docker, name, getattr(self, name))
         monkeypatch.setattr(
             docker, "image_id", lambda i: RUN_ID if i == RUN_IMAGE else FW_ID
@@ -159,6 +161,11 @@ class Fake:
             return ""
         self.log("exec " + " ".join(argv))
         return self.installed if argv[0] == "cat" else ""
+
+    def exec_shown(self, container, argv, *, workdir):
+        assert container == self.p.container and argv[:2] == ["bash", "-c"]
+        self.log(f"hook in {workdir}: {argv[2]}")
+        return self.hook_exits.get(argv[2], 0)
 
 
 def up(p, *, recreate=False, answer=True, cfg=CONFIG):
@@ -494,6 +501,39 @@ def run_link_script(*args: str) -> subprocess.CompletedProcess:
     )  # fmt: skip
 
 
+def test_up_runs_post_start_after_seeding_and_links_on_create(fake, p):
+    cfg = dataclasses.replace(HOOKS, symlinks=(("/mnt/t", "/home/agent/t"),))
+    fake.git = False
+    _, said = up(p, cfg=cfg)
+    seeded = fake.events.index("seed")
+    linked = next(i for i, e in enumerate(fake.events) if e.startswith("exec bash"))
+    assert seeded < linked < fake.events.index(f"hook in {workspace(p)}: uv sync")
+    assert fake.events[-1] == f"hook in {workspace(p)}: make dev"
+    assert said[-2:] == ["post_start: uv sync", "post_start: make dev"]
+
+
+def test_up_runs_post_start_when_it_starts_a_stopped_agent(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container, running=False)
+    up(p, cfg=HOOKS)
+    assert len(hooks(fake)) == 2
+
+
+def test_up_runs_no_post_start_on_a_running_agent(fake, p):
+    fake.has(p.firewall, changed=True)  # a recreated firewall alone still recreates the agent
+    fake.has(p.container)
+    up(p, cfg=HOOKS, answer=False)
+    assert hooks(fake) == []
+
+
+def test_post_start_stops_at_a_failing_line_and_keeps_the_containers(fake, p):
+    fake.hook_exits["uv sync"] = 3
+    with pytest.raises(Error, match=r"post_start failed \(exit 3\): uv sync"):
+        up(p, cfg=HOOKS)
+    assert hooks(fake) == [f"hook in {workspace(p)}: uv sync"]
+    assert not any(e.startswith("remove") for e in fake.events)
+
+
 def test_link_script_makes_parents_and_replaces_files_and_links(tmp_path):
     (tmp_path / "f").write_text("mine")
     (tmp_path / "d").mkdir()
@@ -647,6 +687,39 @@ def test_start_restarts_a_detached_agent(fake, p):
     fake.has(p.container, started="2026-12-09T10:00:00Z")
     lifecycle(containers.start, p)
     assert fake.events == [f"docker restart {p.container}"]
+
+
+HOOKS = Config(allowlist=("github.com",), post_start=("uv sync", "make dev"))
+
+
+def hooks(fake) -> list[str]:
+    return [e for e in fake.events if e.startswith("hook")]
+
+
+def test_start_runs_post_start_after_starting_the_agent(fake, p):
+    fake.has(p.firewall, running=False)
+    fake.has(p.container, running=False)
+    said: list[str] = []
+    containers.start(p, say=said.append, post_start=HOOKS.post_start)
+    assert fake.events[-2:] == [
+        f"hook in {workspace(p)}: uv sync", f"hook in {workspace(p)}: make dev"
+    ]
+    assert said[-2:] == ["post_start: uv sync", "post_start: make dev"]
+
+
+@pytest.mark.parametrize("fw_running", [True, False])
+def test_start_runs_post_start_after_restarting_the_agent(fake, p, fw_running):
+    fake.has(p.firewall, running=fw_running, started="2026-12-09T11:00:00Z")
+    fake.has(p.container, started="2026-12-09T10:00:00Z")
+    containers.start(p, say=lambda m: None, post_start=HOOKS.post_start)
+    assert len(hooks(fake)) == 2
+
+
+def test_start_runs_no_post_start_on_a_running_agent(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    containers.start(p, say=lambda m: None, post_start=HOOKS.post_start)
+    assert hooks(fake) == []
 
 
 def test_start_refuses_a_container_of_another_project(fake, p):

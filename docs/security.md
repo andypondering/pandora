@@ -89,7 +89,9 @@ worktree's `.pandora/` as-is at every `up`. A change to it can:
   mount your host files, pass your host env values or env files into the container, giving
   it your secrets; list other repos in `repos`, handing the agent their whole history;
   change the agent's args and permissions; list `ports`, taking host ports for every
-  teammate's sessions ([dev-server.md](dev-server.md)).
+  teammate's sessions ([dev-server.md](dev-server.md)); run commands in the agent container
+  at each start (`post_start`: behind the firewall, as user `agent`, as the agent itself
+  could).
 
 Changes arrive by:
 

@@ -109,12 +109,15 @@ def logged(monkeypatch) -> list[tuple[str, str]]:
     return writes
 
 
+STANDIN = config.Config(post_start=("make dev",))  # the loaded config
+
+
 @pytest.fixture
 def calls(monkeypatch, logged) -> list[tuple]:
     """Each up/down call with its arguments; the config is a stand-in."""
     recorded: list[tuple] = []
     monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
-    monkeypatch.setattr(config, "load", lambda main_worktree, env: "CONFIG")
+    monkeypatch.setattr(config, "load", lambda main_worktree, env: STANDIN)
 
     def up(p, cfg, *, recreate, ask, say):
         recorded.append(("up", p, cfg, recreate, ask("Recreate?")))
@@ -124,8 +127,8 @@ def calls(monkeypatch, logged) -> list[tuple]:
         recorded.append(("down", p, volumes, ask("Remove?")))
 
     def lifecycle(name):
-        def run(p, *, say):
-            recorded.append((name, p))
+        def run(p, *, say, **kw):
+            recorded.append((name, p, *kw.values()))
 
         monkeypatch.setattr(containers, name, run)
 
@@ -147,7 +150,7 @@ def no_tty(monkeypatch):
 
 def test_up_with_flags_and_progress_on_stderr_and_logged(calls, logged, no_tty, capsys):
     assert main(["up", "--recreate", "--force"]) == 0
-    assert calls == [("up", PROJECT, "CONFIG", True, True)]
+    assert calls == [("up", PROJECT, STANDIN, True, True)]
     out, err = capsys.readouterr()
     assert out == "" and "progress" in err
     assert logged == [("up", "progress")]
@@ -158,13 +161,13 @@ def test_up_with_flags_and_progress_on_stderr_and_logged(calls, logged, no_tty, 
 def test_up_flag_aliases(calls, no_tty, recreate, force):
     assert main(["up", recreate, force]) == 0
     assert main(["up", "--recreate"]) == 1  # the question, with no terminal
-    assert calls == [("up", PROJECT, "CONFIG", True, True)]
+    assert calls == [("up", PROJECT, STANDIN, True, True)]
 
 
 @pytest.mark.parametrize("detach", ["-d", "--detach"])
 def test_up_detach_is_accepted_and_changes_nothing(calls, no_tty, detach):
     assert main(["up", detach, "--force"]) == 0
-    assert calls == [("up", PROJECT, "CONFIG", False, True)]
+    assert calls == [("up", PROJECT, STANDIN, False, True)]
 
 
 @pytest.mark.parametrize("force", ["--force", "-f", "--yes", "-y"])
@@ -234,7 +237,7 @@ def test_unknown_arguments_are_argparse_errors(argv, capsys):
 @pytest.mark.parametrize("command", ["start", "stop"])
 def test_start_and_stop_ask_nothing(calls, no_tty, command):
     assert main([command]) == 0
-    assert calls == [(command, PROJECT)]
+    assert calls[0][:2] == (command, PROJECT)
 
 
 @pytest.mark.parametrize("command", ["start", "stop", "restart"])
@@ -247,7 +250,7 @@ def test_start_stop_restart_take_no_force(command, capsys):
 @pytest.mark.parametrize("group", ["firewall", "fw"])
 def test_firewall_reload(calls, no_tty, group):
     assert main([group, "reload"]) == 0
-    assert calls == [("reload_firewall", PROJECT, "CONFIG")]
+    assert calls == [("reload_firewall", PROJECT, STANDIN)]
 
 
 def test_firewall_without_a_subcommand_prints_its_help(capsys):
@@ -257,7 +260,7 @@ def test_firewall_without_a_subcommand_prints_its_help(capsys):
 
 def test_restart_is_stop_then_start(calls, no_tty):
     assert main(["restart"]) == 0
-    assert calls == [("stop", PROJECT), ("start", PROJECT)]
+    assert calls == [("stop", PROJECT), ("start", PROJECT, ("make dev",))]
 
 
 # the agent command

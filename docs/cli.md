@@ -126,7 +126,9 @@ lists them and asks first: they hold the clone's unfetched commits and the agent
 
 - `start` starts the firewall (checking its ruleset), then the agent. No build, no change
   check. Missing containers are refused: run `pandora up`. An agent that kept running while
-  its firewall was stopped has lost its network; `start` restarts it.
+  its firewall was stopped has lost its network; `start` restarts it. After starting the
+  agent, it runs `post_start` ([config.md](config.md#post_start)), as `up` and the agent
+  command do when they start it.
 - `stop` stops the agent, then the firewall. Missing or stopped containers are fine.
 - `restart` is `stop`, then `start`. Like compose's `restart`, it ignores config changes and
   keeps the addresses the firewall's resolver allowed: use `up` or `up --recreate`.

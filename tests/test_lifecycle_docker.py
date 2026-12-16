@@ -387,3 +387,28 @@ def test_the_firewalls_log_has_a_blocked_syn_and_outlives_the_firewall(project):
     down(p)
     saved = passthrough.firewall_lines(p, activity.log_dir(p), exists=False)
     assert any(".443: Flags [S]" in ln for ln in saved)
+
+
+# post_start: after each start Pandora makes, in the clone, as agent
+
+
+def test_post_start_runs_in_the_clone_after_each_start_pandora_makes(project):
+    p = project
+    line = 'echo "$(id -un) $PWD $(git rev-parse --is-inside-work-tree)" >> ~/started'
+    cfg = dataclasses.replace(CONFIG, post_start=(line,))
+    up(p, cfg=cfg)
+    started = ["docker", "exec", "-u", "agent", p.container, "sh", "-c", "cat ~/started"]
+    assert sh(*started) == f"agent {workspace(p)} true"
+    up(p, cfg=cfg)  # running: no start, no hook
+    containers.stop(p, **saying()[1])
+    containers.start(p, **saying()[1], post_start=cfg.post_start)
+    assert sh(*started).splitlines() == [f"agent {workspace(p)} true"] * 2
+
+
+def test_post_start_failure_fails_and_keeps_the_containers(project):
+    p = project
+    cfg = dataclasses.replace(CONFIG, post_start=("exit 7", "touch ~/never"))
+    with pytest.raises(Error, match=r"post_start failed \(exit 7\): exit 7"):
+        up(p, cfg=cfg)
+    assert running(p.firewall) and running(p.container)
+    assert sh("docker", "exec", p.container, "sh", "-c", "ls ~/never", check=False) == ""

@@ -62,6 +62,7 @@ _PLAIN = {
     "env_file",
     "nested_containers",
     "ports",
+    "post_start",
 }
 _AGENT_KEYS = {"skip_permissions", "args", "mounts", "symlinks", "firewall"}
 _AGENT_FIREWALL = {"allowlist"}
@@ -123,6 +124,7 @@ class Config:
     env: tuple[str, ...] = ()  # `docker -e` values: KEY=VAL, or KEY for the host's
     env_file: tuple[Path, ...] = ()
     ports: tuple[Port, ...] = ()
+    post_start: tuple[str, ...] = ()  # shell lines, after each start Pandora makes
     agents_settings: Mapping[str, AgentSettings] = field(default_factory=dict)
     git_name: str | None = None
     git_email: str | None = None
@@ -277,6 +279,7 @@ def merge(configs: Iterable[Config]) -> Config:
         env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
         env_file=tuple(f for c in files for f in c.env_file),
         ports=_merge_ports(p for c in files for p in c.ports),
+        post_start=tuple(line for c in files for line in c.post_start),
         agents_settings={
             a: _merge_agent(
                 [c.agents_settings[a] for c in files if a in c.agents_settings]
@@ -394,6 +397,7 @@ def _parse(
             for f in _str_list(data.get("env_file", []), "env_file")
         ),
         ports=tuple(_port(e) for e in _str_list(data.get("ports", []), "ports")),
+        post_start=tuple(_str_list(data.get("post_start", []), "post_start")),
         git_name=git.get("name"),
         git_email=git.get("email"),
         log_max_size=_max_size(log.get("max_size")),

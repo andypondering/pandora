@@ -361,7 +361,8 @@ def _relocate(old: project.Project, new: project.Project, source: str, *, force:
 
 def _start(args: argparse.Namespace) -> None:
     p = _locate(args)
-    containers.start(p, say=_logged_say(p, "start"))
+    cfg = config.load(p.config_root, os.environ)
+    containers.start(p, say=_logged_say(p, "start"), post_start=cfg.post_start)
 
 
 def _stop(args: argparse.Namespace) -> None:
@@ -624,6 +625,9 @@ def config_text(
         *_listed("env", (e + _from(layers, e, lambda c: c.env) for e in cfg.env)),
         *_listed("env_file", (f"{f}" + _from(layers, f, lambda c: c.env_file)
                               for f in cfg.env_file)),
+        *_listed("post_start (after each start Pandora makes)",
+                 (line + _from(layers, line, lambda c: c.post_start)
+                  for line in cfg.post_start)),
         *_listed("ports (host -> the agent's port)",
                  (_port_text(pt) + _from(layers, pt, lambda c: c.ports)
                   for pt in cfg.ports)),

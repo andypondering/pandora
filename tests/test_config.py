@@ -991,3 +991,17 @@ def test_merge_ports_appended_a_host_port_last_wins():
         Port("127.0.0.1", 8080, 80),
         Port("::1", 3000, 3000),
     )
+
+
+def test_post_start_lines(tmp_path):
+    cfg = load_text(tmp_path, 'post_start = ["uv sync", "[ -d node_modules ] || npm ci"]')
+    assert cfg.post_start == ("uv sync", "[ -d node_modules ] || npm ci")
+
+
+def test_post_start_refuses_a_non_list(tmp_path):
+    assert "post_start must be a list of strings" in refused(tmp_path, 'post_start = "x"')
+
+
+def test_merge_post_start_appended_in_file_order():
+    files = [Config(post_start=("a",)), Config(), Config(post_start=("b", "c"))]
+    assert merge(files).post_start == ("a", "b", "c")

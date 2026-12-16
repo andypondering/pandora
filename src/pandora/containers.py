@@ -361,6 +361,8 @@ def up(
     _act(project, specs, actions, volumes, fw, repos, say)
     symlinks = cfg.symlinks_for(a.name for a in installed)
     _make_links(project, symlinks, say)  # after _act: a failed one keeps the containers
+    if _starts_agent(actions):
+        _post_start(project, cfg.post_start, say)
 
 
 def reload_firewall(
@@ -620,12 +622,33 @@ def _seed_if_new(project: Project, repo: Repo, say: Callable[[str], None]) -> No
         raise
 
 
+def _starts_agent(actions: list[Action]) -> bool:
+    return any(which == "agent" and verb != "remove" for verb, which in actions)
+
+
+def _post_start(
+    project: Project, lines: tuple[str, ...], say: Callable[[str], None]
+) -> None:
+    """Run the post_start lines in the primary clone, in order, as compose runs its hooks:
+    the first failure ends them and fails the command; the containers stay."""
+    for line in lines:
+        say(f"post_start: {line}")
+        code = docker.exec_shown(
+            project.container, ["bash", "-c", line], workdir=clone.workspace(project)
+        )
+        if code:
+            raise Error(f"post_start failed (exit {code}): {line}")
+
+
 # start and stop: the containers as they are; stop keeps them
 
 
-def start(project: Project, *, say: Callable[[str], None]) -> None:
+def start(
+    project: Project, *, say: Callable[[str], None], post_start: tuple[str, ...] = ()
+) -> None:
     """Start the firewall, then the agent, as created: no build, no change check; a
-    running agent whose firewall had stopped is restarted."""
+    running agent whose firewall had stopped is restarted. post_start runs after the
+    agent's start."""
     fw, agent = _find_both(project, None, None)
     if "missing" in (fw.state, agent.state):
         raise Error("the containers are not created: run `pandora up`")
@@ -633,6 +656,8 @@ def start(project: Project, *, say: Callable[[str], None]) -> None:
     for verb, which in actions:
         say(f"{verb} {which}")
         _start(project, verb, which)
+    if _starts_agent(actions):
+        _post_start(project, post_start, say)
 
 
 def stop(project: Project, *, say: Callable[[str], None]) -> None:
@@ -655,7 +680,7 @@ def ensure_running(
     if "missing" in (fw.state, agent.state):
         up(project, cfg, recreate=False, ask=_unasked, say=say, check_changes=False)
     else:
-        start(project, say=say)
+        start(project, say=say, post_start=cfg.post_start)
 
 
 def _unasked(question: str) -> bool:
