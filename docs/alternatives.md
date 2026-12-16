@@ -91,6 +91,23 @@ lists the others, each cloned under `/workspaces`. Table and placement:
 - **Podman pods**: an infra container owns the shared network namespace, as Pandora's
   firewall does.
 
+### Lifecycle hooks
+
+| Tool | Hooks |
+|---|---|
+| docker compose | `post_start` and `pre_stop`: commands exec'd in the service container on the starts and stops compose makes; a failure fails the command |
+| Docker | none; images do first-run work in their `ENTRYPOINT` by checking state (postgres runs `/docker-entrypoint-initdb.d/` only when its data dir is empty) |
+| Dev containers | `onCreateCommand`, `updateContentCommand`, `postCreateCommand` on the first create; `postStartCommand` each start; `postAttachCommand` each attach; `initializeCommand` on the host |
+| Gitpod | `before` each start, `init` on a fresh clone only, `command` |
+| Coder | scripts on start, on stop, or on a cron schedule |
+| container-use | `install_commands` after the source is copied in |
+| Cloud agents | a setup script per environment; Codex adds a maintenance script for a resumed container |
+
+Most dev containers' create hooks run the repo's own setup script (`bin/setup`,
+`script/setup`). Pandora's clone outlives the container, so it takes compose's
+`post_start` alone and leaves first-run checks to that script
+([dev-env.md](dev-env.md#lifecycle-commands)).
+
 ### Secrets and ignored files
 
 | Tool | How env values and ignored files get in |

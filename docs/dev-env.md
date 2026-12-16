@@ -118,6 +118,39 @@ Tools that install per user need no root: `pip install --user`, `uv tool install
 `npm install -g --prefix ~/.local`, `cargo install`, `go install`, etc.
 They still need their registry's domains in the allowlist.
 
+## Lifecycle commands
+
+Each point in a project's life has a hook in the layer that owns it. Pandora adds one key,
+`post_start`, and passes the rest to Docker, git and the agents:
+
+| When | Where | How |
+|---|---|---|
+| image build | `.pandora/Dockerfile` | `RUN` steps ([images.md](images.md)) |
+| each container start, before anything else | the image's `ENTRYPOINT` | a script ending in `exec "$@"`; Pandora keeps the image's entrypoint and only sets the command (`sleep infinity`). It runs as `agent`, before the first clone is seeded, and Pandora doesn't wait for it |
+| after each start Pandora makes | `post_start` | shell lines in the clone ([config.md](config.md#post_start)) |
+| each agent session | the agent's own hooks | e.g. Claude Code's `SessionStart` hooks, in the agent settings you link in ([agents.md](agents.md)) |
+| the agent's pushes reach your repo | the activity log | `pandora logs -f` shows each fetch. No git hook fires: Pandora runs its host git with hooks off (`core.hooksPath=/dev/null`), so the repo's config can't run code on your host |
+| on your host, before `up` | your shell | a script or make target that runs `pandora up` |
+
+There is no hook for "the clone is new". The clone lives in its volume, so set-up work in it
+(`node_modules`, `.venv`) outlasts container recreates. It is needed again only for a new
+clone (a project's first `up`, after `down -v`, a repo added to `repos`) and after an image
+change (dependencies built against the old runtime). Put the check in the project's own
+setup script, which inspects the clone each time:
+
+```sh
+#!/bin/sh
+# bin/setup: safe to run any time
+set -e
+[ -d node_modules ] || npm ci
+uv sync                      # a no-op when nothing changed
+```
+
+Then run it by hand after the first `up` and after an image change
+(`pandora exec bin/setup`), or let it run on its own: from `post_start`
+(`post_start = ["bin/setup"]`), from the agent's session hook, or with a line in AGENTS.md
+telling the agent to run it first.
+
 ## System packages and root
 
 The agent container has no `sudo`, no capabilities and `no-new-privileges` (for
