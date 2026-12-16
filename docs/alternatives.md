@@ -101,7 +101,7 @@ lists the others, each cloned under `/workspaces`. Table and placement:
 | Gitpod | `before` each start, `init` on a fresh clone only, `command` |
 | Coder | scripts on start, on stop, or on a cron schedule |
 | container-use | `install_commands` after the source is copied in |
-| Cloud agents | a setup script per environment; Codex adds a maintenance script for a resumed container |
+| Cloud agents | Codex: a setup script, and a maintenance script for a resumed container; Cursor (`.cursor/environment.json`): `install` after the clone at each build, required to be idempotent, and `start` at each agent start |
 
 Most dev containers' create hooks run the repo's own setup script (`bin/setup`,
 `script/setup`). Pandora's clone outlives the container, so it takes compose's
