@@ -177,6 +177,7 @@ def dnsmasq_conf(
         "stop-dns-rebind",
         # any other name: NXDOMAIN, which log-queries logs (no server would give REFUSED,
         # never logged); the entrypoint's dns-log keeps only those of the per-query lines
+        # not log-queries=only_failed: Debian 13's dnsmasq (2.91) predates it
         "local=/#/",
         "log-queries",
     ]
