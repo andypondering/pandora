@@ -284,7 +284,7 @@ def _check_nested(cfg: Config, image: str) -> None:
         raise Error(
             "nested_containers refuses setuid and setgid programs (and cap_setuid or "
             "cap_setgid file caps): there they make the agent root on the host "
-            "(docs/docker-in-docker.md). Remove them in .pandora/Dockerfile, e.g. "
+            "(docs/explanation/docker-in-docker.md). Remove them in .pandora/Dockerfile, e.g. "
             f"`RUN chmod ug-s <path>` or `setcap -r <path>`: {', '.join(found)}"
         )
 
@@ -564,7 +564,7 @@ def _record(project: Project, spec: _Spec) -> Path:
     return project.state_dir / f"{spec.name}.json"
 
 
-# The links script, in docs/config.md verbatim: each (target, link) pair, in order
+# The links script, in docs/reference/config.md verbatim: each (target, link) pair, in order
 LINK_SCRIPT = """set -e
 while [ $# -gt 0 ]; do
     if [ -d "$2" ] && [ ! -L "$2" ]; then

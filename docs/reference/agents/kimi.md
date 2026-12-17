@@ -1,7 +1,7 @@
 # kimi
 
 Moonshot AI's Kimi Code, run by Pandora as `pandora kimi`. What is the same for every agent:
-[agents.md](../agents.md).
+[agents.md](../../how-to/agents.md).
 
 ## Enabling kimi
 
@@ -116,7 +116,7 @@ symlinks = [
 
 Then `pandora up`. `~/.kimi-code` is the project's volume, so what kimi adds there beside
 your links stays. The general rules (mount the folder, link single files, adding later):
-[agents.md](../agents.md#your-agent-settings).
+[agents.md](../../how-to/agents.md#your-agent-settings).
 
 - **kimi saves its UI settings through the link.** `/config`, `/theme` and `/editor` write
   `tui.toml`. With the mount above, they rewrite your host file. With a `readonly` mount,
@@ -140,7 +140,7 @@ auto_install = false
 ## Updating kimi
 
 **Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../self-update.md). `kimi upgrade` fails with "failed to check for updates:
+[self-update.md](../../explanation/self-update.md). `kimi upgrade` fails with "failed to check for updates:
 fetch failed": its update host, `code.kimi.com`, is not allowed.
 
 **To update kimi**, rebuild a `kimi:latest` line, or change the pinned version on it:

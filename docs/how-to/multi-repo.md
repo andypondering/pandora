@@ -44,8 +44,8 @@ In the primary itself, the remote stays `pandora`.
 
 ## Where clones go
 
-An entry is `"HOST_PATH[:DEST]"`, as Docker's `-v` ([config.md](config.md#repos)).
-The primary is at `/workspaces/<its dir name>`, or at its [`dest`](config.md#dest).
+An entry is `"HOST_PATH[:DEST]"`, as Docker's `-v` ([config.md](../reference/config.md#repos)).
+The primary is at `/workspaces/<its dir name>`, or at its [`dest`](../reference/config.md#dest).
 
 - A repo **inside the primary's folder** keeps its path inside the primary's clone:
   `frontend` -> `/workspaces/shop/frontend`.
@@ -61,7 +61,7 @@ Pandora refuses a bad entry before it creates anything.
 
 ## Git in each repo
 
-Each clone works as a single-repo project's does ([git.md](git.md)): a fresh clone of its
+Each clone works as a single-repo project's does ([git.md](../explanation/git.md)): a fresh clone of its
 repo, its own `origin`, its own branches. Branches and pull requests stay per repo:
 Pandora has no cross-repo branch policy.
 
@@ -99,7 +99,7 @@ parent, `pandora cp :../backend/out.csv .` beside siblings.
   one owns the container, the clones and the sign-ins. Pandora doesn't merge them.
 - **Every repo's whole history** reaches the agent, as the primary's does. `repos` in the
   project file is reviewed as code: a merged change to it hands the agent another repo
-  ([security.md](security.md#review-pandora-changes)).
+  ([security.md](../explanation/security.md#review-pandora-changes)).
 
 ## Your parent folder is not a git repo
 

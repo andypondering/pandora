@@ -1,7 +1,7 @@
 # claude
 
 Anthropic's Claude Code, run by Pandora as `pandora claude`. What is the same for every
-agent: [agents.md](../agents.md).
+agent: [agents.md](../../how-to/agents.md).
 
 ## Enabling claude
 
@@ -133,7 +133,7 @@ merged into the top-level keys while claude is installed in the project's image.
 background updates) and `DISABLE_UPDATES=1`: `claude update` prints "Updates are disabled by
 your administrator" and changes nothing. Without the second, `claude update` would install
 a copy in `~/.local` that never runs, yet report success. Why updates come only by
-rebuilding: [self-update.md](../self-update.md).
+rebuilding: [self-update.md](../../explanation/self-update.md).
 
 **To update claude**, rebuild a `claude:latest` or `claude:stable` line, or change the
 pinned version on it:

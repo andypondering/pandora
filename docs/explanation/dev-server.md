@@ -2,7 +2,7 @@
 
 The agent can run your app's dev server in its container to check its own work. You can
 see that work on your host in two ways: run the agent's branch in your own dev server (the
-default), or open the agent's running server through [`ports`](config.md#ports), a
+default), or open the agent's running server through [`ports`](../reference/config.md#ports), a
 loosening you turn on yourself. This page shows both, what each costs, and what opening
 the agent's server hands over.
 

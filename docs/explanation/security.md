@@ -43,7 +43,7 @@ project directory is bind-mounted read-write. That setup has three holes:
 | Your repo: every worktree and `.git` | you; never mounted | trusted; Pandora only adds the `pandora` remote to its config |
 | `.pandora/` in your main worktree (with `-W`, the current one) | you and your team, through git | applied as-is: your responsibility (below) |
 | The agent's clone, in a Docker volume | the agent | untrusted; the host only receives git pack data from it |
-| Base and firewall images on GHCR | Pandora's release workflow | trusted at the digests the release's package pins ([images.md](images.md#pinned-digests)); from a source checkout, by tag |
+| Base and firewall images on GHCR | Pandora's release workflow | trusted at the digests the release's package pins ([images.md](../reference/images.md#pinned-digests)); from a source checkout, by tag |
 | The firewall container | Pandora only | trusted; the only container with `NET_ADMIN` |
 | The agent container | the agent | untrusted; no capabilities, no new privileges (with `nested_containers`: see [docker-in-docker.md](docker-in-docker.md)) |
 
@@ -61,7 +61,7 @@ How each hole closes:
    worktree, never from the agent's copy: an agent's change to it applies only after you
    merge it and run `pandora up`, or check it out and run `pandora -W up` there.
    Privileges and capabilities are never configurable, beyond `nested_containers`'s fixed
-   set. See [config.md](config.md).
+   set. See [config.md](../reference/config.md).
 3. **Clone mode.** Your repo is never mounted. The agent works in its own clone, in a Docker
    volume; work comes back as commits you fetch through a git remote, and host git never
    opens the agent's repo. See [git.md](git.md).
@@ -98,7 +98,7 @@ Changes arrive by:
 - commits the agent made, which you fetch and merge;
 - your other worktrees and branches, merged into the main worktree;
 - a worktree you run `pandora -W` in: its `.pandora/` applies unmerged
-  ([config.md](config.md#try-a-config-change-in-a-worktree)). It is a flag, never
+  ([config.md](../reference/config.md#try-a-config-change-in-a-worktree)). It is a flag, never
   automatic: checking out the agent's branch to test it doesn't apply the branch's
   allowlist or `Dockerfile` unless you ask for it;
 - teammates' commits;

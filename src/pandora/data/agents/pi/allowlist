@@ -1,5 +1,5 @@
 # pi's runtime domains, whatever the provider. GitHub (download) is needed only at build; the
 # version check is off (agent.toml). No telemetry. Model providers and their sign-in hosts are
-# the user's to allow: docs/agents/pi.md lists them.
+# the user's to allow: docs/reference/agents/pi.md lists them.
 # the model list's refresh (pi ships one, used when the refresh fails)
 pi.dev

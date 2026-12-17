@@ -1,7 +1,7 @@
 # agy
 
 Google's Antigravity CLI, run by Pandora as `pandora agy`. What is the same for every
-agent: [agents.md](../agents.md).
+agent: [agents.md](../../how-to/agents.md).
 
 ## Enabling agy
 
@@ -104,7 +104,7 @@ stops agy with an error. Running `agy` by hand inside the container skips your s
 Setting it back to `false` changes nothing: agy's updater first checks that it can write to
 the folder its binary is in, finds `/usr/local/bin` owned by root, logs "Directory
 /usr/local/bin is not fully accessible ... skipping update" and stops. `agy update` fails
-the same way. Why updates come only by rebuilding: [self-update.md](../self-update.md).
+the same way. Why updates come only by rebuilding: [self-update.md](../../explanation/self-update.md).
 
 **To update agy**, rebuild:
 

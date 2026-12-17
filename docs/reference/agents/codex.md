@@ -1,7 +1,7 @@
 # codex
 
 OpenAI's Codex CLI, run by Pandora as `pandora codex`. What is the same for every agent:
-[agents.md](../agents.md).
+[agents.md](../../how-to/agents.md).
 
 ## Enabling codex
 
@@ -103,7 +103,7 @@ Then `pandora up`. It creates the container with the mount and makes the links: 
 `config.toml` is codex's system config, `/etc/codex/config.toml`, and `~/.codex/AGENTS.md`
 points at your `AGENTS.md`. Pandora's image leaves `/etc/codex` empty for this link. The
 general rules (mount the folder, link single files, adding later):
-[agents.md](../agents.md#your-agent-settings).
+[agents.md](../../how-to/agents.md#your-agent-settings).
 
 - **Why the system config, not a link at `~/.codex/config.toml`**: codex saves to its user
   config (`codex features`, some choices in the TUI), and saves through a link: a `readonly`
@@ -134,7 +134,7 @@ enabled = false
 ## Updating codex
 
 **Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../self-update.md). Turn codex's update check off (above): it can only
+[self-update.md](../../explanation/self-update.md). Turn codex's update check off (above): it can only
 announce updates.
 
 **To update codex**, rebuild a `codex:latest` line, or change the pinned version on it:

@@ -2,7 +2,7 @@
 
 GitHub's Copilot CLI, run by Pandora as `pandora copilot`. It needs a Copilot plan; with
 Copilot from an organization, its admin must not have turned the CLI off. What is the same
-for every agent: [agents.md](../agents.md).
+for every agent: [agents.md](../../how-to/agents.md).
 
 ## Enabling copilot
 
@@ -128,7 +128,7 @@ symlinks = [
 
 Then `pandora up`. `~/.copilot` is the project's volume, so what copilot adds there beside
 your links stays. The general rules (mount the folder, link single files, adding later):
-[agents.md](../agents.md#your-agent-settings).
+[agents.md](../../how-to/agents.md#your-agent-settings).
 
 - **Copilot saves its settings through the link.** `copilot config`, `/model` and
   `/settings` write `settings.json`. With the mount above, they rewrite your host file. With
@@ -153,7 +153,7 @@ your links stays. The general rules (mount the folder, link single files, adding
 ## Updating copilot
 
 **Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../self-update.md). Pandora sets `COPILOT_AUTO_UPDATE=false`, which turns
+[self-update.md](../../explanation/self-update.md). Pandora sets `COPILOT_AUTO_UPDATE=false`, which turns
 off copilot's update downloads and plugin updates. It also makes copilot ignore newer
 versions left in its download cache.
 

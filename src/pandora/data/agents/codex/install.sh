@@ -8,7 +8,7 @@
 # cosign: a cosign on PATH is used and kept; otherwise the distro's package (apt or pacman) is
 # installed for the check and removed after, in the same image layer.
 # Also creates agent.toml's volume mount point, and /etc/codex (codex's system config) empty
-# and owned by agent, for the user's link to their config.toml (docs/agents/codex.md).
+# and owned by agent, for the user's link to their config.toml (docs/reference/agents/codex.md).
 # NOTE: agent-owned is no loss: agent's own ~/.codex/config.toml overrides it anyway.
 # NOTE: root-owned on purpose: codex updates only by a rebuild (`latest`) or a new pinned version.
 set -euo pipefail

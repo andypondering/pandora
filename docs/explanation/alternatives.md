@@ -76,7 +76,7 @@ fixed neutral path. Pandora uses `/workspaces/<name>`.
 Cloud agents and sandboxes that take several repos clone each under one root, and most
 let one repo lead (its setup, its start dir). Pandora does the same: the repo you run it in
 lists the others, each cloned under `/workspaces`. Table and placement:
-[multi-repo.md](multi-repo.md#alternatives-solutions).
+[multi-repo.md](../how-to/multi-repo.md#alternatives-solutions).
 
 ### Lifecycle commands
 
@@ -106,7 +106,7 @@ lists the others, each cloned under `/workspaces`. Table and placement:
 Most dev containers' create hooks run the repo's own setup script (`bin/setup`,
 `script/setup`). Pandora's clone outlives the container, so it takes compose's
 `post_start` alone and leaves first-run checks to that script
-([dev-env.md](dev-env.md#lifecycle-commands)).
+([dev-env.md](../how-to/dev-env.md#lifecycle-commands)).
 
 ### Secrets and ignored files
 
@@ -120,7 +120,7 @@ Most dev containers' create hooks run the repo's own setup script (`bin/setup`,
 | Cloud agents | per-repo or per-user secret stores as env vars; setup scripts |
 
 Pandora passes Docker's own `--mount`, `-e` and `--env-file` through, and `pandora cp` for
-one-off files ([dev-env.md](dev-env.md)).
+one-off files ([dev-env.md](../how-to/dev-env.md)).
 
 ## Ports: seeing the agent's running app
 

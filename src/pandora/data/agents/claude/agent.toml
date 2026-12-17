@@ -1,13 +1,15 @@
 # claude, Anthropic's Claude Code: how Pandora installs and runs it.
 command = "claude"
 # NOTE: the flag's one-time warning is answered in the user's settings, not here: claude keeps
-# only the last --settings, so one from Pandora would be lost to the user's (docs/agents/claude.md)
+# only the last --settings, so one from Pandora would be lost to the user's
+# (docs/reference/agents/claude.md)
 skip_permissions = ["--dangerously-skip-permissions"]
 
 [env]
 # the volume holds .claude.json too (else in ~, lost with the container)
 CLAUDE_CONFIG_DIR = "/home/agent/.claude"
-# Updates come by rebuilding (docs/self-update.md). AUTOUPDATER: the background updater.
+# Updates come by rebuilding (docs/explanation/self-update.md).
+# AUTOUPDATER: the background updater.
 # UPDATES: `claude update` too, which would install an unused copy in ~/.local and say "updated".
 DISABLE_AUTOUPDATER = "1"
 DISABLE_UPDATES = "1"

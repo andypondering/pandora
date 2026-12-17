@@ -846,7 +846,7 @@ def test_gitconfig_empty_identity_refused(tmp_path, repo):
 
 
 def header(system: str, user: str) -> str:
-    return f"""# Pandora configuration. Keys and examples: docs/config.md in Pandora's repo
+    return f"""# Pandora configuration. Keys and examples: docs/reference/config.md in Pandora's repo
 #
 # Pandora reads four files, in this order:
 #   {system}
@@ -922,12 +922,12 @@ def test_an_empty_agent_table_sets_nothing(tmp_path):
     assert load_text(tmp_path, "[fake]\n") == Config()
 
 
-# docs/config.md
+# docs/reference/config.md
 
 
 def test_docs_key_table_lists_every_key():
     """config.md's quick reference names each key the parser accepts, once."""
-    text = (Path(__file__).parents[1] / "docs" / "config.md").read_text()
+    text = (Path(__file__).parents[1] / "docs" / "reference" / "config.md").read_text()
     table = text.split("## Quick reference", 1)[1].split("\n## ", 1)[0]
     keys = [m[1] for m in re.finditer(r"^\| `([^`]+)` \|", table, re.MULTILINE)]
     assert sorted(keys) == sorted(config.key_names())

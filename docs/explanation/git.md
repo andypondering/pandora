@@ -41,14 +41,14 @@ your `pandora/*` without a fetch on your side. Outside a session, the agent's `o
 answers that you must `git push pandora`.
 
 **Untracked files.** Only commits travel. Commit in the clone and fetch, or copy files with
-`pandora cp` ([dev-env.md](dev-env.md)). A file copied out is agent-written: review it.
+`pandora cp` ([dev-env.md](../how-to/dev-env.md)). A file copied out is agent-written: review it.
 
 **Worktrees.** Your worktrees can live anywhere: Pandora finds the main worktree from any of
 them, and all share one clone and one `pandora` remote. Config comes from the main
 worktree; `pandora -W` takes the current worktree's
-([config.md](config.md#try-a-config-change-in-a-worktree)).
+([config.md](../reference/config.md#try-a-config-change-in-a-worktree)).
 
-**Other repos** the project lists in `repos` ([config.md](config.md#repos)) get a clone
+**Other repos** the project lists in `repos` ([config.md](../reference/config.md#repos)) get a clone
 each, with the same flow. In each of them, the remote is `pandora-<this repo's dir>`, not
 `pandora`, so a repo can also be a project of its own:
 
@@ -174,7 +174,7 @@ During a session, the agent's `origin` reaches your repo through Pandora:
   base images) connects to the newest live socket and names the clone. Pandora refuses a name it doesn't know.
   A connection gets 10 s to send that line, and at most 32 are served at once; the
   `session.*` keys change both
-  ([config.md](config.md#sessionrequest_timeout-sessionmax_connections-sessiongit_push_fetch_timeout-sessionstop_grace_period)).
+  ([config.md](../reference/config.md#sessionrequest_timeout-sessionmax_connections-sessiongit_push_fetch_timeout-sessionstop_grace_period)).
   When the session ends, the agent's running fetches stop, and a fetch of its last push
   gets 10 s to finish (same section).
 - **Fetch.** Pandora runs `git upload-pack` on your repo for the agent, with your hooks and
@@ -247,7 +247,7 @@ By default the container holds no signing key and no credentials for your git ho
 agent's commits arrive unsigned, and its pushes reach only your repo. Sign after review
 (quick ref above). Each setup below hands the agent more, and only you can weigh it against
 the convenience ([security.md](security.md#choose-what-you-hand-the-agent)). The git keys go
-in your own git config file ([config.md](config.md#gitname-gitemail)).
+in your own git config file ([config.md](../reference/config.md#gitname-gitemail)).
 
 **A key only for the agent.** Create a key without a passphrase (nothing in the container can
 ask for one), register it on your git host as a signing key, yours or a bot account's, and

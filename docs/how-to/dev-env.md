@@ -17,7 +17,7 @@ and copies (`docker cp`).
 
 ## Env values
 
-In your user config or `.pandora/config.local.toml` ([config.md](config.md)):
+In your user config or `.pandora/config.local.toml` ([config.md](../reference/config.md)):
 
 ```toml
 env = ["DATABASE_URL=postgres://localhost/dev", "OPENAI_API_KEY"]  # bare KEY: your shell's value
@@ -41,7 +41,7 @@ Gotchas:
 ## Files: mount outside the clone, link from inside
 
 Mount a host dir **outside** the clone, then point the path your project expects at it with
-a symlink in the clone, which `up` makes ([`symlinks`](config.md#symlinks)):
+a symlink in the clone, which `up` makes ([`symlinks`](../reference/config.md#symlinks)):
 
 ```toml
 # .pandora/config.local.toml
@@ -82,7 +82,7 @@ pandora cp :report.html ./report.html
 ```
 
 A copy is not a sync. A file copied out was written by the agent: review it before you open
-or run it. For the agent's code, prefer commits: `git fetch pandora` ([git.md](git.md)).
+or run it. For the agent's code, prefer commits: `git fetch pandora` ([git.md](../explanation/git.md)).
 
 ## A shared scratch dir
 
@@ -112,7 +112,7 @@ pandora exec bash                    # a shell as agent, in the clone
 Files under `/workspaces` (the clone's volume) and in the agents' volumes persist. The rest
 of the container's filesystem lasts until the container is recreated (`up` after a change,
 or `down`). Tools the project always needs belong in `.pandora/Dockerfile`
-([images.md](images.md)).
+([images.md](../reference/images.md)).
 
 Tools that install per user need no root: `pip install --user`, `uv tool install`,
 `npm install -g --prefix ~/.local`, `cargo install`, `go install`, etc.
@@ -125,9 +125,9 @@ Each point in a project's life has a hook in the layer that owns it. Pandora add
 
 | When | Where | How |
 |---|---|---|
-| image build | `.pandora/Dockerfile` | `RUN` steps ([images.md](images.md)) |
+| image build | `.pandora/Dockerfile` | `RUN` steps ([images.md](../reference/images.md)) |
 | each container start, before anything else | the image's `ENTRYPOINT` | a script ending in `exec "$@"`; Pandora keeps the image's entrypoint and only sets the command (`sleep infinity`). It runs as `agent`, before the first clone is seeded, and Pandora doesn't wait for it |
-| after each start Pandora makes | `post_start` | shell lines in the clone ([config.md](config.md#post_start)) |
+| after each start Pandora makes | `post_start` | shell lines in the clone ([config.md](../reference/config.md#post_start)) |
 | each agent session | the agent's own hooks | e.g. Claude Code's `SessionStart` hooks, in the agent settings you link in ([agents.md](agents.md)) |
 | the agent's pushes reach your repo | the activity log | `pandora logs -f` shows each fetch. No git hook fires: Pandora runs its host git with hooks off (`core.hooksPath=/dev/null`), so the repo's config can't run code on your host |
 | on your host, before `up` | your shell | a script or make target that runs `pandora up` |
@@ -154,7 +154,7 @@ telling the agent to run it first.
 ## System packages and root
 
 The agent container has no `sudo`, no capabilities and `no-new-privileges` (for
-`nested_containers`, see [docker-in-docker.md](docker-in-docker.md)), so neither the
+`nested_containers`, see [docker-in-docker.md](../explanation/docker-in-docker.md)), so neither the
 agent nor anything it runs can become a privileged root. A system package or a change under
 `/etc` is yours to make, in one of two ways.
 
@@ -201,11 +201,11 @@ unprivileged.
 ## Credentials
 
 Whatever the agent can read can leave through an allowlisted domain
-([security.md](security.md)). Give it dev-only, narrowly scoped tokens, never your personal
+([security.md](../explanation/security.md)). Give it dev-only, narrowly scoped tokens, never your personal
 ones.
 
 ## Docker inside Pandora
 
 By default the agent container can't run containers. To let the agent use your app running
 in Docker, run containers itself with `nested_containers`, or use Docker, and what each way
-hands over: [docker-in-docker.md](docker-in-docker.md).
+hands over: [docker-in-docker.md](../explanation/docker-in-docker.md).

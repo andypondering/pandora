@@ -4,14 +4,14 @@ Pandora ships agent definitions; each installed one becomes a command (`pandora 
 This page covers what is the same for every agent. Each agent's own page covers it from
 start to finish, with its own examples:
 
-- **[claude](agents/claude.md)**: Anthropic's Claude Code
-- **[codex](agents/codex.md)**: OpenAI's Codex CLI
-- **[agy](agents/agy.md)**: Google's Antigravity CLI
-- **[copilot](agents/copilot.md)**: GitHub's Copilot CLI
-- **[kimi](agents/kimi.md)**: Moonshot AI's Kimi Code
-- **[opencode](agents/opencode.md)**: the open source coding agent, for any model provider
-- **[pi](agents/pi.md)**: Earendil's minimal coding agent, for any model provider
-- **[qwen](agents/qwen.md)**: Alibaba's Qwen Code
+- **[claude](../reference/agents/claude.md)**: Anthropic's Claude Code
+- **[codex](../reference/agents/codex.md)**: OpenAI's Codex CLI
+- **[agy](../reference/agents/agy.md)**: Google's Antigravity CLI
+- **[copilot](../reference/agents/copilot.md)**: GitHub's Copilot CLI
+- **[kimi](../reference/agents/kimi.md)**: Moonshot AI's Kimi Code
+- **[opencode](../reference/agents/opencode.md)**: the open source coding agent, for any model provider
+- **[pi](../reference/agents/pi.md)**: Earendil's minimal coding agent, for any model provider
+- **[qwen](../reference/agents/qwen.md)**: Alibaba's Qwen Code
 
 ## Enabling an agent
 
@@ -52,7 +52,7 @@ The argument is `<name>[:<version>]`, as Docker's `image:tag`:
 
 Which versions each agent takes: its page. An unknown name, or a `:` with no version
 after it (`claude:`), fails the build. The same command installs extensions
-([images.md](images.md#extensions)).
+([images.md](../reference/images.md#extensions)).
 
 `pandora-install` records each installed agent in the image; Pandora reads that list
 to know which agent commands to allow, which volumes to mount and which domains to allow.
@@ -93,7 +93,7 @@ symlinks = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
 An agent's `mounts`, `symlinks` and `firewall.allowlist` are merged into the top-level keys
 while the agent is installed in the project's image, so one config can hold every agent's.
 `symlinks` is shorthand for a short `ln -s` script `up` runs;
-[config.md](config.md#symlinks) shows it. An agent's `args` go before your own on every run.
+[config.md](../reference/config.md#symlinks) shows it. An agent's `args` go before your own on every run.
 
 - **Mount the folder, not each file.** A single-file mount keeps the file it saw at start: an
   editor that saves by writing a new file and renaming it leaves the container on the old
@@ -103,7 +103,7 @@ while the agent is installed in the project's image, so one config can hold ever
   folder can be linked where nothing is yet: `"/mnt/tool:~/.config/tool"`.
 - **A file the agent rewrites goes through a flag, not a link.** An agent that saves a file
   by writing a new one over it replaces your link with a copy
-  ([agy's `settings.json`](agents/agy.md#your-agy-settings)).
+  ([agy's `settings.json`](../reference/agents/agy.md#your-agy-settings)).
 - **`readonly`**: the agent can't change your host files; edit them on your host. Drop
   `readonly` and the agent can write those host files.
 - The mount point is yours to pick; `/mnt/<name>` keeps clear of the image's own paths.
@@ -134,7 +134,7 @@ themselves: an agent that can replace its own binary can also plant commands tha
 Pandora run, and the container drifts from the image you built. Each agent definition turns
 the agent's self-update off where the agent has an env switch for it; codex has only a
 config key, which its page recommends. Why, with the tests behind it:
-[self-update.md](self-update.md).
+[self-update.md](../explanation/self-update.md).
 
 ```sh
 pandora build --no-cache    # reinstalls every layer, the agent at its latest release

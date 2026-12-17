@@ -2,7 +2,7 @@
 # downloads are needed only at build; the update check is off (agent.toml). Blocked: its
 # telemetry hosts telemetry.*.githubcopilot.com and copilot-telemetry.githubusercontent.com.
 # sign-in (device code), and api.github.com for the account and Copilot token; covers all of
-# *.github.com, collector.github.com (telemetry) too: docs/agents/copilot.md
+# *.github.com, collector.github.com (telemetry) too: docs/reference/agents/copilot.md
 github.com
 # models and the built-in GitHub MCP server, per Copilot plan
 api.githubcopilot.com

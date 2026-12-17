@@ -235,7 +235,7 @@ def pull(image: str) -> None:
     if r.returncode:  # docker's cause (offline, rate limit, no such tag) is already shown
         raise Error(
             f"docker pull {image} failed; to build it locally instead, set "
-            "images.build = true (docs/config.md)"
+            "images.build = true (docs/reference/config.md)"
         )
 
 

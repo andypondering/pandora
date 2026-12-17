@@ -1,7 +1,7 @@
 # Report: why agents don't update themselves
 
 Pandora turns off each agent's self-update: agents are updated by rebuilding the image
-([agents.md](agents.md#updates)), never from inside the container. This report gives the
+([agents.md](../how-to/agents.md#updates)), never from inside the container. This report gives the
 security reasons. They apply to any sandbox that runs an agent without permission prompts,
 and most agent installers and dev containers turn self-update on.
 
@@ -71,7 +71,7 @@ definition turns the updater off as well. Tested in December 2026:
 4. **Codex has a config switch, no env one.** Its startup check looks for a newer release
    and offers an update by the way it was installed; for an install it doesn't recognize, as
    Pandora's, it offers none it can run. Pandora leaves Codex's config to you and recommends
-   `check_for_update_on_startup = false` ([agents/codex.md](agents/codex.md#recommended-settings);
+   `check_for_update_on_startup = false` ([agents/codex.md](../reference/agents/codex.md#recommended-settings);
    read in Codex's source, 0.177.3).
 5. **opencode has an env switch.** `OPENCODE_DISABLE_AUTOUPDATE=1` skips its update check
    (read in opencode's source, 2.5.1); Pandora sets it.
@@ -86,17 +86,17 @@ definition turns the updater off as well. Tested in December 2026:
    `qwen update` finds an update and fails with "Another update is already in progress"
    (tested with 0.29.9). With that folder writable, the same update succeeds and adds a
    `PATH` block to `~/.bashrc`. It has a config switch, no env one: Pandora recommends
-   `general.enableAutoUpdate: false` ([agents/qwen.md](agents/qwen.md#recommended-settings)).
+   `general.enableAutoUpdate: false` ([agents/qwen.md](../reference/agents/qwen.md#recommended-settings)).
 8. **pi can't update its own binary.** `pi update` refuses an install it didn't make ("cannot
    self-update"). `PI_SKIP_VERSION_CHECK=1` turns its new-version notice off; Pandora sets it
    (pi 1.10.0).
 9. **Kimi Code can't reach its update host.** `kimi upgrade` fails with "failed to check for
    updates: fetch failed": `code.kimi.com` is not allowed (kimi 2.9.1). It has a config
    switch, no env one: Pandora recommends `[upgrade] auto_install = false`
-   ([agents/kimi.md](agents/kimi.md#recommended-settings)).
+   ([agents/kimi.md](../reference/agents/kimi.md#recommended-settings)).
 
 The gain self-update would bring is skipping a rebuild. To update, rebuild
-([agents.md](agents.md#updates)).
+([agents.md](../how-to/agents.md#updates)).
 
 ## Alternatives' solutions
 

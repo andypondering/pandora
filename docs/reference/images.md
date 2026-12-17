@@ -48,9 +48,9 @@ There is no `sudo`, and no program keeps a setuid or setgid bit: the agent conta
 with no capabilities and `no-new-privileges`, so nothing in it could raise privileges. The
 missing setuid bits matter with `nested_containers`, which drops `no-new-privileges`: there a
 setuid program would make the agent root on the host, so `up` refuses an image with one
-([docker-in-docker.md](docker-in-docker.md#containers-inside-the-agent-container)). The images stay `USER root`, so project build
+([docker-in-docker.md](../explanation/docker-in-docker.md#containers-inside-the-agent-container)). The images stay `USER root`, so project build
 steps install as root; containers run as `agent`. For system packages, see
-[dev-env.md](dev-env.md#system-packages-and-root).
+[dev-env.md](../how-to/dev-env.md#system-packages-and-root).
 
 `pandora init` writes `FROM ghcr.io/andypondering/pandora:0.2`, the Debian image of this
 Pandora release. To use Arch, edit the `FROM` line of `.pandora/Dockerfile` to
@@ -86,7 +86,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 nodejs 
   one).
 - Pandora passes no build args: the Dockerfile says everything.
 - **Build steps run without the firewall**, with the build's network. Review changes to this
-  file ([security.md](security.md#review-pandora-changes)).
+  file ([security.md](../explanation/security.md#review-pandora-changes)).
 - Put tools the project always needs here, not in a running container: anything installed
   by hand outside the volumes is lost when the container is recreated.
 
@@ -98,7 +98,7 @@ same way: uncomment its line in `.pandora/Dockerfile`, then run `pandora up`.
 
 | Extension | Installs | For |
 |---|---|---|
-| `podman` | rootless Podman, a `docker` command, Compose; the distro's packages, no version | `nested_containers` ([docker-in-docker.md](docker-in-docker.md)) |
+| `podman` | rootless Podman, a `docker` command, Compose; the distro's packages, no version | `nested_containers` ([docker-in-docker.md](../explanation/docker-in-docker.md)) |
 
 ## The `-uid` image
 

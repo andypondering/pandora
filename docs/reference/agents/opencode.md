@@ -2,7 +2,7 @@
 
 opencode, the open source coding agent, run by Pandora as `pandora opencode`. It works with
 many model providers, local and hosted: you choose yours and allow its domains. What is the
-same for every agent: [agents.md](../agents.md).
+same for every agent: [agents.md](../../how-to/agents.md).
 
 ## Enabling opencode
 
@@ -70,10 +70,10 @@ opencode looks for Ollama at `127.0.0.1:11434`: in Pandora, that is the agent's 
 container. Point it at your host instead:
 
 1. On the host, have Ollama listen on the address `host-gateway` stands for, by default
-   `172.17.0.1` ([firewall.md](../firewall.md#the-host-host-gateway)):
+   `172.17.0.1` ([firewall.md](../../explanation/firewall.md#the-host-host-gateway)):
    `OLLAMA_HOST=172.17.0.1:11434`.
 2. Allow the host's port, as above: `host-gateway:11434`
-   ([firewall.md](../firewall.md#the-host-host-gateway)).
+   ([firewall.md](../../explanation/firewall.md#the-host-host-gateway)).
 3. In your `opencode.jsonc` ([below](#your-opencode-settings)), or the project's own:
 
    ```jsonc
@@ -130,7 +130,7 @@ Then `pandora up`. Your files become opencode's global config, the lowest of its
 project's own `opencode.jsonc` overrides it key by key. `~/.config/opencode` is the project's
 volume `pandora-<key>-opencode-config`, so what opencode adds there beside your links stays.
 The general rules (mount the folder, link single files, adding later):
-[agents.md](../agents.md#your-agent-settings).
+[agents.md](../../how-to/agents.md#your-agent-settings).
 
 - **Not `/etc/opencode`**: that is opencode's system config, which overrides every project's
   own config.
@@ -151,7 +151,7 @@ pandora opencode service stop
 ## Updating opencode
 
 **Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../self-update.md). Pandora sets `OPENCODE_DISABLE_AUTOUPDATE=1`, which
+[self-update.md](../../explanation/self-update.md). Pandora sets `OPENCODE_DISABLE_AUTOUPDATE=1`, which
 turns opencode's update check off.
 
 **To update opencode**, rebuild an `opencode:latest` line, or change the pinned version on it:

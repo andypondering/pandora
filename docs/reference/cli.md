@@ -55,15 +55,15 @@ the containers run, without rebuilding or checking for config changes:
 
 Then it runs `pandora exec AGENT [ARGS...]` ([below](#exec)): it `docker exec`s the agent as
 user `agent` in the clone, with its skip-permissions
-flag unless you turned that off ([agents.md](agents.md)), then its `args` from your config
+flag unless you turned that off ([agents.md](../how-to/agents.md)), then its `args` from your config
 ([config.md](config.md#agent-settings)), then yours. Several sessions can run side by
 side. The agent's exit code is Pandora's; 125 when Pandora itself fails before or around
 it ([Output and errors](#output-and-errors)).
 
 While the agent runs, Pandora stays in the foreground as its parent and serves the agent's
 `origin`: the agent can `git fetch`, `git pull` and `git push` as in any clone
-([git.md](git.md)). With [`ports`](config.md#ports) set, it also opens those ports of the
-agent's container on your host ([dev-server.md](dev-server.md)). Pandora forwards `SIGINT`,
+([git.md](../explanation/git.md)). With [`ports`](config.md#ports) set, it also opens those ports of the
+agent's container on your host ([dev-server.md](../explanation/dev-server.md)). Pandora forwards `SIGINT`,
 `SIGTERM` and `SIGHUP` to the agent's `docker exec`; on a terminal, ^C goes to the agent as
 a keystroke.
 
@@ -105,7 +105,7 @@ container, its caches, and the addresses the firewall's resolver allowed.
    firewall means a new agent container too: it joins the firewall's namespace by ID.
 4. Adds the `pandora` remote to your repo (and each repo's remote, for `repos`), makes the
    agent's outboxes if missing, and seeds each new clone, parents before the clones inside
-   them ([git.md](git.md)).
+   them ([git.md](../explanation/git.md)).
 
 On failure, `up` removes the containers it created in that run; volumes always stay.
 
@@ -175,7 +175,7 @@ config. Linked worktrees the agent made inside a moved clone still point at the 
 `firewall.check_hostnames` and `firewall.private_dns` to the running firewall, which keeps its network namespace: the
 agent container and its sessions keep running. It says what changed, or that nothing did.
 A stopped or missing firewall, or one made from an older firewall image, is refused: run
-`pandora up`. Details: [firewall.md](firewall.md#reloading).
+`pandora up`. Details: [firewall.md](../explanation/firewall.md#reloading).
 
 After a reboot the containers are stopped (no restart policy): `start`, `up` or the agent
 command brings them back.
@@ -192,7 +192,7 @@ the agent's.
 
 Like `docker stop` and `compose down`, Pandora doesn't ask before it stops the agent
 container: running agent sessions end with it. Agents keep their session history in their
-volumes ([agents.md](agents.md)).
+volumes ([agents.md](../how-to/agents.md)).
 
 ## Building
 
@@ -262,7 +262,7 @@ old                  volumes(3)          /home/me/code/old
 `pandora logs` shows the firewall's log and the activity log merged by time, as `docker
 compose logs` shows services: each line starts `firewall |` or `pandora  |`. With `-f`, lines
 come as they are written. With the firewall stopped or gone, it shows the firewall's log so
-far (saved to the host when Pandora removed it: [firewall.md](firewall.md)).
+far (saved to the host when Pandora removed it: [firewall.md](../explanation/firewall.md)).
 
 Pandora records what the agent and Pandora did in `activity.log`, by default in the
 project's state dir (`~/.local/state/pandora/<project-key>/`), one line each, times in UTC:
@@ -318,10 +318,10 @@ running), and three additions, so that `pandora AGENT` is only a shortcut for it
 
 - it adds `-i`, `-t` (when stdin is a terminal), `-u agent` and `-w <clone>`, before your
   options, so Docker keeps yours. For a root shell, see
-  [dev-env.md](dev-env.md#system-packages-and-root);
+  [dev-env.md](../how-to/dev-env.md#system-packages-and-root);
 - Pandora stays in the foreground and serves the clone's `origin` while the command runs,
-  as for an agent: `git pull` in a `pandora exec bash` shell works ([git.md](git.md)), and
-  opens `ports` ([dev-server.md](dev-server.md)).
+  as for an agent: `git pull` in a `pandora exec bash` shell works ([git.md](../explanation/git.md)), and
+  opens `ports` ([dev-server.md](../explanation/dev-server.md)).
   It forwards `SIGINT`, `SIGTERM` and `SIGHUP` to the `docker exec`;
 - when COMMAND is an installed agent's command, the agent's skip-permissions flag and
   `args` from your config go before your ARGS, as with `pandora AGENT`. An agent not

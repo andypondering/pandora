@@ -2,7 +2,7 @@
 
 pi, Earendil's minimal coding agent, run by Pandora as `pandora pi`. It works with many
 model providers, by API key or by signing in with a plan you pay for: you choose yours and
-allow its domains. What is the same for every agent: [agents.md](../agents.md).
+allow its domains. What is the same for every agent: [agents.md](../../how-to/agents.md).
 
 ## Enabling pi
 
@@ -108,7 +108,7 @@ symlinks = [
 Then `pandora up`. `~/.pi/agent` is the project's volume, so what pi adds there beside your
 links stays. A project's own `.pi/settings.json` overrides yours key by key, once the project
 is trusted. The general rules (mount the folder, link single files, adding later):
-[agents.md](../agents.md#your-agent-settings).
+[agents.md](../../how-to/agents.md#your-agent-settings).
 
 - **pi saves its settings through the link.** `/settings`, `/model` and `pi config` write
   `settings.json`. With the mount above, they rewrite your host file. With a `readonly`
@@ -121,7 +121,7 @@ is trusted. The general rules (mount the folder, link single files, adding later
 ## Updating pi
 
 **Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../self-update.md). Pandora sets `PI_SKIP_VERSION_CHECK=1`, which turns
+[self-update.md](../../explanation/self-update.md). Pandora sets `PI_SKIP_VERSION_CHECK=1`, which turns
 pi's check for a new version off. `pi update` refuses this install ("cannot self-update");
 `pi update --extensions` still updates your pi packages.
 

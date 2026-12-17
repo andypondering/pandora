@@ -68,7 +68,7 @@ pandora logs -f              # follow it and Pandora's activity log, merged
 ```
 
 The log is the firewall container's output (`docker logs`), kept by Docker's `local` log
-driver and sized by `log.max_size`/`log.max_file` ([config.md](config.md#logdir-logmax_size-logmax_file)).
+driver and sized by `log.max_size`/`log.max_file` ([config.md](../reference/config.md#logdir-logmax_size-logmax_file)).
 It runs across starts and reloads (each start adds a `pandora-firewall: started` line). Before
 Pandora removes the firewall (`up` recreating it, `down`), it saves that output to
 `firewall.log` beside the activity log, so `pandora logs firewall` still shows it with the
@@ -160,12 +160,12 @@ The firewall's allowlist is the union of:
    `api.{individual,business,enterprise}.githubcopilot.com`;
    kimi: `auth.kimi.com`, `auth.kimi.ai`, `api.kimi.com`, `api.kimi.ai`;
    opencode: `models.opencode.ai`, its model list; pi: `pi.dev`, its model list; your model
-   provider's are yours to allow: [agents/opencode.md](agents/opencode.md#choosing-a-provider),
-   [agents/pi.md](agents/pi.md#choosing-a-provider);
+   provider's are yours to allow: [agents/opencode.md](../reference/agents/opencode.md#choosing-a-provider),
+   [agents/pi.md](../reference/agents/pi.md#choosing-a-provider);
    qwen: `auth.qwen.ai`, `chat.qwen.ai`, `api.qwen.ai`);
 3. your config files' `firewall.allowlist` entries (system, user, project, local: see
-   [config.md](config.md)), and each installed agent's `firewall.allowlist` in its table
-   (`[opencode]`: [config.md](config.md#agent-settings)),
+   [config.md](../reference/config.md)), and each installed agent's `firewall.allowlist` in its table
+   (`[opencode]`: [config.md](../reference/config.md#agent-settings)),
 
 less every `firewall.denylist` entry from any of the config files. A denied entry wins
 over every allowlist, whatever the file; nothing allows it again.
@@ -178,7 +178,7 @@ Addresses and ranges go into the ruleset as is, private and local ones too: what
 is reachable, whatever its range, and `0.0.0.0/0` includes your host and LAN. Nothing
 unlisted is: your host, LAN and other containers stay out of reach until you allowlist
 them. A domain's DNS answer with such an address is dropped, unless you list the domain in
-[`firewall.private_dns`](config.md#firewallprivate_dns).
+[`firewall.private_dns`](../reference/config.md#firewallprivate_dns).
 
 A domain **covers its subdomains**, in both lists: `github.com` allowed also allows
 `api.github.com` and `gist.github.com`; `github.com` denied takes all of them out. A denied
@@ -215,7 +215,7 @@ only resolver (the agent's container reads the firewall's `/etc/resolv.conf`, wh
   Whatever address a CDN hands out is the one allowed, so rotation breaks nothing;
 - an answer holding a private, loopback, link-local or CG-NAT address is dropped whole
   (dnsmasq's `stop-dns-rebind`): the agent gets no address and none is allowed. Domains in
-  [`firewall.private_dns`](config.md#firewallprivate_dns) are exempt;
+  [`firewall.private_dns`](../reference/config.md#firewallprivate_dns) are exempt;
 - any other name has no upstream nameserver in dnsmasq's config: dnsmasq answers NXDOMAIN
   (`local=/#/`, as DNS blocklists do), the log gets a `pandora dns: blocked` line, and no
   DNS query leaves with it.
@@ -269,7 +269,7 @@ Pandora checks the ruleset only when the firewall starts. A table added later ca
 the rules, not only tighten them: a nat chain that runs before Pandora's, for one, can
 keep connections from reaching the relay, which skips the hostname check. Only the firewall holds
 `NET_ADMIN`, so only the firewall, or a root shell from `pandora exec --privileged`
-([dev-env.md](dev-env.md)), can add one.
+([dev-env.md](../how-to/dev-env.md)), can add one.
 
 ### Reloading
 

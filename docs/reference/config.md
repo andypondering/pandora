@@ -93,7 +93,7 @@ reference; the generated files don't repeat it.
 Put in the project file what every teammate needs, and in your local file what is yours:
 your mounts, host env values, git identity. The project file is reviewed as code: the
 agent can change it through commits you merge, and so can a teammate
-([security.md](security.md)).
+([security.md](../explanation/security.md)).
 
 The local file sits next to the project, as `settings.local.json` sits next to Claude Code's
 `settings.json`. `pandora init` lists it in `.pandora/.gitignore`, so it isn't committed by
@@ -128,17 +128,17 @@ allowlist entry. Any user's files override it: it is not a policy the user can't
 
 Domain names, IP addresses and ranges the agent may reach, added to Pandora's (empty) base
 list and each installed agent's own. An agent's table takes its own `firewall.allowlist`
-([Agent settings](#agent-settings)). See [firewall.md](firewall.md).
+([Agent settings](#agent-settings)). See [firewall.md](../explanation/firewall.md).
 
 A range is written as a network: `203.0.113.0/24`, `2001:db8::/32`. One with host bits set
 (`203.0.113.7/24`) is an error that names the network it means. `0.0.0.0/0` and `::/0`
 allow every address, your host and LAN included. Private and local addresses (a LAN host,
 a model server on your host) are allowed like any other
-([firewall.md](firewall.md#the-allowlist)); to keep a wide range off your LAN, deny its
+([firewall.md](../explanation/firewall.md#the-allowlist)); to keep a wide range off your LAN, deny its
 private part (`firewall.denylist = ["192.168.0.0/16"]`).
 
 `host-gateway` is your Docker host; the agent reaches it as `host.docker.internal`, a name
-the lists refuse: write `host-gateway` ([firewall.md](firewall.md#the-host-host-gateway)).
+the lists refuse: write `host-gateway` ([firewall.md](../explanation/firewall.md#the-host-host-gateway)).
 
 An address, range or `host-gateway` may name a port, so only that port (TCP and UDP) opens:
 `192.168.1.50:11434`, `10.0.0.0/8:22`, `host-gateway:11434`. An IPv6 one goes in brackets:
@@ -176,10 +176,10 @@ firewall.denylist = ["registry.npmjs.org"]
 
 Taking out an agent's own domain breaks that agent. `pandora logs firewall` shows its
 rejected connections by address and port, not domain
-([firewall.md](firewall.md#quick-ref-common-tasks)). On ports other than 80 and 443, or
+([firewall.md](../explanation/firewall.md#quick-ref-common-tasks)). On ports other than 80 and 443, or
 with `firewall.check_hostnames = false`, the firewall allows addresses, not names: a denied
 domain stays reachable there through any address it shares with an allowed one
-([firewall.md](firewall.md#limits)).
+([firewall.md](../explanation/firewall.md#limits)).
 
 ### `firewall.check_hostnames`
 
@@ -188,7 +188,7 @@ domain stays reachable there through any address it shares with an allowed one
 Whether the firewall checks the name in the agent's web traffic to allowlisted domains: the
 TLS server name on port 443, the HTTP `Host` on port 80 must be an allowlisted domain. With
 `false`, an allowlisted domain's addresses are open to every site they serve
-([firewall.md](firewall.md#hostnames-the-relay)). Turn it off for tools that send TLS
+([firewall.md](../explanation/firewall.md#hostnames-the-relay)). Turn it off for tools that send TLS
 without a server name, or other traffic on those ports.
 
 ```toml
@@ -204,7 +204,7 @@ registry on your LAN. The firewall's resolver drops any other answer that holds 
 loopback, link-local or CG-NAT address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
 `100.64.0.0/10`, `169.254.0.0/16`, `127.0.0.0/8`, IPv6 `fe80::/10`, `fd00::/8`), so an
 allowlisted domain's DNS can't open your LAN, your Docker host or a cloud VM's metadata
-service ([firewall.md](firewall.md#limits)). An entry covers its subdomains. It allows
+service ([firewall.md](../explanation/firewall.md#limits)). An entry covers its subdomains. It allows
 nothing by itself: the domain must also be allowlisted.
 
 ```toml
@@ -256,7 +256,7 @@ mounts = [
 ```
 
 Docker's default is read-write: write `readonly` unless the agent must write the host path.
-Mount outside the clone (`/opt/...`, not `/workspaces/...`): see [dev-env.md](dev-env.md).
+Mount outside the clone (`/opt/...`, not `/workspaces/...`): see [dev-env.md](../how-to/dev-env.md).
 
 ### `symlinks`
 
@@ -265,7 +265,7 @@ Mount outside the clone (`/opt/...`, not `/workspaces/...`): see [dev-env.md](de
 Symlinks to make in the agent container, `"target:link"`: put a mounted file or dir where
 the agent or your project looks for it. Both paths are in the container, absolute or
 `~/...` (`~` is `/home/agent`). For an agent's own files, use its table: see
-[agents.md](agents.md#your-agent-settings).
+[agents.md](../how-to/agents.md#your-agent-settings).
 
 ```toml
 mounts = ["type=bind,src=~/.config/tool,dst=/mnt/tool,readonly"]
@@ -313,7 +313,7 @@ ports = ["5173", "8080:80"]
 ```
 
 Off by default, and a loosening: the page you open runs the agent's code in your browser,
-outside the firewall. Read [dev-server.md](dev-server.md) before listing one, and check a
+outside the firewall. Read [dev-server.md](../explanation/dev-server.md) before listing one, and check a
 project file's `ports` as you would its code.
 
 ### `post_start`
@@ -337,7 +337,7 @@ doesn't start the agent: fix the line, or drop it from the file that sets it
 
 They don't run on a plain `docker start`, or when `up` finds the agent already running.
 Pandora doesn't track whether a line ran before: a line that is only needed once checks
-for itself ([dev-env.md](dev-env.md#lifecycle-commands)). A line that needs the network
+for itself ([dev-env.md](../how-to/dev-env.md#lifecycle-commands)). A line that needs the network
 needs its registry's domains in the allowlist.
 
 ### `repos`
@@ -345,7 +345,7 @@ needs its registry's domains in the allowlist.
 `string[]`, default `[]`; appended across files.
 
 Other git repos the agent works on in this project, each cloned beside or inside this one
-under `/workspaces` ([multi-repo.md](multi-repo.md)). An entry is `"HOST_PATH[:DEST]"`, as
+under `/workspaces` ([multi-repo.md](../how-to/multi-repo.md)). An entry is `"HOST_PATH[:DEST]"`, as
 Docker's `-v`:
 
 ```toml
@@ -386,7 +386,7 @@ the podman extension in the project image: uncomment `RUN pandora-install podman
 `.pandora/Dockerfile` ([images.md](images.md#extensions)); without it, `up` refuses. `up`
 also refuses an image with a setuid or setgid program. This
 hands the agent more of the host's kernel: user namespaces, mounts, and a wider seccomp
-profile. Read [docker-in-docker.md](docker-in-docker.md#containers-inside-the-agent-container)
+profile. Read [docker-in-docker.md](../explanation/docker-in-docker.md#containers-inside-the-agent-container)
 for what it costs before you turn it on.
 
 ```toml
@@ -434,7 +434,7 @@ symlinks = ["/opt/agent-git/config:~/.config/git/config"]
 
 Mount the directory, not the file: a single-file mount keeps the file it saw at create, and
 editors that save by replacing the file never reach the running container. Signing and push
-recipes: [git.md](git.md#signing-and-pushing).
+recipes: [git.md](../explanation/git.md#signing-and-pushing).
 
 ### `log.dir`, `log.max_size`, `log.max_file`
 
@@ -468,7 +468,7 @@ log.max_file = 5             # files kept, the current one included
 ### `session.request_timeout`, `session.max_connections`, `session.git_push_fetch_timeout`, `session.stop_grace_period`
 
 Limits of the socket a `pandora AGENT` session serves the agent's `origin` on
-([git.md](git.md#the-agents-origin)): all `int`, at least 1; the last file that sets one wins.
+([git.md](../explanation/git.md#the-agents-origin)): all `int`, at least 1; the last file that sets one wins.
 
 ```toml
 session.request_timeout = 10        # seconds a connection gets to send its request line
@@ -567,4 +567,4 @@ suggests the other form:
 - `build` and `config` say it in a line.
 
 Use it to test a change to the allowlist or the `Dockerfile` on a branch, yours or the
-agent's, before merging it: [security.md](security.md#review-pandora-changes).
+agent's, before merging it: [security.md](../explanation/security.md#review-pandora-changes).

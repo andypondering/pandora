@@ -183,7 +183,7 @@ def _refuse(image: str, *, newer: bool = False) -> NoReturn:
         else f"is not a base image Pandora {__version__} can run:"
     )
     raise Error(
-        f"FROM {image} {why} edit .pandora/Dockerfile to FROM {want} (docs/images.md)"
+        f"FROM {image} {why} edit .pandora/Dockerfile to FROM {want} (docs/reference/images.md)"
     )
 
 

@@ -37,7 +37,7 @@ RUN groupadd -g 1000 agent && useradd -m -u 1000 -g agent -s /bin/bash agent \
   && install -d /etc/pandora && touch /etc/pandora/agents /etc/pandora/extensions
 
 # No setuid or setgid programs: nested_containers runs the agent without no-new-privileges
-# (docs/security.md); the podman extension keeps it so.
+# (docs/explanation/security.md); the podman extension keeps it so.
 RUN find / -xdev -type f -perm /6000 -exec chmod ug-s {} +
 
 ENV SHELL=/bin/bash EDITOR=vim VISUAL=vim

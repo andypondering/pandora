@@ -10,7 +10,7 @@ that fixes it and how other tools handle the same situation.
 
 Add this to the agent's instruction file (`AGENTS.md`, `CLAUDE.md`, ...). In Pandora, keep
 the file on your host and link it into the container:
-[agents.md](agents.md#your-agent-settings).
+[agents.md](../how-to/agents.md#your-agent-settings).
 
 ```markdown
 ## Session start (do this first, before any skill or task)

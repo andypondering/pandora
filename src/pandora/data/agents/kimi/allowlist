@@ -1,7 +1,8 @@
 # kimi's runtime domains for a Kimi account sign-in, in both of its regions. GitHub and npm's
 # registry (download) are needed only at build; telemetry, the update check and kimi's own
 # ripgrep and fd downloads (code.kimi.com) stay blocked.
-# API keys (Moonshot's open platform) are the user's to allow: docs/agents/kimi.md lists them.
+# API keys (Moonshot's open platform) are the user's to allow:
+# docs/reference/agents/kimi.md lists them.
 # sign-in
 auth.kimi.com
 auth.kimi.ai

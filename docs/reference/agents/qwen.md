@@ -1,7 +1,7 @@
 # qwen
 
 Alibaba's Qwen Code, run by Pandora as `pandora qwen`. What is the same for every agent:
-[agents.md](../agents.md).
+[agents.md](../../how-to/agents.md).
 
 ## Enabling qwen
 
@@ -104,7 +104,7 @@ symlinks = [
 ```
 
 Then `pandora up`. Pandora's image leaves `/etc/qwen-code` empty for this link. The general rules (mount the folder, link single files, adding later):
-[agents.md](../agents.md#your-agent-settings).
+[agents.md](../../how-to/agents.md#your-agent-settings).
 
 **`settings.json` goes to `/etc/qwen-code/system-defaults.json`, not `~/.qwen`.** qwen saves
 what you pick in `/auth`, `/model` and `/settings` to `~/.qwen/settings.json`, which would
@@ -131,7 +131,7 @@ in the project's volume, and a project's `.qwen/settings.json` override it key b
 ## Updating qwen
 
 **Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../self-update.md). `qwen update` fails: it needs to write the folder above
+[self-update.md](../../explanation/self-update.md). `qwen update` fails: it needs to write the folder above
 its install, `/usr/local/lib`, which is root's (it says "Another update is already in
 progress": its lock file can't be made there).
 
