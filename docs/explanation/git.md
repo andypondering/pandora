@@ -57,9 +57,10 @@ Pandora seeds each new clone so that it looks as if the agent had run
 
 ### How agents see their clone
 
-Most coding agents are built for a shared checkout, so when `git status` says a branch is
-behind `origin/main`, they often ask you to pull — even though in clone mode only the
-agent can update its own clone. Pandora does not refresh the clone automatically on session
+Most coding agents are built for a shared checkout, so they often treat `origin` as a
+remote git host or, when `git status` says a branch is behind `origin/main`, ask you to
+pull — even though in clone mode `origin` is your repo and only the agent can update its
+own clone. Pandora does not refresh the clone automatically on session
 start (which would move the agent's branches) or inject hidden prompts; adding a short note
 in your agent's instruction file handles it
 ([how-to/agents.md](../how-to/agents.md#tell-your-agent-about-its-clone)).

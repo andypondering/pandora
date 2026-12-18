@@ -53,9 +53,9 @@ work as in any clone: the agent's `git pull` fetches your branches and tags, and
   in the container, and you get the branch with your next `git fetch pandora`.
 - The agent can't `git pull` a branch only it pushed: your repo has no such branch, so its
   `origin/*` never gets it back.
-- Used to working in your checkout, an agent may read "behind `origin/main`" as yours to
-  fix and ask you to pull. An instruction to update its own branches at session start
-  fixes it ([agents.md](agents.md#tell-your-agent-about-its-clone)).
+- Used to working in your checkout, an agent may treat `origin` as a remote git host or
+  read "behind `origin/main`" as yours to fix and ask you to pull. A short clone note in
+  its instruction file fixes it ([agents.md](agents.md#tell-your-agent-about-its-clone)).
 
 ## Fetch the agent's tags
 
@@ -196,7 +196,8 @@ env = ["GH_TOKEN"]
 Or run `gh auth setup-git` in the container when your project's image has `gh`. Use a
 fine-grained token for this one repo, with only the permissions the agent needs (contents
 and pull requests). The agent's own `origin` stays your repo; it pushes to GitHub through a
-remote it adds, with `github.com` on the allowlist (installing copilot puts it there:
+remote it adds (such as `github` — `gh` and `glab` ignore Pandora's `origin` URL and pick
+the forge remote), with `github.com` on the allowlist (installing copilot puts it there:
 [copilot.md](../reference/agents/copilot.md#signing-in)).
 
 ## Move or rename the repo

@@ -141,13 +141,18 @@ on every run.
 
 ## Tell your agent about its clone
 
-Used to working in your checkout, an agent may read "behind `origin/main`" as yours to fix
-and ask you to pull, although the clone that is behind is its own
-([why](../explanation/git.md#how-agents-see-their-clone)). Add this to the agent's instruction file
-(`AGENTS.md`, `CLAUDE.md`, ...), kept on your host and linked in as
-[above](#use-your-own-agent-settings):
+Used to working in your checkout, an agent may treat `origin` as a remote git host or read
+"behind `origin/main`" as yours to fix and ask you to pull, although the clone is its own
+and `origin` is your repo on the host ([why](../explanation/git.md#how-agents-see-their-clone)).
+Add this to the agent's instruction file (`AGENTS.md`, `CLAUDE.md`, ...), kept on your host
+and linked in as [above](#use-your-own-agent-settings):
 
 ```markdown
+## Git
+- This workspace is an isolated clone; `origin` is the user's repo on the host, not a remote git host.
+- The user fetches your local branches for review; pushing to `origin` only triggers their fetch into `pandora/*`.
+- Differences between local branches and `origin/*` are expected during review; don't treat them as errors or ask the user to pull (only you can update this clone).
+
 ## Session start (do this first, before any skill or task)
 1. `git fetch origin`
 2. For each local branch with an `origin/<name>` counterpart:
