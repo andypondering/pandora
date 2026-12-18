@@ -10,12 +10,14 @@ from pandora.config import Port
 
 
 def free_port() -> int:
+    """A loopback TCP port that is free at the time of the call."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
 
 def wait_for(pred, timeout=5.0):
+    """Poll `pred` until it is true or `timeout` seconds pass; whether it came true."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if pred():
@@ -25,10 +27,12 @@ def wait_for(pred, timeout=5.0):
 
 
 def echo_argv(firewall: str, port: int) -> list[str]:
-    return ["cat"]  # stands in for the exec: echoes the connection back
+    """Stands in for the exec argv: `cat` echoes the connection back."""
+    return ["cat"]
 
 
 def roundtrip(port: int, data: bytes) -> bytes:
+    """Send `data` to the loopback `port`, close the sending side; all that comes back."""
     with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
         c.sendall(data)
         c.shutdown(socket.SHUT_WR)
@@ -124,6 +128,7 @@ def test_stops_open_connections_at_the_end():
 
 
 def _connects(port: int) -> bool:
+    """Whether something listens on the loopback `port`."""
     try:
         socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
     except OSError:

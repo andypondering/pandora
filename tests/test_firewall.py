@@ -139,6 +139,7 @@ def test_split_puts_host_gateway_with_the_addresses():
 
 
 def ruleset() -> str:
+    """The ruleset for a few IPv4 and IPv6 addresses, one listed twice."""
     return firewall.ruleset(
         ["140.82.121.4", "2001:db8::1", "140.82.121.3", "140.82.121.4"]
     )
@@ -236,6 +237,7 @@ def test_ruleset_leaves_the_host_sets_to_the_entrypoint():
 
 
 def output_rules(text: str) -> list[str]:
+    """The output chain's lines in ruleset `text`, stripped."""
     body = text.split("chain output {\n", 1)[1].split("\t}\n", 1)[0]
     return [line.strip() for line in body.splitlines()]
 
@@ -371,6 +373,7 @@ def test_ruleset_input_and_forward_chains():
 
 # `nft -j list ruleset` checks
 
+# `nft -j list ruleset` objects: its leading metainfo, and a table that isn't Pandora's.
 META = {"metainfo": {"version": "1.0.9", "release_name": "x", "json_schema_version": 1}}
 OTHER = [
     {"table": {"family": "ip", "name": "filter", "handle": 1}},
@@ -380,6 +383,7 @@ OTHER = [
 
 
 def dns_set(name: str, elems: list[str]) -> dict:
+    """The `nft -j` object of Pandora's DNS set `name` (dns_v4 or dns_v6) holding `elems`."""
     kind = "ipv4_addr" if name == "dns_v4" else "ipv6_addr"
     body = {
         "family": "inet",
@@ -398,6 +402,8 @@ def pandora_table(
     chains=("output", "input", "forward"),
     dns=(["10.2.0.1"], ["fd00::53"]),
 ) -> list[dict]:
+    """Pandora's table as `nft -j` lists it: the DNS sets (v4, v6), `chains` with `policy`,
+    and one output rule."""
     objs: list[dict] = [{"table": {"family": "inet", "name": "pandora", "handle": 9}}]
     objs += [dns_set("dns_v4", dns[0]), dns_set("dns_v6", dns[1])]
     for name in chains:
@@ -410,6 +416,7 @@ def pandora_table(
 
 
 def listing(*objs: dict) -> dict:
+    """A whole `nft -j list ruleset` output holding `objs`."""
     return {"nftables": [META, *objs]}
 
 
@@ -663,6 +670,7 @@ def test_nameservers_refuses_none_or_malformed(text):
 
 
 def project() -> Project:
+    """A project at a fixed host path; nothing is created on disk."""
     path = Path("/home/u/code/proj")
     key = project_key(path)
     return Project(main_worktree=path, here=path, key=key, state_dir=Path("/s") / key)
@@ -815,7 +823,7 @@ def test_dns_log_names_a_blocked_name_again_after_another():
 
 
 class FakeDocker:
-    """Stands in for pandora.docker: records calls; once started, nft lists our table."""
+    """Stands in for pandora.docker: records calls; once started, nft lists Pandora's table."""
 
     def __init__(
         self, monkeypatch, exits: bool = False, nat: bool = False, label: str = "false"
@@ -877,9 +885,11 @@ class FakeDocker:
 
 
 def project_in(tmp_path) -> Project:
+    """project() with its state dir in tmp_path."""
     return dataclasses.replace(project(), state_dir=tmp_path / "state")
 
 
+# The calls checking the loaded firewall, in order.
 CHECKS = ["exec nft -j list ruleset", f"exec cat {firewall.UPSTREAM}",
           "exec cat /etc/resolv.conf"]  # fmt: skip
 
@@ -1009,6 +1019,7 @@ class FakeReload(FakeDocker):
 
 
 def reload(p, allowlist=("github.com",), check=False):
+    """firewall.reload of p's firewall with `allowlist`, the hostname check `check`."""
     firewall.reload(
         p, list(allowlist), "sha256:1", check_hostnames=check, config_hash="h1"
     )

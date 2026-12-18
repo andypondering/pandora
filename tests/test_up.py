@@ -25,6 +25,7 @@ RUN_IMAGE, RUN_ID, FW_ID = "run-img", "sha256:run", "sha256:fw"
 
 
 def project(tmp_path) -> Project:
+    """A project at a fixed host path, its state dir in tmp_path (not created)."""
     path = Path("/home/u/code/proj")
     key = project_key(path)
     return Project(main_worktree=path, here=path, key=key, state_dir=tmp_path / key)
@@ -36,6 +37,7 @@ def with_w(p: Project, here: Path) -> Project:
 
 
 def fw_argv(p: Project, cfg: Config = CONFIG) -> list[str]:
+    """The firewall create argv up should run for `cfg`, with AGENT installed."""
     allowlist = firewall.compose(cfg.allowlist, [AGENT])
     check = cfg.check_hostnames is not False
     return firewall.create_argv(
@@ -44,6 +46,7 @@ def fw_argv(p: Project, cfg: Config = CONFIG) -> list[str]:
 
 
 def agent_argv(p: Project, cfg: Config = CONFIG) -> list[str]:
+    """The agent container create argv up should run for `cfg`, with AGENT installed."""
     return containers.agent_create_argv(p, RUN_IMAGE, RUN_ID, [AGENT], cfg)
 
 
@@ -169,6 +172,7 @@ class Fake:
 
 
 def up(p, *, recreate=False, answer=True, cfg=CONFIG):
+    """containers.up, answering every question with `answer`: (questions asked, said)."""
     asked: list[str] = []
     said: list[str] = []
 
@@ -182,15 +186,18 @@ def up(p, *, recreate=False, answer=True, cfg=CONFIG):
 
 @pytest.fixture
 def p(tmp_path):
+    """The project under test."""
     return project(tmp_path)
 
 
 @pytest.fixture
 def fake(monkeypatch, p):
+    """The faked docker world for p; set its fields to shape it, read its events."""
     return Fake(monkeypatch, p)
 
 
 def volume_create(p, name):
+    """The event of creating volume `name` with p's project label."""
     return (
         f"docker volume create --label {docker.PROJECT_LABEL}={p.main_worktree} {name}"
     )
@@ -455,6 +462,7 @@ LINKS = Config(allowlist=("github.com",), symlinks=(("/mnt/a", "/home/agent/a"),
 
 
 def link_event() -> str:
+    """The event of making LINKS' symlinks in the agent container."""
     return " ".join(["exec", *containers.link_argv(LINKS.symlinks)])
 
 
@@ -495,6 +503,7 @@ def test_up_keeps_the_containers_when_a_link_fails(fake, p):
 
 
 def run_link_script(*args: str) -> subprocess.CompletedProcess:
+    """Run the link script here with `args`; doesn't check its exit code."""
     return subprocess.run(
         ["bash", "-c", containers.LINK_SCRIPT, "bash", *args],
         check=False, capture_output=True, text=True,
@@ -576,6 +585,7 @@ def test_up_refuses_a_volume_of_another_project(fake, p):
 
 
 def down(p, *, volumes=False, answer=True):
+    """containers.down, answering every question with `answer`: the questions asked."""
     asked: list[str] = []
 
     def ask(question):
@@ -642,6 +652,7 @@ def test_down_volumes_without_volumes_asks_nothing(fake, p):
 
 
 def lifecycle(fn, p) -> None:
+    """Run containers.start or containers.stop (`fn`) on p, its messages dropped."""
     fn(p, say=lambda m: None)
 
 
@@ -688,6 +699,7 @@ HOOKS = Config(allowlist=("github.com",), post_start=("uv sync", "make dev"))
 
 
 def hooks(fake) -> list[str]:
+    """The post_start lines fake ran, in order."""
     return [e for e in fake.events if e.startswith("hook")]
 
 
@@ -752,6 +764,7 @@ def test_stop_refuses_a_container_of_another_project_before_stopping(fake, p, wh
 
 
 def ensure(p) -> None:
+    """containers.ensure_running with CONFIG, its messages dropped."""
     containers.ensure_running(p, CONFIG, say=lambda m: None)
 
 
@@ -800,12 +813,14 @@ def test_check_installed(fake, p):
 
 
 def reload_firewall(p, cfg=CONFIG):
+    """containers.reload_firewall with `cfg`: what it said."""
     said: list[str] = []
     containers.reload_firewall(p, cfg, say=said.append)
     return said
 
 
 def save_fw_record(p, cfg=CONFIG, image=FW_ID):
+    """Record the firewall as made from `cfg` and `image`, as up records it."""
     allowlist = list(firewall.compose(cfg.allowlist, [AGENT]))
     argv = containers.split_hash(fw_argv(p, cfg))[0]
     containers.save_record(p.state_dir / "firewall.json", argv, [image, *allowlist])
@@ -892,6 +907,7 @@ def test_up_without_w_hints_at_it_with_the_change(fake, p, tmp_path):
 
 
 def check(p, answer=True):
+    """containers.check_worktree for `claude`, answering `answer`: (its result, asked, said)."""
     asked: list[str] = []
     said: list[str] = []
 

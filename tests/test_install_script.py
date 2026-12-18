@@ -51,12 +51,14 @@ def env(tmp_path) -> dict[str, str]:
 
 
 def install(env: dict[str, str], *args: str) -> subprocess.CompletedProcess:
+    """Run install.sh with `args` under POSIX sh; doesn't check its exit code."""
     return subprocess.run(
         ["sh", str(SCRIPT), *args], env=env, check=False, capture_output=True, text=True
     )
 
 
 def run_bin(env: dict[str, str], name: str, *args: str) -> str:
+    """Run the installed command `name`; its stdout, stripped."""
     out = subprocess.run(
         [f"{env['XDG_BIN_HOME']}/{name}", *args], env=env, check=False, capture_output=True
     )

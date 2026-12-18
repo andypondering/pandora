@@ -1,7 +1,4 @@
-"""Docker smoke tests for the project image: built from `.pandora/`, labelled, agents installed.
-
-Docker tests are slow: `uv run pytest -m docker` to run these.
-"""
+"""Docker smoke tests for the project image: built from `.pandora/`, labelled, agents installed."""
 
 import subprocess
 
@@ -20,6 +17,7 @@ def sh(*args: str) -> str:
 
 
 def make_project(tmp_path, agents: list[str]) -> Project:
+    """A project in tmp whose `.pandora/Dockerfile` installs `agents` on the default base."""
     path = tmp_path / "proj"
     (path / ".pandora").mkdir(parents=True)
     (path / ".pandora" / "Dockerfile").write_text(

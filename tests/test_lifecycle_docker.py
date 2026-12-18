@@ -2,7 +2,6 @@
 `ensure_running`) and the pass-through commands: real images, firewall, agent container,
 clone and helper.
 
-Docker tests are slow: `uv run pytest -m docker` to run these.
 The project image is the default base image with no agents.
 """
 
@@ -34,6 +33,7 @@ def sh(*args: str, cwd: Path | None = None, check: bool = True) -> str:
 
 
 def git(cwd: Path, *args: str) -> str:
+    """Run git in `cwd` with a committer identity set, so commits work without a config."""
     return sh("git", "-c", "user.name=t", "-c", "user.email=t@t", *args, cwd=cwd)
 
 
@@ -63,6 +63,7 @@ def project(tmp_path, monkeypatch, default_base):
 
 
 def up(p: Project, *, cfg=CONFIG, recreate=False, answer=True):
+    """containers.up, answering every question with `answer`: (questions asked, said)."""
     asked: list[str] = []
     said: list[str] = []
 
@@ -75,6 +76,7 @@ def up(p: Project, *, cfg=CONFIG, recreate=False, answer=True):
 
 
 def down(p: Project, *, volumes=False) -> list[str]:
+    """containers.down, answering yes to every question: the questions asked."""
     asked: list[str] = []
 
     def ask(question):
@@ -92,15 +94,18 @@ def saying() -> tuple[list[str], dict]:
 
 
 def in_clone(p: Project, *args: str) -> str:
+    """Run git `args` as agent in p's clone, in the running container."""
     return sh("docker", "exec", "-u", "agent", p.container,
               "git", "-C", workspace(p), *args)  # fmt: skip
 
 
 def agent_commit(p: Project, msg: str) -> None:
-    in_clone(p, "commit", "-q", "--allow-empty", "-m", msg)  # identity from gitconfig
+    """An empty commit `msg` in p's clone, made as the agent with the configured identity."""
+    in_clone(p, "commit", "-q", "--allow-empty", "-m", msg)
 
 
 def running(container: str) -> bool:
+    """Whether `container` exists and runs."""
     out = sh("docker", "inspect", "-f", "{{.State.Running}}", container, check=False)
     return out == "true"
 
@@ -110,6 +115,7 @@ def container_id(container: str) -> str:
 
 
 def interfaces(container: str) -> set[str]:
+    """The network interface names `container` sees."""
     return set(sh("docker", "exec", container, "ls", "/sys/class/net").split())
 
 

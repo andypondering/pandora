@@ -1,6 +1,5 @@
 """Docker smoke tests for clone mode: the real helper against a real container and volume.
 
-Docker tests are slow: `uv run pytest -m docker` to run these.
 They run a real project image: the default base image with no agents.
 """
 
@@ -31,6 +30,7 @@ def sh(*args: str, cwd: Path | None = None) -> str:
 
 
 def git(cwd: Path, *args: str) -> str:
+    """Run git in `cwd` with a committer identity set, so commits work without a config."""
     return sh("git", "-c", "user.name=t", "-c", "user.email=t@t", *args, cwd=cwd)
 
 
@@ -78,6 +78,7 @@ def project(tmp_path, monkeypatch, project_image):
 
 
 def start(p: Project, label: str) -> None:
+    """Run p's agent container, no firewall: clone volume and session socket dir mounted."""
     sh(
         "docker", "run", "-d", "--name", p.container, "--label", label,
         "-u", "agent", "-v", f"{p.volume}:/workspaces",
@@ -87,18 +88,21 @@ def start(p: Project, label: str) -> None:
 
 
 def seeded(p: Project) -> None:
+    """Seed p's clone from the host repo, with the host's `pandora` remote and the outbox."""
     add_remote(p, primary(p))
     ensure_outbox(p, p.dest)
     seed(p, primary(p))
 
 
 def in_clone(p: Project, *args: str) -> str:
+    """Run git `args` as agent in p's clone, in the running container."""
     return sh(
         "docker", "exec", "-u", "agent", p.container, "git", "-C", workspace(p), *args
     )
 
 
 def agent_commit(p: Project, msg: str) -> None:
+    """An empty commit `msg` in p's clone, made as the agent."""
     in_clone(p, "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-q", "--allow-empty", "-m", msg)  # fmt: skip
 
 

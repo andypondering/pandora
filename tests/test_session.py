@@ -34,6 +34,7 @@ while data := s.recv(65536):
 
 
 def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    """Run git in `cwd` with a committer identity set, so commits work without a config."""
     return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
         cwd=cwd, check=check, capture_output=True, text=True,
@@ -41,6 +42,7 @@ def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProces
 
 
 def wait_for(predicate, seconds: float = 10) -> bool:
+    """Poll `predicate` until it is true or `seconds` pass; whether it came true."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if predicate():
@@ -66,6 +68,8 @@ def project(tmp_path, monkeypatch) -> Project:
 
 
 def connect(path: Path) -> socket.socket:
+    """Connect to the Unix socket at `path` from its dir: the full path is longer than
+    sun_path holds. 10 s timeout."""
     s = socket.socket(socket.AF_UNIX)
     cwd = os.open(".", os.O_RDONLY)
     try:

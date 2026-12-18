@@ -10,12 +10,14 @@ from pandora.project import Project, Repo, project_key
 
 
 def project() -> Project:
+    """A project at a fixed host path; nothing is created on disk."""
     path = Path("/home/u/code/proj")
     key = project_key(path)
     return Project(main_worktree=path, here=path, key=key, state_dir=Path("/s") / key)
 
 
 P = project()
+# Every exec argv starts so: the agent user, in the clone.
 PREFIX = ["docker", "exec", "-i", "-u", "agent", "-w", workspace(P)]
 
 

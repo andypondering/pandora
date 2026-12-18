@@ -14,6 +14,7 @@ from pandora.project import Project, Repo, project_key
 
 
 def project(main: str = "/home/u/code/proj") -> Project:
+    """A project at host path `main`; nothing is created on disk."""
     path = Path(main)
     key = project_key(path)
     return Project(main_worktree=path, here=path, key=key, state_dir=Path("/s") / key)

@@ -16,9 +16,8 @@ from pandora.project import Project, RepoEntry, locate, resolve_repos
 
 ROOT = Path(__file__).resolve().parent.parent  # holds the git-remote-pandora wrapper
 
-# Plays the container: exec/run run locally, /workspaces and /var/lib/pandora mapped to temp
-# dirs;
-# inspect answers from a JSON state file.
+# Plays the container: exec and run run locally, with /workspaces and /var/lib/pandora mapped
+# to temp dirs; inspect answers from a JSON state file (set_state). Logs each subcommand.
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json, os, sys
 state = json.load(open(os.environ["FAKE_DOCKER_STATE"]))
@@ -56,6 +55,7 @@ os.execvpe(cmd[0], cmd, env)
 
 
 def git(cwd: Path, *args: str) -> str:
+    """Run git in `cwd` with a committer identity set, so commits work without a config."""
     return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
         cwd=cwd, check=True, capture_output=True, text=True,
@@ -93,7 +93,8 @@ def env(tmp_path, monkeypatch):
 def set_state(
     tmp_path: Path, ws: Path, running: bool | None, label: str | None
 ) -> None:
-    """running None: no container; label None: no volume."""
+    """Set what the fake docker reports: the container's running state and the label of
+    container and volume. running None: no container; label None: no volume."""
     container = None if running is None else {"running": running, "label": label}
     volume = None if label is None else {"label": label}
     lib = str(tmp_path / "lib")  # the container's /var/lib/pandora
@@ -102,10 +103,12 @@ def set_state(
 
 
 def docker_log(tmp_path: Path) -> list[str]:
+    """The docker subcommands run so far, in order."""
     return (tmp_path / "docker.log").read_text().split()
 
 
 def seeded(host: Path) -> tuple[Project, Path]:
+    """Seed host's clone as up does: the project and the clone's temp dir."""
     p = locate(host)
     add_remote(p, primary(p))
     ensure_outbox(p, p.dest)
@@ -290,6 +293,7 @@ def agent_env(env, tmp_path, monkeypatch):
 
 
 def wait_for_ref(host: Path, ref: str, sha: str) -> bool:
+    """Poll for up to 10 s until `ref` in host is at `sha`; whether it got there."""
     for _ in range(500):
         r = subprocess.run(
             ["git", "rev-parse", "-q", "--verify", ref],
@@ -383,11 +387,13 @@ def test_push_refreshes_origin_only(env):
 
 
 def last_logged(host: Path) -> str | None:
+    """The project's last activity log line without its timestamp; None if the log is empty."""
     lines = activity.read(activity.log_dir(locate(host)))
     return lines[-1][20:] if lines else None
 
 
 def helper_fails(host: Path) -> str:
+    """`git fetch pandora` in host, which must fail: its stderr."""
     r = subprocess.run(
         ["git", "fetch", "pandora"],
         check=False,
@@ -491,6 +497,7 @@ def test_fetch_and_push_another_repos_clone_through_the_helper(multi):
 
 
 def fetch_fails(repo: Path, url: str) -> str:
+    """Point repo's `pandora-proj` remote at `url` and fetch, which must fail: its stderr."""
     git(repo, "config", "remote.pandora-proj.url", url)
     r = subprocess.run(
         ["git", "fetch", "pandora-proj"],

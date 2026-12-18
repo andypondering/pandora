@@ -1,8 +1,6 @@
 """Docker smoke tests for the base images, per variant: user, tools, agents, no sudo.
-Installer-logic tests (refusals, tampered downloads) run on the default variant only.
 
-Docker tests are slow: `uv run pytest -m docker` to run these, the default variant only;
-`--distros` adds the other distros, `--agents` the real agent installs (README's Tests).
+Installer-logic tests (refusals, tampered downloads) run on the default variant only.
 """
 
 import base64
@@ -26,6 +24,7 @@ SAFE = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]  # as the ag
 def run(
     image: str, *cmd: str, opts: tuple[str, ...] = ()
 ) -> subprocess.CompletedProcess:
+    """`docker run --rm` of `cmd` in `image` with `opts`; doesn't check its exit code."""
     return subprocess.run(
         ["docker", "run", "--rm", *opts, image, *cmd],
         check=False, capture_output=True, text=True,
@@ -33,12 +32,14 @@ def run(
 
 
 def out(image: str, *cmd: str, opts: tuple[str, ...] = ()) -> str:
+    """As run, which must succeed: its stdout, stripped."""
     r = run(image, *cmd, opts=opts)
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
 
 
 def image_id(tag: str) -> str:
+    """The image ID of local image `tag`."""
     return subprocess.run(
         ["docker", "image", "inspect", "-f", "{{.Id}}", tag],
         check=True, capture_output=True, text=True,
@@ -242,6 +243,7 @@ PI_LIB = "/usr/local/lib/pi"  # pi's binary and the files it reads beside it
 
 
 def stable() -> str:
+    """claude's current `stable` release, from its release server."""
     return subprocess.run(
         ["curl", "-fsSL", f"{CLAUDE_RELEASES}/stable"],
         check=True, capture_output=True, text=True,
@@ -249,9 +251,9 @@ def stable() -> str:
 
 
 CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
-# codex's, opencode's, copilot's, kimi's, pi's and qwen's release metadata from GitHub's API, trimmed to what install.sh
-# reads: tests other than the `latest` installs spare the API's rate limit (60 calls an hour
-# per IP)
+# codex's, opencode's, copilot's, kimi's, pi's and qwen's release metadata from GitHub's
+# API, trimmed to what install.sh reads: tests other than the `latest` installs spare the
+# API's rate limit (60 calls an hour per IP).
 RELEASES = Path(__file__).parent / "data"
 
 
@@ -272,8 +274,8 @@ FAKE_RELEASE = "9.9.9"  # a codex release made up by the test: installs with no 
 
 
 def fake_release_script() -> str:
-    """Shell writing a self-consistent codex release FAKE_RELEASE to /tmp/releases/codex: its API
-    metadata, checksum list, package and (unchecked) signature per Linux target."""
+    """Shell writing a self-consistent codex release FAKE_RELEASE to /tmp/releases/codex:
+    its API metadata, checksum list, package and (unchecked) signature per Linux target."""
     pkg = io.BytesIO()
     with tarfile.open(fileobj=pkg, mode="w:gz") as tar:
         for name, data in [
@@ -301,8 +303,9 @@ def fake_release_script() -> str:
     )
 
 
-# A curl ahead of the real one: codex's, opencode's, copilot's, kimi's, pi's and qwen's API calls for a tagged release get
-# /tmp/releases' copy (404 when none), and TAMPER=ratelimit a refusal; codex's downloads come
+# A curl ahead of the real one: codex's, opencode's, copilot's, kimi's, pi's and qwen's API
+# calls for a tagged release get /tmp/releases' copy (404 when none), and TAMPER=ratelimit a
+# refusal; codex's downloads come
 # from there when it has them (FAKE_RELEASE). TAMPER=manifest edits claude's downloaded
 # manifest (its signature no longer matches), TAMPER=binary serves a fake claude binary (not
 # its checksum); for codex, TAMPER=sums edits the checksum list, TAMPER=package serves a fake
@@ -682,6 +685,7 @@ def test_codex_checks_the_exact_signer_and_keeps_a_cosign_on_path(default_base):
 def codex_with_fake_curl(
     base: str, spec: str, tamper: str = ""
 ) -> subprocess.CompletedProcess:
+    """`pandora-install spec` in `base` behind FAKE_CURL, with TAMPER=`tamper`."""
     script = FAKE_CURL + f"PATH=/tmp/bin:$PATH pandora-install {spec}\n"
     return run(base, "bash", "-c", script, opts=("-e", f"TAMPER={tamper}"))
 
@@ -741,6 +745,8 @@ def test_opencode_installed(with_opencode):
 def opencode_with_fake_curl(
     base: str, spec: str, tamper: str = ""
 ) -> subprocess.CompletedProcess:
+    """`pandora-install spec` in `base` behind FAKE_CURL, with TAMPER=`tamper`; stderr
+    ends with INSTALLED if the agent's binary is there afterwards."""
     script = FAKE_CURL + (
         f"PATH=/tmp/bin:$PATH pandora-install {spec}; s=$?\n"
         "[ ! -e /usr/local/bin/opencode ] || echo INSTALLED >&2\n"
@@ -794,6 +800,8 @@ def test_copilot_installed(with_copilot):
 def copilot_with_fake_curl(
     base: str, spec: str, tamper: str = ""
 ) -> subprocess.CompletedProcess:
+    """`pandora-install spec` in `base` behind FAKE_CURL, with TAMPER=`tamper`; stderr
+    ends with INSTALLED if the agent's binary is there afterwards."""
     script = FAKE_CURL + (
         f"PATH=/tmp/bin:$PATH pandora-install {spec}; s=$?\n"
         "[ ! -e /usr/local/bin/copilot ] || echo INSTALLED >&2\n"
@@ -848,6 +856,8 @@ def test_qwen_installed(with_qwen):
 
 
 def qwen_with_fake_curl(base: str, spec: str, tamper: str = "") -> subprocess.CompletedProcess:
+    """`pandora-install spec` in `base` behind FAKE_CURL, with TAMPER=`tamper`; stderr
+    ends with INSTALLED if the agent's binary is there afterwards."""
     script = FAKE_CURL + (
         f"PATH=/tmp/bin:$PATH pandora-install {spec}; s=$?\n"
         "[ ! -e /usr/local/bin/qwen ] || echo INSTALLED >&2\n"
@@ -897,6 +907,8 @@ def test_pi_installed(with_pi):
 
 
 def pi_with_fake_curl(base: str, spec: str, tamper: str = "") -> subprocess.CompletedProcess:
+    """`pandora-install spec` in `base` behind FAKE_CURL, with TAMPER=`tamper`; stderr
+    ends with INSTALLED if the agent's binary is there afterwards."""
     script = FAKE_CURL + (
         f"PATH=/tmp/bin:$PATH pandora-install {spec}; s=$?\n"
         "[ ! -e /usr/local/bin/pi ] || echo INSTALLED >&2\n"
@@ -952,6 +964,8 @@ def test_kimi_installed(with_kimi):
 
 
 def kimi_with_fake_curl(base: str, spec: str, tamper: str = "") -> subprocess.CompletedProcess:
+    """`pandora-install spec` in `base` behind FAKE_CURL, with TAMPER=`tamper`; stderr
+    ends with INSTALLED if the agent's binary is there afterwards."""
     script = FAKE_CURL + (
         f"PATH=/tmp/bin:$PATH pandora-install {spec}; s=$?\n"
         "[ ! -e /usr/local/bin/kimi ] || echo INSTALLED >&2\n"

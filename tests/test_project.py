@@ -20,6 +20,7 @@ from pandora.project import (
 
 
 def git(cwd: Path, *args: str) -> None:
+    """Run git in `cwd` with a committer identity set, so commits work without a config."""
     subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
         cwd=cwd,
@@ -29,6 +30,7 @@ def git(cwd: Path, *args: str) -> None:
 
 
 def repo(path: Path) -> Path:
+    """A new repo at `path` with one empty commit."""
     path.mkdir(parents=True)
     git(path, "init", "-q")
     git(path, "commit", "-q", "--allow-empty", "-m", "init")
@@ -37,6 +39,7 @@ def repo(path: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def no_outer_repo(tmp_path, monkeypatch):
+    """git never finds a repo above tmp_path, so "outside any repo" holds in a checkout."""
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
 
 
@@ -156,6 +159,7 @@ CFG = Path("/cfg/config.toml")  # the config file an entry came from
 
 
 def entry(host: Path, dest: str | None = None) -> RepoEntry:
+    """A config entry for the repo at `host`, from CFG."""
     return RepoEntry(host, dest, CFG)
 
 
@@ -221,6 +225,7 @@ def test_repos_remote_names_the_primary_dir_sanitized(tmp_path):
 
 
 def refused_repos(p, entries) -> str:
+    """The error resolve_repos raises for `entries`; fails the test if it raises none."""
     with pytest.raises(Error) as e:
         resolve_repos(p, entries)
     return str(e.value)

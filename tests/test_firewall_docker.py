@@ -1,7 +1,4 @@
-"""Docker behaviour tests for the firewall: what the agent's network namespace can reach.
-
-Docker tests are slow: `uv run pytest -m docker` to run these.
-"""
+"""Docker behaviour tests for the firewall: what the agent's network namespace can reach."""
 
 import json
 import socket
@@ -26,12 +23,14 @@ def sh(
 
 
 def make_project(tmp_path) -> Project:
+    """A project in tmp; nothing is created on disk."""
     path = tmp_path / "proj"
     key = project_key(path)
     return Project(main_worktree=path, here=path, key=key, state_dir=tmp_path / key)
 
 
-# test-only, so the firewall image carries no probe tools
+# The tests probe from this test-only image (nc, dig, ip, nft, curl, openssl), joined to
+# the firewall's netns as the agent is: the firewall image carries no probe tools.
 PROBE_IMAGE = "pandora-test-probe"
 PROBE_DOCKERFILE = """FROM debian:13-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -42,6 +41,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
 
 @pytest.fixture(scope="session")
 def fw_image() -> str:
+    """Build the probe image and the firewall image, once per run; the firewall's tag."""
     sh("docker", "build", "-q", "-t", PROBE_IMAGE, "-", input=PROBE_DOCKERFILE)
     return images.build_firewall()  # --pull: fetches debian:13-slim
 
@@ -94,6 +94,8 @@ def started(
     check_hostnames: bool = False,
     private_dns: tuple[str, ...] = (),
 ):
+    """Start a firewall with these lists and a probe in the agent's place, hardened as the
+    agent is; yield the project; remove both after. Fixtures `yield from` it."""
     p = make_project(tmp_path)
     entries = firewall.compose(allowlist, [], denylist=denylist, private_dns=private_dns)
     image_id = docker.image_id(fw_image)
@@ -112,6 +114,7 @@ OTHER_IP = "1.1.1.1"
 
 
 def reaches(container: str, host: str, port: int) -> bool:
+    """Whether a TCP connection from `container` to host:port opens within 3 s."""
     return sh("docker", "exec", container, "nc", "-z", "-w", "3", host, str(port),
               check=False).returncode == 0  # fmt: skip
 
@@ -130,6 +133,7 @@ def test_allowlisted_subdomain_reachable(fw):
 
 
 def lookup(container: str, name: str, server: str = "") -> subprocess.CompletedProcess:
+    """dig +short for `name` in `container`, at its resolver or `server`; one 3 s try."""
     at = [f"@{server}"] if server else []
     return sh("docker", "exec", container, "dig", "+short", "+tries=1", "+time=3", *at,
               name, check=False)  # fmt: skip
@@ -168,6 +172,7 @@ def test_agent_resolves_only_through_the_firewall(fw):
 
 
 def resolved_v4(fw) -> set[str]:
+    """The firewall's resolved_v4 set: the IPv4 addresses dnsmasq added from its answers."""
     listing = json.loads(sh("docker", "exec", fw.firewall, "nft", "-j", "list", "set",
                             "inet", "pandora", "resolved_v4").stdout)  # fmt: skip
     return {
@@ -274,6 +279,7 @@ def fw_host(tmp_path, fw_image, host_listener):
 
 
 def host_address(container: str) -> str:
+    """The IPv4 address firewall.HOST_NAME resolves to in `container`."""
     out = sh("docker", "exec", container, "getent", "ahostsv4", firewall.HOST_NAME)
     return out.stdout.split()[0]
 
@@ -485,12 +491,14 @@ def test_a_restarted_firewall_keeps_and_checks_the_hostname_check(fw_relay):
 
 
 def reload(p: Project, fw_image: str, allowlist, denylist=(), check_hostnames=False):
+    """firewall.reload of p's firewall with these lists."""
     entries = firewall.compose(allowlist, [], denylist=denylist)
     firewall.reload(p, entries, docker.image_id(fw_image),
                     check_hostnames=check_hostnames, config_hash="test")  # fmt: skip
 
 
 def started_at(container: str) -> str:
+    """When `container` last started, as docker inspect reports it."""
     return sh("docker", "inspect", "-f", "{{.State.StartedAt}}", container).stdout
 
 
@@ -568,6 +576,7 @@ def test_reload_keeps_open_connections(tmp_path, fw_image):
 
 
 def wait_for(condition, tries: int = 50) -> None:
+    """Poll `condition` every 0.1 s, `tries` times; fail the test if it never holds."""
     for _ in range(tries):
         if condition():
             return

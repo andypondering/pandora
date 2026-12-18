@@ -31,17 +31,20 @@ CONFIG = Config(
 
 
 def project() -> Project:
+    """A project at a fixed host path; nothing is created on disk."""
     path = Path("/home/u/code/proj")
     key = project_key(path)
     return Project(main_worktree=path, here=path, key=key, state_dir=Path("/s") / key)
 
 
 def without_hash(argv: list[str]) -> list[str]:
+    """argv less its config-hash `--label` pair, to compare the rest exactly."""
     i = argv.index(f"{docker.CONFIG_HASH_LABEL}={hash_of(argv)}")
     return argv[: i - 1] + argv[i + 1 :]
 
 
 def hash_of(argv: list[str]) -> str:
+    """The config hash in argv's config-hash label."""
     prefix = f"{docker.CONFIG_HASH_LABEL}="
     return next(a for a in argv if a.startswith(prefix)).removeprefix(prefix)
 
@@ -266,6 +269,7 @@ MISSING, STOPPED, RUNNING = (
 
 
 def plan(fw, agent, recreate_fw=False, recreate_agent=False):
+    """containers.plan with no recreate unless asked."""
     return containers.plan(fw, agent, recreate_fw, recreate_agent)
 
 
@@ -440,6 +444,7 @@ def test_create_argvs_label_the_worktree_only_with_w():
 
 # the nested_containers seccomp profile
 
+# What the profile's last rule allows on top of Docker's default profile.
 NESTED_SYSCALLS = {
     "unshare", "clone", "setns", "mount", "umount", "umount2", "pivot_root", "chroot",
     "mount_setattr", "move_mount", "open_tree", "fsopen", "fsconfig", "fsmount", "fspick",
@@ -448,6 +453,7 @@ NESTED_SYSCALLS = {
 
 
 def _profile() -> dict:
+    """The shipped nested_containers seccomp profile."""
     path = Path(__file__).parents[1] / "src/pandora/data/seccomp/nested.json"
     return json.loads(path.read_text())
 

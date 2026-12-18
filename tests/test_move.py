@@ -14,6 +14,7 @@ OLD, NEW = Path("/home/u/code/proj"), Path("/home/u/src/app")
 
 
 def project(path: Path, state: Path) -> Project:
+    """The project at host `path`, its state dir under `state`; nothing is created."""
     key = project_key(path)
     return Project(path, path, key, state / key)
 
@@ -29,6 +30,7 @@ def test_volume_pairs_rename_the_key_only():
 
 
 def r(dest: str, host: str = "/h", remote: str = "pandora-proj") -> Repo:
+    """A repo cloned at `dest`; host and remote rarely matter here."""
     return Repo(Path(host), dest, remote)
 
 
@@ -64,18 +66,22 @@ def test_placed_takes_the_resolved_and_carries_the_unlisted(tmp_path):
 
 
 def git(cwd: Path, *args: str) -> str:
+    """Run host git (HOST_GIT) in `cwd`: its stdout, stripped."""
     return subprocess.run(
         [*HOST_GIT, "-C", str(cwd), *args], check=True, capture_output=True, text=True
     ).stdout.strip()
 
 
 def init_git(path: Path) -> None:
+    """A new repo at `path` with a committer identity, as a clone in the volume."""
     git(path.parent, "init", "-q", str(path))
     git(path, "config", "user.name", "Pandora tests")
     git(path, "config", "user.email", "tests@example.invalid")
 
 
 def run_script(tmp_path: Path, before, after) -> subprocess.CompletedProcess:
+    """Run the replace script for the repos `before` -> `after` on tmp_path/ws, which
+    stands in for /workspaces; doesn't check its exit code."""
     argv = move.replace_argv(
         project(NEW, tmp_path), "img", before, after, move.dest_moves(before, after)
     )
@@ -148,6 +154,9 @@ def test_repoint_leaves_a_remote_the_user_changed(tmp_path):
 
 
 class Fake:
+    """Stands in for docker and the steps around relocate: records events; the containers,
+    volumes and images sets are what exists; a docker call holding `fail_on` fails."""
+
     def __init__(self, monkeypatch, tmp_path: Path):
         self.events: list[str] = []
         self.containers: set[str] = set()
@@ -194,6 +203,7 @@ class Fake:
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
+    """(Fake, the old project, the new project); each config lists only the primary."""
     monkeypatch.setattr(
         move,
         "resolve_repos",

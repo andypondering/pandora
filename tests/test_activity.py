@@ -13,6 +13,7 @@ NOON = time.struct_time((2026, 12, 12, 12, 0, 5, 5, 346, 0))
 
 @pytest.fixture
 def project(tmp_path) -> Project:
+    """A project in tmp; its state dir (the activity log's home) is not created."""
     return Project(
         main_worktree=tmp_path, here=tmp_path, key="k", state_dir=tmp_path / "state"
     )
@@ -47,6 +48,7 @@ def test_write_appends_in_utc(project, monkeypatch):
 
 
 def user_config(text: str, tmp_path: Path, monkeypatch) -> None:
+    """Make `text` the user config file for the rest of the test."""
     d = tmp_path / "user"
     d.mkdir()
     (d / "config.toml").write_text(text)

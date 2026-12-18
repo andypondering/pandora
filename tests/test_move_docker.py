@@ -1,7 +1,4 @@
-"""Docker test for `pandora repair` after a host mv: real volumes, images and helper.
-
-`uv run pytest -m docker tests/test_move_docker.py` on the host.
-"""
+"""Docker test for `pandora repair` after a host mv: real volumes, images and helper."""
 
 import os
 import subprocess
@@ -27,10 +24,12 @@ def sh(*args: str, cwd: Path | None = None) -> str:
 
 
 def git(cwd: Path, *args: str) -> str:
+    """Run git in `cwd` with a committer identity set, so commits work without a config."""
     return sh("git", "-c", "user.name=t", "-c", "user.email=t@t", *args, cwd=cwd)
 
 
 def in_volume(volume: str, image: str, script: str) -> str:
+    """Run the sh `script` as agent in `image`, with `volume` at /workspaces."""
     return sh("docker", "run", "--rm", "-u", "agent", "--entrypoint", "sh",
               "-v", f"{volume}:/workspaces", image, "-c", script)  # fmt: skip
 

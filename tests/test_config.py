@@ -35,16 +35,19 @@ def fake_agent(monkeypatch):
 
 
 def write(tmp_path: Path, text: str) -> Path:
+    """Write `text` as tmp_path/config.toml; its path."""
     path = tmp_path / "config.toml"
     path.write_text(text)
     return path
 
 
 def load_text(tmp_path: Path, text: str, env=ENV) -> Config:
+    """Load `text` as a config file, relative paths from MAIN."""
     return load_file(write(tmp_path, text), env, MAIN)
 
 
 def refused(tmp_path: Path, text: str, env=ENV) -> str:
+    """The error loading `text` raises, which must name the file."""
     with pytest.raises(Error) as e:
         load_text(tmp_path, text, env)
     assert str(tmp_path / "config.toml") in str(e.value)
@@ -329,6 +332,7 @@ def test_private_dns_unioned_across_files():
 
 
 def mount(tmp_path: Path, spec: str) -> str:
+    """The one mount `spec` becomes once loaded."""
     (c,) = load_text(tmp_path, f"mounts = ['{spec}']").mounts  # a literal: no escapes
     return c
 
@@ -756,10 +760,12 @@ def repo(tmp_path, monkeypatch) -> Path:
 
 
 def git_set(*args: str) -> None:
+    """Run `git config` with `args` in the current dir."""
     subprocess.run(["git", "config", *args], check=True)
 
 
 def git_get(path: Path, key: str) -> str:
+    """`key`'s value in the git config file at `path`."""
     r = subprocess.run(
         ["git", "config", "--file", str(path), key],
         capture_output=True,
@@ -846,6 +852,8 @@ def test_gitconfig_empty_identity_refused(tmp_path, repo):
 
 
 def header(system: str, user: str) -> str:
+    """The header `init` writes at the top of a config file, naming these system and user
+    config paths."""
     return f"""# Pandora configuration. Keys and examples: docs/reference/config.md in Pandora's repo
 #
 # Pandora reads four files, in this order:
@@ -881,6 +889,7 @@ def test_project_template_names_the_default_files():
 
 
 def load_project(tmp_path: Path, text: str) -> Config:
+    """Load `text` as a config file, relative paths from MAIN."""
     return load_file(write(tmp_path, text), ENV, MAIN)
 
 

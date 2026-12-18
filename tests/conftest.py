@@ -1,6 +1,8 @@
-"""Shared fixtures: Pandora's config and state dirs in tmp; recording the git commands
-Pandora runs on the host; the default base image. The Docker test groups: --distros,
---agents, --full (README's Tests section)."""
+"""Shared fixtures and the Docker test-group flags (README's Tests section).
+
+Every test runs with Pandora's system config, user config and state dirs in tmp
+(`pandora_dirs`, autouse); unit tests need no Docker, `-m docker` tests do.
+"""
 
 import subprocess
 
@@ -24,6 +26,7 @@ def pytest_addoption(parser) -> None:
 
 def pytest_configure(config) -> None:
     """A group flag implies `-m docker`, unless -m was given on the command line."""
+    # "not docker" is the pyproject addopts default: any other value came from the user.
     if any(config.getoption(f) for f in GROUPS) and config.option.markexpr == "not docker":
         config.option.markexpr = "docker"
 
@@ -56,7 +59,10 @@ def pandora_dirs(tmp_path_factory, monkeypatch) -> None:
 
 @pytest.fixture
 def git_calls(monkeypatch) -> list[list[str]]:
-    """Every git argv run through subprocess.run while the test runs (the calls still happen)."""
+    """Every git argv run through subprocess.run while the test runs.
+
+    Records, doesn't stub: the git commands still run.
+    """
     calls: list[list[str]] = []
     real_run = subprocess.run
 

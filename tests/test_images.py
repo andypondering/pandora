@@ -12,6 +12,7 @@ from pandora.project import Project, project_key
 
 
 def project(main: str = "/home/u/code/proj") -> Project:
+    """A project at host path `main`; nothing is created on disk."""
     path = Path(main)
     key = project_key(path)
     return Project(main_worktree=path, here=path, key=key, state_dir=Path("/s") / key)
@@ -166,6 +167,7 @@ def test_project_dockerfile_refuses_unknown_agent():
 
 
 def project_with_dockerfile(tmp_path, text: str = f"FROM {REPO}:0.1\n") -> Project:
+    """A project in tmp_path whose `.pandora/Dockerfile` is `text`."""
     p = project(str(tmp_path / "proj"))
     (p.main_worktree / ".pandora").mkdir(parents=True)
     (p.main_worktree / ".pandora" / "Dockerfile").write_text(text)
@@ -272,6 +274,8 @@ class FakeImages:
 
 V = pandora.__version__
 C = images.compatible_version(V)
+# Names of this release's base images a Dockerfile may use, with their variants; the tests
+# run them with no image present.
 MISSING = [(f"{REPO}:{C}", "debian"), (f"{REPO}:{C}-arch", "arch"), (f"{REPO}:{V}-debian", "debian")]
 
 

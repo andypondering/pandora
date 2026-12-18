@@ -1,7 +1,4 @@
-"""Docker smoke tests for the `-uid` image: IDs, owners and devcontainers' skip rules.
-
-Docker tests are slow: `uv run pytest -m docker` to run these.
-"""
+"""Docker smoke tests for the `-uid` image: IDs, owners and devcontainers' skip rules."""
 
 import subprocess
 
@@ -13,7 +10,8 @@ from pandora.project import Project, project_key
 
 pytestmark = pytest.mark.docker
 
-# the project image: the clashes devcontainers' rules handle
+# Stands in for a project image: a file owned by agent, and a taken uid (1500) and gid
+# (1600) for host IDs to clash with: the cases devcontainers' rules handle.
 STAND_IN = f"""\
 FROM {images.DEFAULT_TAG}
 RUN touch /home/agent/f && chown agent:agent /home/agent/f \
@@ -47,12 +45,14 @@ def project(tmp_path, default_base):
 
 
 def build(p: Project, ids: tuple[int, int]) -> None:
+    """Build p's `-uid` image for the host (uid, gid) `ids`; fails if no build is due."""
     argv = uid_build_argv(p, ids)
     assert argv
     docker.build("-uid image", argv, images.uid_dockerfile())
 
 
 def run(p: Project, *cmd: str, volume: bool = False) -> str:
+    """Run `cmd` in p's `-uid` image, with p's clone volume at /workspaces if `volume`."""
     mount = ["-v", f"{p.volume}:/workspaces"] if volume else []
     return sh("docker", "run", "--rm", *mount, p.uid_image, *cmd)
 

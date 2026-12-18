@@ -9,6 +9,7 @@ from pandora.remote import main, serve
 
 
 def talk(lines: bytes) -> tuple[str | None, bytes]:
+    """Feed `lines` to the helper as git would: the service it connects to, and its replies."""
     out = io.BytesIO()
     return serve(io.BytesIO(lines), out), out.getvalue()
 

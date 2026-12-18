@@ -72,6 +72,7 @@ PROJECT = project.Project(
 
 
 class Tty(io.StringIO):
+    """A stdin that says it is a terminal; its text answers the questions."""
     def isatty(self) -> bool:
         return True
 
@@ -88,6 +89,7 @@ class Worktree:
 
 @pytest.fixture(autouse=True)
 def worktree(monkeypatch) -> Worktree:
+    """Fake the worktree check and note for every test; set the returned Worktree's fields."""
     w = Worktree()
 
     def check(p, command, ask, say):
@@ -145,6 +147,7 @@ def calls(monkeypatch, logged) -> list[tuple]:
 
 @pytest.fixture
 def no_tty(monkeypatch):
+    """stdin is empty and no terminal: the CLI can't ask."""
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
 
 
@@ -664,6 +667,7 @@ def fresh(tmp_path, monkeypatch) -> tuple[Path, dict[str, str]]:
 
 
 def run_init(main: Path, env: dict[str, str]) -> list[str]:
+    """Run init's file writing for the repo `main`: what it said."""
     said: list[str] = []
     cli.init_files(main, env, said.append)
     return said
@@ -923,6 +927,8 @@ def test_config_text_says_where_the_config_comes_from():
 
 @pytest.fixture
 def relocations(monkeypatch, logged) -> list[tuple]:
+    """repair's checks and relocations, recorded; a move is pending until one ran or while
+    old and new differ."""
     done: list[tuple] = []
     monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
     monkeypatch.setattr(config, "load", lambda root, env: "CONFIG")
