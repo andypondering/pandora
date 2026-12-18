@@ -1,173 +1,127 @@
-# Report: filtering an agent's egress by hostname
+# Filtering an agent's egress by hostname
 
-Pandora's firewall allows the agent to reach the domains you allowlist, and nothing else
-([firewall.md](firewall.md)). Firewalls work on addresses, allowlists name domains, and
-every simple way to map one onto the other leaves a gap. This report covers the gaps, how
-other sandboxes close them, and why Pandora's firewall ended up with a resolver and a
-hostname relay. The findings apply to any egress allowlist for an agent.
+Packet firewalls filter IP addresses, whereas an agent's egress allowlist names domains.
+Every simple mapping between domains and IP rules leaves either broken sessions or an open
+exfiltration path. This article covers why static address filtering fails, what closing
+the gaps takes using Pandora's firewall ([firewall.md](firewall.md)) as a concrete case
+study, and the residual limits any hostname filter leaves behind.
 
-## Threat
+## Why address-only and static-resolution firewalls fail
 
-An agent running without permission prompts can be steered by anything it reads, and it
-holds your code. The allowlist is what stops it from sending that code anywhere: the
-firewall must allow exactly the listed sites, and keep allowing them while a session runs.
+1. **Resolving once at start breaks CDN-backed sites.** The common dev-container pattern—used
+   by [Claude Code's reference firewall](https://github.com/anthropics/claude-code/blob/main/.devcontainer/init-firewall.sh)—resolves
+   each allowed domain when rules load and permits those IPs. CDNs and load balancers
+   rotate answers quickly, so the agent is refused mid-session when it resolves a fresh
+   address.
+2. **Re-resolving on a timer still races.** Periodic host or container lookups can receive
+   a different answer from the CDN than the agent's own lookup, leaving the agent hitting an
+   IP the ruleset never saw.
+3. **Vendor-published IP ranges don't scale.** A few providers publish IP lists (such as
+   `api.github.com/meta`), yet most do not, and even GitHub serves subdomains such as
+   `raw.githubusercontent.com` from third-party CDN ranges not covered by its list.
+4. **An IP address does not identify a site.** Shared CDN addresses serve thousands of
+   unrelated domains. Allowing `github.com`'s CDN IP lets any connection to that IP reach
+   every other site hosted there (`curl --resolve other.example:443:<allowed-ip>
+   https://other.example`). Inspecting TLS Server Name Indication (SNI) directly in packet
+   rules is brittle because the field sits at variable offsets and a `ClientHello` can span
+   TCP segments.
+5. **Unfiltered DNS is an egress channel.** A resolver that forwards lookups for unlisted
+   domains lets an agent exfiltrate data encoded in DNS queries
+   (`<data>.attacker.example`).
 
-## Findings
+## Making the firewall the resolver
 
-1. **Resolving once breaks sites behind a CDN.** The common approach, used by Claude
-   Code's reference dev container firewall, resolves each allowed domain when the rules
-   load and allows the addresses it got. CDNs and load balancers answer from other
-   addresses later, and the agent is refused mid-session. Seen while building Pandora:
-   github.com moved to an address outside the set, and learn.microsoft.com, served by
-   Akamai, answered from an address that wasn't there at load time.
-2. **Re-resolving on a timer doesn't fix it.** The firewall's lookup and the client's can
-   get different answers from the same CDN, so the client may still use an address the
-   firewall never saw.
-3. **Vendor-published ranges cover one vendor.** GitHub publishes its ranges
-   (`api.github.com/meta`), most sites don't, and GitHub's list misses names it serves from
-   another CDN (`raw.githubusercontent.com`, on Fastly).
-4. **An address doesn't name a site.** Even with the right addresses, a CDN address
-   serves thousands of sites. Allowing one domain on it allows the rest:
-   `curl --resolve other.example:443:<allowed address> https://other.example` passes an
-   address-only firewall. nftables and iptables can't see hostnames; reading the TLS
-   server name from packets in the ruleset is fragile (it sits at varying offsets, and a
-   ClientHello can span segments), and no surveyed tool does it.
-5. **The resolver is an exit too.** A resolver that looks up any name lets the agent send
-   data out as queries (`<data>.attacker.example`).
+Putting the DNS resolver inside the firewall and coupling resolution to the packet rules
+closes CDN rotation and unlisted-domain DNS tunnelling together:
 
-## Pandora's design
+- Queries for allowlisted domains go upstream, and the firewall adds each returned IP
+  address to its allowed set **before** returning the DNS answer to the agent. The agent
+  always receives an address that is already permitted.
+- Queries for any unlisted domain receive a local failure (`NXDOMAIN`) and never leave the
+  firewall.
 
-### The firewall is the resolver
+Cilium's DNS-based policies (`toFQDNs`), OpenWrt's `dnsmasq` `nftset` rules and Docker
+Sandboxes' resolver all use this pattern.
 
-dnsmasq, in the firewall container, is the agent's only resolver. Names under an
-allowlisted domain go to the upstream nameservers, and dnsmasq adds each address in the
-answer to the allowed nftables sets (its `nftset` option) before the agent gets it. Any
-other name gets no answer upstream: dnsmasq refuses it, and no query leaves.
+In Pandora, `dnsmasq` inside the firewall container acts as the agent's sole resolver and
+populates nftables sets before answering. Three policy choices shape how it behaves:
 
-This fixes findings 1 and 2: the address allowed is the one the agent itself received.
-It fixes 5 for unlisted domains. Cilium's DNS-based policies (`toFQDNs`), OpenWrt's
-dnsmasq `nftset` allowlists and Docker Sandboxes' resolver work this way.
+- **Domains include subdomains**, matching `dnsmasq` semantics.
+- **No address expiry**: resolved addresses remain allowed for the firewall's lifetime
+  (whereas systems like Cilium expire entries by DNS TTL).
+- **Lazy resolution**: nothing is resolved on the host before start, so an unresolvable
+  allowlist entry fails at lookup time rather than blocking startup.
 
-Choices made along the way:
+## Checking hostnames at the connection layer
 
-- **A domain covers its subdomains**, as dnsmasq matches them. Most teams that allow a
-  site want its subdomains too; exact names would need a different resolver.
-- **No expiry.** Added addresses stay for the firewall's lifetime. Cilium follows DNS TTLs
-  (and caps the addresses per name); for sessions of a few hours, timeouts add moving parts
-  and gain nothing, since established connections stay open either way.
-- **Nothing is resolved on the host.** A domain that doesn't resolve no longer stops the
-  firewall from starting; the agent gets the error when it looks the name up.
-
-### A relay checks the name
-
-The resolver leaves finding 4: an allowed address still serves every site on it. Closing
-it needs a process that reads the name from each connection. Three designs exist:
+A resolver-driven IP allowlist still leaves shared addresses open to other sites hosted on
+the same CDN IP. Closing that requires a layer-7 process that inspects the hostname on each
+connection. Three architectures exist:
 
 | | Transparent relay | Explicit proxy (`HTTP_PROXY`, SOCKS) | TLS-terminating proxy |
 |---|---|---|---|
 | Other sites on an allowed address | closed | closed | closed |
-| Domain fronting (TLS server name differs from the `Host` inside) | open | open | closed, with a host match |
-| Shared-content names (`raw.githubusercontent.com`) | open | open | only with path rules |
-| Tools that ignore proxy settings | work | blocked, or need a transparent path too | as explicit |
-| Certificate in the agent's trust store; pinning breaks | no | no | yes |
+| Domain fronting (TLS SNI differs from inner `Host`) | open | open | closed, with a `Host` match |
+| Shared-content hosts (`raw.githubusercontent.com`) | open | open | only with path rules |
+| Tools that ignore proxy settings | work | blocked, or need a transparent fallback | same as explicit |
+| CA in the agent's trust store; pinning breaks | no | no | yes |
 
-Pandora uses a transparent relay: nftables redirects the agent's TCP to ports 80 and 443
-of resolver-answered addresses to HAProxy in the firewall. HAProxy reads the TLS server
-name (SNI) on 443 and the HTTP `Host` on 80, without decrypting. An allowlisted name is
-resolved through dnsmasq and dialled; any other name, or none, is refused.
-`firewall.check_hostnames` turns it off.
+Pandora runs a transparent relay (HAProxy) inside the firewall container for TCP ports 80
+and 443 to resolver-answered addresses:
 
-Why each choice:
+- **Transparent over explicit proxy**: tools inside the container need no proxy
+  environment variables, and programs that ignore `HTTP_PROXY` cannot accidentally bypass
+  the relay or break.
+- **No TLS termination**: the relay reads the TLS `SNI` on port 443 and the HTTP `Host`
+  header on port 80 without decrypting traffic. No custom certificate authority is added
+  to the agent's trust store, so certificate pinning and mutual TLS continue to work. TLS
+  termination is mainly justified when paired with request-level credential injection so
+  the agent never holds raw API keys.
+- **Dial the inspected name, not the client's destination IP**: after matching the
+  hostname against the allowlist, the relay resolves that hostname through the firewall's
+  resolver and dials the result. Relying on the packet's original destination IP would let
+  an agent send an allowed `SNI` to a different allowed service's IP.
+- **TCP 80 and 443 only**: non-web protocols such as SSH (`github.com:22`) carry no
+  inspected hostname and remain filtered by resolved IP address.
+- **Reject QUIC and strip Encrypted Client Hello (ECH)**: UDP port 443 to resolved
+  addresses is rejected so HTTP/3 clients fall back to TCP, and the resolver strips
+  `HTTPS` and `SVCB` records carrying ECH keys so clients send `SNI` in cleartext.
+  Connections with no `SNI` are refused.
+- **Opt-out switch**: [`firewall.check_hostnames = false`](../reference/config.md#firewallcheck_hostnames)
+  disables the relay for clients using non-HTTP/TLS protocols on 80/443, TLS without SNI,
+  or QUIC-only transports.
 
-- **Transparent, not an explicit proxy.** An explicit proxy needs proxy settings in every
-  tool the agent runs, and tools that ignore them break. A relay needs no settings.
-- **No TLS termination.** It would close domain fronting, but it means a certificate
-  authority in the agent's container and breaks certificate pinning and mutual TLS. It
-  makes sense only together with request-level features, such as injecting credentials so
-  the agent never holds them.
-- **Dial the name, not the address the agent chose.** A relay that connects to the
-  original destination lets the agent pair an allowed name with another allowed name's
-  address. Dialling the name binds every connection to an address answered for that name.
-- **Names on 80 and 443 only.** Other ports keep the address check: SSH to github.com:22
-  has no name to read, and blocking other ports would break git over SSH.
-- **QUIC is rejected** to resolver-answered addresses: there is no TCP stream to relay,
-  and clients fall back to TCP.
-- **No Encrypted Client Hello.** dnsmasq drops HTTPS and SVCB records, which carry the ECH
-  keys, so clients send the server name in clear. A ClientHello without a server name is
-  refused.
-- **On by default**, with a switch to turn it off for the clients it breaks (TLS without a
-  server name, other protocols on 80 and 443, QUIC-only clients).
+## Residual limits
 
-### Relay software
+Even with a resolver-coupled firewall and transparent hostname relay, four limits stay open
+across any comparable design:
 
-HAProxy does both ports in one daemon and one config: TCP mode with `req.ssl_sni` on 443,
-HTTP mode on 80, and in both, `do-resolve` through dnsmasq and `set-dst` to dial the name.
-Others considered:
+- **Domain fronting**: if a CDN routes requests by the encrypted inner HTTP `Host` rather
+  than TLS `SNI`, an agent can present an allowed `SNI` to reach another tenant on that
+  CDN (most large CDNs now reject mismatched `Host`/`SNI`, though some do not).
+- **Shared-content hosts**: inspecting hostnames does not inspect paths or content.
+  Allowing `raw.githubusercontent.com`, `github.io` or a public storage bucket opens
+  every tenant's content hosted under that domain.
+- **Other ports remain address-filtered**: outside 80 and 443, any site co-hosted on an
+  allowed domain's IP is reachable.
+- **DNS tunnelling under allowed domains**: queries under an allowlisted domain still reach
+  that domain's authoritative nameservers.
 
-- **nginx**: its stream module reads SNI, but port 80 needs its HTTP module as a second
-  full reverse proxy.
-- **Squid**: an intercepting `https_port` wants a certificate even when it decrypts
-  nothing, connects to the original destination, and is the largest.
-- **sniproxy**: deprecated by its author in 2023.
+For Pandora's complete security boundaries and limits, see
+[security.md](security.md#what-pandora-does-not-protect-against).
 
-## Pitfalls found while building it
+## How other systems approach hostname filtering
 
-Each of these was hit on a real host:
-
-- **A domain match that isn't one.** HAProxy's `-m dom` matches `github.com` inside
-  `github.com.evil.example`. Pandora generates, per entry, an exact match and a suffix
-  match on `.github.com`.
-- **`oif "lo"` misses redirected packets.** In nftables' output hook, `oif` is the device
-  of the packet's original route; the redirect's reroute to loopback doesn't change it. The
-  rule that lets redirected packets reach the relay matches the redirect instead:
-  `ct status dnat ip daddr 127.0.0.1 tcp dport { ... } accept`.
-- **The relay can't drop privileges** without `CAP_SETUID`/`CAP_SETGID`, which the
-  firewall container doesn't hold. HAProxy runs as root there, as dnsmasq does; the
-  redirect skips uid 0's own traffic, and the agent never runs as root.
-- **dnsmasq's catch-all didn't block** while dnsmasq had default upstream servers:
-  `address=/#/` without an address left other names going to them. Pandora runs dnsmasq
-  with `no-resolv` and writes one upstream line per allowed domain, so other names have no
-  server; its `local=/#/` then answers them NXDOMAIN, which dnsmasq logs (a name without a
-  server gets REFUSED, never logged).
-- **Docker rewrites `/etc/resolv.conf` at every container start**, despite its "will not
-  change" header. The firewall saves the upstream nameservers and points the file at
-  dnsmasq on every start, not only the first. A container joined with `--network
-  container:` reads the firewall's file and refuses `--dns`.
-
-## What stays open
-
-- **Domain fronting**: a CDN that routes by the `Host` inside TLS lets the agent name an
-  allowed domain in the server name and reach another site. Large CDNs mostly refuse a
-  mismatch; some don't.
-- **Shared-content names**: the relay checks names, not content. Allowing
-  `raw.githubusercontent.com`, `github.io` or a cloud storage domain allows everyone's
-  content there.
-- **Other ports, by address**: on ports other than 80 and 443, a domain on a shared
-  address opens the other sites there.
-- **Queries to allowed domains**: `<data>.example.com` still reaches `example.com`'s
-  nameservers.
-
-Every surveyed transparent relay lists the same gaps. The current list is in
-[firewall.md](firewall.md#limits).
-
-## Alternatives' solutions
-
-Full comparison of the projects surveyed: [alternatives.md](alternatives.md).
-
-| Tool | Approach |
+| System | Mechanism |
 |---|---|
-| Claude Code's reference dev container | Resolves allowed domains once, adds GitHub's published ranges; address only. |
-| Cilium (`toFQDNs`, `serverNames`) | Its DNS proxy turns answers into allowed addresses, following TTLs; an SNI check in its Envoy proxy, without decrypting. |
-| sandwall | Resolver-filled sets plus a transparent relay on 80/443 that connects to the original destination; rejects QUIC, suppresses HTTPS/SVCB records. |
-| agent-sandbox (abox) | Transparent relay that dials the name, also offered as an explicit proxy; refuses names resolving to private ranges. |
-| E2B, Vercel Sandbox | SNI on 443 (E2B also `Host` on 80); other ports by address range. Vercel terminates TLS only for domains with transform rules. |
-| Docker Sandboxes (`sbx`) | Resolver answers allowed names only; a proxy matches SNI and `Host`, and can inject credentials. Documents the shared-address gap for undecrypted traffic. |
-| Anthropic `sandbox-runtime` | Explicit HTTP and SOCKS5 proxies; resolves and checks the address itself; optional TLS termination with a host match. |
-| AWS Network Firewall | Domain lists match SNI and `Host`; optionally also requires the address to have been resolved for that name. |
+| Claude Code reference devcontainer | Resolves allowed domains once at start and adds GitHub's published IP ranges; address-only filtering. |
+| Cilium (`toFQDNs`, `serverNames`) | DNS proxy adds resolved IPs to rules with TTL expiry; Envoy inspects `SNI` without decrypting. |
+| `sandwall` | Resolver-populated sets with a transparent 80/443 relay to the original destination; drops QUIC and `HTTPS`/`SVCB` records. |
+| `agent-sandbox` (`abox`) | Transparent relay (or optional explicit proxy) that resolves and dials the inspected hostname; blocks private IP answers. |
+| E2B, Vercel Sandbox | Inspects `SNI` on 443 (E2B also `Host` on 80); other ports by IP range. Vercel terminates TLS only when transform rules apply. |
+| Docker Sandboxes (`sbx`) | Allowlist-only resolver paired with a proxy matching `SNI` and `Host`, capable of credential injection; documents the shared-address limit when undecrypted. |
+| Anthropic `sandbox-runtime` | Explicit HTTP and SOCKS5 proxies with proxy-side resolution and optional TLS termination for `Host` matching. |
+| AWS Network Firewall | Matches `SNI` and `Host` against domain lists, optionally requiring the destination IP to match a prior DNS answer for that domain. |
 
-## Sources
-
-[dnsmasq man page](https://thekelleys.org.uk/dnsmasq/docs/dnsmasq-man.html),
-[HAProxy 3.0 configuration manual](https://docs.haproxy.org/3.0/configuration.html),
-[Claude Code's reference firewall](https://github.com/anthropics/claude-code/blob/main/.devcontainer/init-firewall.sh),
-[sandbox-runtime](https://github.com/anthropic-experimental/sandbox-runtime).
+For how network isolation fits into the broader comparison of coding-agent sandboxes, see
+[alternatives.md](alternatives.md).
