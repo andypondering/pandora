@@ -1,15 +1,10 @@
 """The session proxy: while `pandora AGENT` runs, it serves the agent's `origin` on a unix
 socket in <state dir>/origin/, which the agent container sees at /run/pandora/.
 
-One request line per connection, from the image's `pandora-origin`, naming the clone by
-its path under /workspaces (DEST); the project's recorded repos map it to a host repo:
-- `upload-pack DEST`: the agent's fetch from the host repo; branches and tags only, protocol v0.
-- `published DEST`: the agent pushed to its outbox; fetch the clone's remote (`pandora` for
-  the primary) in the host repo, into its `<remote>/*`.
-An unknown DEST is logged and closed; anything else, including pandora-origin's empty
-liveness probe, just closes.
-At the session's end, open connections and upload-packs stop at once; a push's fetch gets
-push_fetch_timeout to finish. Each child runs in its own process group, stopped whole.
+Contract with the image's `pandora-origin`: one request line per connection, naming the
+clone by its path under /workspaces (DEST), which the project's recorded repos map to a
+host repo. `upload-pack DEST` serves the agent's fetch from the host repo; `published
+DEST` says the agent pushed to its outbox, and the host repo fetches it.
 """
 
 import os
@@ -37,6 +32,7 @@ EVENTS = {"upload-pack": "agent fetch", "published": "agent push"}  # activity l
 
 
 def socket_dir(project: Project) -> Path:
+    """The dir of project's session sockets, in its state dir; may not exist yet."""
     return project.state_dir / SOCKET_DIR
 
 
@@ -59,8 +55,9 @@ def serving(
     stop_grace_period: float = config.STOP_GRACE_PERIOD,
     say: Callable[[str], None] = lambda _: None,
 ) -> Generator[Path]:
-    """Serve the agent's origin on <state dir>/origin/<pid>.sock until the block exits;
-    say: tells the user the exit waits on a push's fetch.
+    """Serve the agent's origin on <state dir>/origin/<pid>.sock until the block exits.
+    At the exit, open connections and upload-packs stop at once; a push's fetch gets
+    push_fetch_timeout to finish, and say tells the user the exit waits on it.
     WARN: binds via chdir, process-wide: enter before starting other threads."""
     d = make_socket_dir(project)
     _remove_stale(d)
@@ -100,12 +97,14 @@ def read_request(conn: socket.socket, timeout: float | None = None) -> str:
 
 
 def upload_pack_argv(git_dir: str) -> list[str]:
+    """The host's `git upload-pack` for git_dir, serving branches and tags only."""
     hide = (a for ref in HIDE_REFS for a in ("-c", f"uploadpack.hideRefs={ref}"))
     deny = (a for key in ALLOW_SHA1 for a in ("-c", f"uploadpack.{key}=false"))
     return [*HOST_GIT, *hide, *deny, "upload-pack", "--strict", git_dir]
 
 
 def upload_pack_env(environ: Mapping[str, str]) -> dict[str, str]:
+    """environ for upload-pack, pinned to protocol v0."""
     # WARN: with v2, upload-pack serves any object by SHA, hidden refs' too; v0 refuses.
     return {k: v for k, v in environ.items() if k != "GIT_PROTOCOL"}
 
@@ -168,6 +167,7 @@ class Fetcher:
 
     @property
     def busy(self) -> bool:
+        """Whether a fetch is running."""
         with self._idle:
             return self._running
 
@@ -177,6 +177,7 @@ class Fetcher:
             return self._idle.wait_for(lambda: not self._running, max(0, timeout))
 
     def trigger(self) -> None:
+        """Start a fetch, or queue one if a fetch is running."""
         with self._idle:
             if self._running:
                 self._queued = True
@@ -212,7 +213,7 @@ class _Server:
         self.stopped = threading.Event()
         self._fetchers: dict[Repo, Fetcher] = {}  # one per repo: coalesced per repo
         self._lock = threading.Lock()
-        self._conns: set[socket.socket] = set()  # open client connections
+        self._conns: set[socket.socket] = set()
         self.packs, self.fetches = Children(), Children()  # upload-packs, push fetches
 
     def stop(
@@ -261,6 +262,8 @@ class _Server:
             self.slots.release()
 
     def serve(self, conn: socket.socket) -> None:
+        """Answer conn's request, then close it. An unknown DEST is logged; anything
+        else unknown, including pandora-origin's empty liveness probe, just closes."""
         with conn:
             try:
                 request = read_request(conn, self.request_timeout)
@@ -328,6 +331,8 @@ class _Server:
             self.log(event, "served")
 
     def fetch_published(self, repo: Repo) -> None:
+        """Fetch the agent's push in the host repo, from the clone's remote (`pandora`
+        for the primary) into its `<remote>/*`; logs the updated refs."""
         # --no-write-fetch-head: a `git pull` of the user's may be reading it
         # fsck: objects crafted against git's parsers stay out of the user's repo
         argv = [*HOST_GIT, "-C", str(repo.host), "-c", "transfer.fsckObjects=true"]

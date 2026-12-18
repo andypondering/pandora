@@ -1,11 +1,7 @@
 """Command-line interface: argument parsing and dispatch to subcommands.
 
 Errors print as `pandora: <message>` and exit 1 (agent and pass-through commands: 125,
-as docker). Progress goes to stderr, so stdout stays for output. Questions are [y/N] on a
-terminal; --force answers yes; with no terminal a question is refused, naming --force.
-Each agent is a command: `pandora AGENT ARGS` passes ARGS to the agent untouched; it is
-`pandora exec AGENT ARGS` after starting what's missing. exec overloads docker exec: it
-serves origin, and adds an agent's flags. -W takes `.pandora/` from the current worktree.
+as docker); progress goes to stderr, so stdout stays for a command's output.
 """
 
 import argparse
@@ -49,6 +45,8 @@ OWN_FAILURE = 125
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The `pandora` parser: each command sets `run`, called with the parsed args; each
+    known agent is a command too, unless a command has its name."""
     parser = argparse.ArgumentParser(
         prog="pandora",
         description="Run coding agents YOLO in a firewalled container.",
@@ -163,7 +161,8 @@ def build_parser() -> argparse.ArgumentParser:
     fw_sub = fw.add_subparsers(dest="fw_command", metavar="COMMAND")
     fw_sub.add_parser(
         "reload",
-        help="apply the allowlist, denylist and check_hostnames; the agent keeps running",
+        help="apply the allowlist, denylist, check_hostnames and private_dns; the "
+        "agent keeps running",
     ).set_defaults(run=_fw_reload)
     # `fw logs` is `logs firewall`; `logs` alone shows both, as `docker compose logs`
     logs = _logs_parser(sub, LOGS_HELP)
@@ -253,6 +252,7 @@ def asker(*, force: bool, stdin: TextIO, stderr: TextIO) -> Callable[[str], bool
 
 
 def _say(message: str) -> None:
+    """Tell the user message, on stderr: stdout is for a command's output."""
     print(message, file=sys.stderr)
 
 
@@ -376,6 +376,8 @@ def _restart(args: argparse.Namespace) -> None:
 
 
 def _agent(args: argparse.Namespace) -> int:
+    """`pandora AGENT ARGS`: `pandora exec AGENT ARGS` after starting what's missing;
+    ARGS reach the agent untouched."""
     p = _locate(args)
     cfg = config.load(p.config_root, os.environ)
     # a question, not a notice: nothing may print before the fullscreen agent

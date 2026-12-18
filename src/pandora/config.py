@@ -1,16 +1,7 @@
 """The config files: load, validate and merge (system, user, project, local).
 
-System: /etc/pandora/config.toml; user: `config.toml` in Pandora's config dir; project:
-`.pandora/config.toml` (committed); local: `.pandora/config.local.toml` (gitignored by
-`init`). Every key works in each; relative paths resolve from the system and user files'
-dirs, and from the repo root for the project and local files.
-`symlinks` entries are "target:link" paths in the agent container; `~` is the agent's
-home.
-`repos` entries are "HOST_PATH[:DEST]": another git repo, cloned at /workspaces/DEST.
-An agent's own `mounts`, `symlinks` and `firewall.allowlist` (`claude.mounts`) join the
-top-level ones when it is installed.
-`ports` entries are Docker's `-p` "[IP:]HOST:CONTAINER" or "PORT", TCP only; without an
-IP the host side binds 127.0.0.1.
+Every key works in each of the four files; `merge` combines them in that order, so a
+later file's setting wins and lists append.
 """
 
 import csv
@@ -101,6 +92,9 @@ class Port(NamedTuple):
 
 @dataclass(frozen=True)
 class AgentSettings:
+    """An agent's table (`claude.mounts`): its mounts, symlinks and firewall.allowlist
+    join the top-level ones while it is installed."""
+
     skip_permissions: bool | None = None  # None: not set in this file, which means true
     args: tuple[str, ...] = ()  # put before each run's own args
     mounts: tuple[str, ...] = ()  # as Config's; only while the agent is installed
@@ -110,6 +104,9 @@ class AgentSettings:
 
 @dataclass(frozen=True)
 class Config:
+    """One file's settings, or the files merged; for a setting with a default, use its
+    method (`request_timeout()`), not the field."""
+
     allowlist: tuple[str, ...] = ()
     denylist: tuple[str, ...] = ()  # taken out of every allowlist, agents' included
     check_hostnames: bool | None = None  # None: not set in this file, which means true
@@ -146,18 +143,23 @@ class Config:
         return size_bytes(self.log_max_size or LOG_MAX_SIZE)
 
     def log_files(self) -> int:
+        """log.max_file, the default if unset."""
         return self.log_max_file or LOG_MAX_FILE
 
     def request_timeout(self) -> int:
+        """session.request_timeout, the default if unset."""
         return self.session_request_timeout or REQUEST_TIMEOUT
 
     def max_connections(self) -> int:
+        """session.max_connections, the default if unset."""
         return self.session_max_connections or MAX_CONNECTIONS
 
     def push_fetch_timeout(self) -> int:
+        """session.git_push_fetch_timeout, the default if unset."""
         return self.session_push_fetch_timeout or PUSH_FETCH_TIMEOUT
 
     def stop_grace_period(self) -> int:
+        """session.stop_grace_period, the default if unset."""
         return self.session_stop_grace_period or STOP_GRACE_PERIOD
 
     def log_dir_for(self, key: str) -> Path:
@@ -174,6 +176,7 @@ class Config:
         return _owned_by(self.ordered_mounts(), installed)
 
     def ordered_mounts(self) -> Owned[str]:
+        """Every mount, top-level and agents', in file order, each with its owner."""
         if self.mount_order is not None:
             return self.mount_order
         return _own(self.mounts, {a: s.mounts for a, s in self.agents_settings.items()})
@@ -189,6 +192,7 @@ class Config:
         return _owned_by(self.ordered_links(), installed)
 
     def ordered_links(self) -> Owned[tuple[str, str]]:
+        """As ordered_mounts, for symlinks."""
         if self.symlink_order is not None:
             return self.symlink_order
         agents = {a: s.symlinks for a, s in self.agents_settings.items()}
@@ -224,7 +228,9 @@ def system_config_dir(env: Mapping[str, str]) -> Path:
 
 def config_files(root: Path, env: Mapping[str, str]) -> list[tuple[Layer, Path, Path]]:
     """Each layer's file and the dir its relative paths resolve from, in merge order;
-    root is the worktree whose `.pandora/` applies."""
+    root is the worktree whose `.pandora/` applies. System and user files resolve from
+    their own dir; project and local (`.pandora/config.local.toml`, gitignored by
+    `init`) from root."""
     system, user = system_config_dir(env), config_dir(env)
     return [
         ("system", system / "config.toml", system),
@@ -338,8 +344,9 @@ def write_gitconfig(path: Path, main_worktree: Path, cfg: Config) -> None:
         subprocess.run(
             [*HOST_GIT, "config", "--file", str(tmp), key, value], check=True
         )
-    # in place, not a rename: a running container's single-file bind mount keeps the
-    # inode it saw at start, so only a write to that inode reaches it
+    # In place, not a rename, so a running agent sees an identity change at once: a
+    # single-file bind mount keeps the inode it saw at start. Not a mounted dir: the
+    # agent's own ~/.gitconfig would win.
     path.write_bytes(tmp.read_bytes())
     tmp.unlink()
 
@@ -630,7 +637,8 @@ def _link(entry: str) -> tuple[str, str]:
 
 
 def _repo(entry: str, path: Callable[[str, str], Path], file: Path) -> RepoEntry:
-    """A repos entry "HOST_PATH[:DEST]", as Docker's -v; the host path from the file's base dir."""
+    """A repos entry "HOST_PATH[:DEST]", as Docker's -v: another git repo, cloned at
+    /workspaces/DEST; the host path from the file's base dir."""
     parts = entry.split(":")
     if len(parts) > 2 or not all(parts):
         raise Error(f"repos entry {entry!r} is not HOST_PATH or HOST_PATH:DEST")
@@ -688,6 +696,7 @@ def _agent_settings(
         symlinks=tuple(
             _link(e) for e in _str_list(table.get("symlinks", []), f"{agent}.symlinks")
         ),
+        # not `<agent>.allowlist`: shorter, but a second name to learn
         allowlist=tuple(
             _firewall_entry(e, "allowlist")
             for e in _str_list(fw.get("allowlist", []), f"{agent}.firewall.allowlist")
