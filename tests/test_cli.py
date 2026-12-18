@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -833,6 +834,81 @@ def test_config_format_toml_prints_toml(monkeypatch, capsys):
     monkeypatch.setattr(project, "resolve_repos", lambda p, repos, dest: ())
     assert main(["config", "--format", "toml"]) == 0
     assert tomllib.loads(capsys.readouterr().out)["dest"] == PROJECT.dest
+
+
+def _defaults(monkeypatch, capsys, *args: str) -> str:
+    def no_project(*a, **kw):
+        raise Error("not in a repo")
+
+    monkeypatch.setattr(project, "locate", no_project)
+    monkeypatch.setattr(config, "load_layers", no_project)
+    assert main(["-W", "config", "--defaults", *args]) == 0
+    return capsys.readouterr().out
+
+
+def _documented_defaults() -> dict[str, str]:
+    text = (Path(__file__).parents[1] / "docs" / "reference" / "config.md").read_text()
+    table = text.split("## Quick reference", 1)[1].split("\n## ", 1)[0]
+    rows = re.finditer(r"^\| `([^`]+)` \| [^|]+ \| ([^|]+) \|", table, re.MULTILINE)
+    return {m[1]: m[2].strip() for m in rows}
+
+
+def test_config_defaults_toml_has_every_key_with_the_documented_default(
+    monkeypatch, capsys
+):
+    out = _defaults(monkeypatch, capsys, "--format", "toml")
+    lines = out.splitlines()
+    assert lines[0].startswith("# Pandora's defaults.")
+    assert lines[-1] == (
+        "# [instances.<name>]: any key above except instance and instances; "
+        "unset keys fall back to the values above"
+    )
+    shown = {}
+    for k, v in tomllib.loads(out).items():
+        if k in agents.names():
+            k = "<agent>"
+        for name, value in cli._flat({k: v}):
+            shown[name] = f"`{cli._toml_value(value)}`"
+    for line in lines:
+        if m := re.fullmatch(r"# ([a-z_.]+): (.+)", line):
+            shown[m[1]] = m[2]
+    assert set(tomllib.loads(out)) >= set(agents.names())
+    documented = _documented_defaults()
+    del documented["instances.<name>.<key>"]
+    assert {k: v.replace("`", "") for k, v in shown.items()} == {
+        k: v.replace("`", "") for k, v in documented.items()
+    }
+
+
+def test_config_defaults_toml_says_what_each_agent_adds(monkeypatch, capsys):
+    lines = _defaults(monkeypatch, capsys, "--format", "toml").splitlines()
+    claude = lines[lines.index("[claude]") :]
+    claude = claude[: claude.index("")]
+    assert "# claude adds: domains api.anthropic.com platform.claude.com" in claude
+    assert "# claude adds: volumes at /home/agent/.claude" in claude
+    assert (
+        '# codex adds with auth = "shared": links /home/agent/.codex/auth.json'
+        " to a sign-in store shared across projects"
+    ) in lines
+
+
+def test_config_defaults_text(monkeypatch, capsys):
+    lines = _defaults(monkeypatch, capsys).splitlines()
+    assert "firewall.allowlist: -" in lines
+    assert "firewall.check_hostnames: true" in lines
+    assert "log.max_size: 20m" in lines
+    assert "git.name: host git's user.name" in lines
+    assert "claude.auth: project" in lines
+    assert "claude adds: volumes at /home/agent/.claude" in lines
+    assert lines[-1].startswith("instances.<name>: any key above except")
+
+
+def test_config_defaults_json(monkeypatch, capsys):
+    out = json.loads(_defaults(monkeypatch, capsys, "--format", "json"))
+    assert out["instance"] is None and out["git"] == {"name": None, "email": None}
+    assert out["log"]["max_file"] == 5
+    assert out["claude"]["skip_permissions"] is True
+    assert set(agents.names()) <= set(out)
 
 
 def test_config_format_json_prints_indented_json(monkeypatch, capsys):

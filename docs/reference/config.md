@@ -16,6 +16,9 @@ Four TOML files, read in this order ([Merging](#merging)):
 
 ## Quick reference
 
+`pandora config --defaults` prints the same defaults, in any directory; copy into a file
+only the keys you change.
+
 | Key | Type | Default | Merge |
 |---|---|---|---|
 | `firewall.allowlist` | string[] | `[]` | unioned |
@@ -33,7 +36,7 @@ Four TOML files, read in this order ([Merging](#merging)):
 | `ports` | string[] | `[]` | appended; a host address and port's last entry wins |
 | `post_start` | string[] | `[]` | appended |
 | `images.build` | bool | `false` | last file wins |
-| `images.dockerfile` | path | `.pandora/Dockerfile` | last file wins |
+| `images.dockerfile` | path | `.pandora/Dockerfile` in the main worktree | last file wins |
 | `git.name` | string | host git's `user.name` | last file wins |
 | `git.email` | string | host git's `user.email` | last file wins |
 | `log.dir` | path | Pandora's state dir | last file wins |

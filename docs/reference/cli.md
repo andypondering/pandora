@@ -173,6 +173,7 @@ Updating an agent, and GitHub's limit on builds: [agents.md](../how-to/agents.md
 pandora config                       # project, containers, image, agents, allowlist, mounts, env
 pandora config --format toml         # the merged keys as TOML
 pandora config --format json         # the same as JSON, for scripts
+pandora config --defaults            # Pandora's default for every key (--format too)
 pandora ps                           # docker ps of the project's containers
 pandora ps -a --format '{{.Names}} {{.Status}}'
 pandora top                          # processes in the agent container (running sessions)
@@ -215,6 +216,24 @@ as `IP:HOST:CONTAINER`). `git.name` and `git.email` are `null` when host git sup
 `--format toml` prints that `config` object as a config file spells it: top-level keys
 dotted (`firewall.allowlist = []`), then a table per agent. A key that is `null` in JSON
 is a comment naming where its value comes from: `# git.name: host git's user.name`.
+
+`--defaults` prints Pandora's default for every key instead, every agent's table
+included, in any directory: it reads no config file, so `-W`, `--instance` and
+`PANDORA_INSTANCE` change nothing. `text` is one `key: value` line each, `toml` a file
+you can copy keys from, `json` the `config` object's shape. A default that depends on
+the project or host (`dest`, `instance`, `images.dockerfile`, `git.*`, `log.dir`) is
+`null` in JSON and else names where its value comes from. Text and TOML also list what
+each agent adds beside its keys (its domains, volumes, and with `auth = "shared"` its
+shared sign-in), and end with what `[instances.<name>]` takes.
+
+```toml
+log.max_file = 5
+# git.name: host git's user.name
+
+[claude]
+skip_permissions = true
+# claude adds: domains api.anthropic.com platform.claude.com
+```
 
 `ls` lists project instances as `docker compose ls` does, by the labels on their containers:
 

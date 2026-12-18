@@ -153,6 +153,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="output format (text names each setting's file; toml is the keys as a "
              "config file spells them; json is for scripts)",
     )  # fmt: skip
+    config_cmd.add_argument(
+        "--defaults", action="store_true",
+        help="print Pandora's default for every key instead; reads no config file",
+    )  # fmt: skip
     config_cmd.set_defaults(run=_config)
 
     ls = sub.add_parser("ls", help="list running projects (with -a, all of them)")
@@ -746,6 +750,9 @@ def _build(args: argparse.Namespace) -> None:
 
 
 def _config(args: argparse.Namespace) -> None:
+    if args.defaults:
+        print(config_defaults(args.format))
+        return
     p = _locate(args)
     layers = config.load_layers(p.config_root, os.environ, instance=p.instance)
     cfg = config.merge(c for _, _, c in layers)
@@ -891,6 +898,61 @@ def config_toml(
     return "\n".join(_toml_lines(_config_keys(p, cfg, names), names))
 
 
+def config_defaults(fmt: str) -> str:
+    """Pandora's default for every key, every agent's table included, for `pandora config
+    --defaults` in fmt (text, toml or json); a key with no fixed default is null in JSON,
+    else words naming where its value comes from."""
+    names = agents.names()
+    keys = _config_keys(None, config.Config(), names)
+    if fmt == "json":
+        return json.dumps(keys, indent=2, ensure_ascii=False)
+    adds = {n: _agent_adds(agents.load(n)) for n in names}
+    if fmt == "toml":
+        return "\n".join([
+            "# Pandora's defaults. Keys and examples: docs/reference/config.md in Pandora's repo",
+            "",
+            *_toml_lines(keys, names, adds),
+            "",
+            f"# [instances.<name>]: {_INSTANCES}",
+        ])  # fmt: skip
+    top = {k: v for k, v in keys.items() if k not in names}
+    lines = [f"{k}: {_readable(k, v)}" for k, v in _flat(top)]
+    for n in names:
+        lines += [f"{k}: {_readable(k, v)}" for k, v in _flat(keys[n], f"{n}.")]
+        lines += [f"{n} {line}" for line in adds[n]]
+    return "\n".join([*lines, f"instances.<name>: {_INSTANCES}"])
+
+
+_INSTANCES = (
+    "any key above except instance and instances; unset keys fall back to the values above"
+)
+
+
+def _agent_adds(agent: Agent) -> list[str]:
+    """What the agent's definition adds beside its keys: domains, volumes, shared sign-in."""
+    lines = [f"adds: domains {' '.join(agent.allowlist)}"] if agent.allowlist else []
+    if agent.volumes:
+        lines.append(f"adds: volumes at {' '.join(agent.volumes.values())}")
+    if (spec := agent.auth) is None:
+        return lines
+    shared = 'adds with auth = "shared":'
+    if spec.volume is not None:
+        path = agent.volumes[spec.volume]
+        return [*lines, f"{shared} its volume at {path}, shared across projects"]
+    links = " ".join((*spec.files, *spec.dirs))
+    return [*lines, f"{shared} links {links} to a sign-in store shared across projects"]
+
+
+def _readable(name: str, value: object) -> str:
+    if value is None:
+        return _UNSET[name]
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, list):
+        return ", ".join(map(str, value)) or "-"
+    return str(value)
+
+
 # What a key with no fixed default falls back to: config.md's Default column, in words
 _UNSET = {
     "dest": "the repo's dir name",
@@ -902,27 +964,34 @@ _UNSET = {
 }
 
 
-def _toml_lines(keys: dict, names: Iterable[str]) -> list[str]:
+def _toml_lines(
+    keys: dict, names: Iterable[str], notes: Mapping[str, list[str]] | None = None
+) -> list[str]:
     """keys as TOML: top-level keys dotted, then each agent's table (a table header
-    captures every key below it)."""
+    captures every key below it), ending in its notes as comments."""
     names = list(names)
     top = {k: v for k, v in keys.items() if k not in names}
     lines = _dotted(top)
     for n in names:
-        lines += ["", f"[{n}]", *_dotted(keys[n])]
+        extra = [f"# {n} {line}" for line in (notes or {}).get(n, ())]
+        lines += ["", f"[{n}]", *_dotted(keys[n]), *extra]
     return lines
 
 
-def _dotted(keys: dict, prefix: str = "") -> list[str]:
-    lines = []
+def _dotted(keys: dict) -> list[str]:
+    return [
+        f"# {k}: {_UNSET[k]}" if v is None else f"{k} = {_toml_value(v)}"
+        for k, v in _flat(keys)
+    ]
+
+
+def _flat(keys: dict, prefix: str = "") -> Iterable[tuple[str, object]]:
+    """Each value in keys with its dotted name, nested tables flattened, in order."""
     for k, v in keys.items():
         if isinstance(v, dict):
-            lines += _dotted(v, f"{prefix}{k}.")
-        elif v is None:
-            lines.append(f"# {prefix}{k}: {_UNSET[prefix + k]}")
+            yield from _flat(v, f"{prefix}{k}.")
         else:
-            lines.append(f"{prefix}{k} = {_toml_value(v)}")
-    return lines
+            yield prefix + k, v
 
 
 def _toml_value(v: object) -> str:
@@ -936,7 +1005,13 @@ def _toml_value(v: object) -> str:
     return json.dumps(str(v), ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
-def _config_keys(p: project.Project, cfg: config.Config, names: Iterable[str]) -> dict:
+def _config_keys(
+    p: project.Project | None, cfg: config.Config, names: Iterable[str]
+) -> dict:
+    """The keys as the files spell them, defaults filled in; without a project, a default
+    that depends on the project or host is None."""
+    dockerfile = cfg.images_dockerfile or (p and p.config_root / ".pandora" / "Dockerfile")
+    log_dir = cfg.log_dir or (p and project.state_home())
     return {
         "firewall": {
             "allowlist": list(cfg.allowlist),
@@ -947,7 +1022,7 @@ def _config_keys(p: project.Project, cfg: config.Config, names: Iterable[str]) -
         "mounts": list(cfg.mounts),
         "symlinks": [_link_entry(lk) for lk in cfg.symlinks],
         "repos": [_repo_entry(e) for e in cfg.repos],
-        "dest": cfg.dest or p.dest,
+        "dest": cfg.dest or (p and p.dest),
         "instance": cfg.instance,
         "env": list(cfg.env),
         "env_file": [str(f) for f in cfg.env_file],
@@ -956,13 +1031,11 @@ def _config_keys(p: project.Project, cfg: config.Config, names: Iterable[str]) -
         "post_start": list(cfg.post_start),
         "images": {
             "build": cfg.images_build is True,
-            "dockerfile": str(
-                cfg.images_dockerfile or p.config_root / ".pandora" / "Dockerfile"
-            ),
+            "dockerfile": dockerfile and str(dockerfile),
         },
         "git": {"name": cfg.git_name, "email": cfg.git_email},
         "log": {
-            "dir": str(cfg.log_dir or project.state_home()),
+            "dir": log_dir and str(log_dir),
             "max_size": cfg.log_max_size or config.LOG_MAX_SIZE,
             "max_file": cfg.log_files(),
         },
