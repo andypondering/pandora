@@ -55,7 +55,12 @@ jobs:
   images:
     needs: test
     runs-on: ubuntu-latest
-    # the Docker Hub secrets are the pypi environment's; its protection rules gate the push too
+    # NOTE: two approvals per release, on purpose: this job and `publish` each ask for the pypi
+    # environment, whose secrets include Docker Hub's. First gate: the images go public (check
+    # their digests and attestations); second: the PyPI package that pins them.
+    # Not Docker Hub's secrets in an unprotected environment: the images would go public
+    # unapproved. Not one job for images, build and publish: PyPI's upload token would be
+    # exposed to the build steps and Docker actions (PyPA advises a minimal publish job).
     environment: pypi
     permissions:
       contents: read

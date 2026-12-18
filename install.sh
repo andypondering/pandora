@@ -1,10 +1,8 @@
 #!/bin/sh
-# Pandora installer: `curl -fsSL <release>/install.sh | sh` (README, Installation).
-# Downloads a release wheel, checks it against the release's SHA256SUMS, unpacks it to
-# ${XDG_DATA_HOME:-~/.local/share}/pandora/<version> and links `pandora` and
-# `git-remote-pandora` into ${XDG_BIN_HOME:-~/.local/bin}. Other versions are removed.
-# Flags: --version V (default: the latest release). PANDORA_DOWNLOAD_URL: release base URL.
-# Everything runs from `main` on the last line, so a cut-off download runs nothing.
+# Pandora installer: `curl -fsSL <release>/install.sh | sh` (README, Installation); --help
+# says what it does. PANDORA_DOWNLOAD_URL overrides the release base URL.
+# Installs a release wheel checked against the release's SHA256SUMS; removes other versions.
+# WARN: everything runs from `main` on the last line, so a cut-off download runs nothing.
 
 set -eu
 

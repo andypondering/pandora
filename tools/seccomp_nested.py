@@ -2,6 +2,9 @@
 nested_containers: Docker's default profile (moby/profiles at COMMIT) plus one rule that
 allows the namespace and mount syscalls a rootless runtime needs without CAP_SYS_ADMIN.
 Run from the repo root: python3 tools/seccomp_nested.py
+
+WARN: the rest of the default's blocks (keyctl, bpf, io_uring, perf_event_open,
+userfaultfd) are part of what nested_containers rests on (docs/explanation/docker-in-docker.md).
 """
 
 import json
