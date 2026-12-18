@@ -1,16 +1,12 @@
 #!/bin/bash
-# Install Codex in /usr/local/lib/codex, linked as /usr/local/bin/codex; run as root at image
-# build: install.sh <version>, where <version> is X.Y.Z, or empty or `latest` (the latest release).
-# As OpenAI's install.sh does (the release's package from GitHub, its sha256 from
-# codex-package_SHA256SUMS, whose own sha256 is the digest GitHub's release API gives), minus
-# its per-user install in ~/.codex and ~/.local; plus the package's cosign signature, made by
-# codex's release workflow for the release's tag (releases from 0.155.0).
-# cosign: a cosign on PATH is used and kept; otherwise the distro's package (apt or pacman) is
-# installed for the check and removed after, in the same image layer.
-# Also creates agent.toml's volume mount point, and /etc/codex (codex's system config) empty
-# and owned by agent, for the user's link to their config.toml (docs/reference/agents/codex.md).
-# NOTE: agent-owned is no loss: agent's own ~/.codex/config.toml overrides it anyway.
+# Installs Codex in /usr/local/lib/codex, linked as /usr/local/bin/codex; run as root at image
+# build: install.sh [<version>], where <version> is X.Y.Z, or empty or `latest`.
 # NOTE: root-owned on purpose: codex updates only by a rebuild (`latest`) or a new pinned version.
+# As OpenAI's install.sh does (the release's package from GitHub, its sha256 from
+# codex-package_SHA256SUMS, whose own sha256 is the digest GitHub's release API gives), plus
+# the package's cosign signature, made by codex's release workflow for the release's tag
+# (releases from 0.155.0). Not that script itself: it installs per user, in the agent-writable
+# ~/.codex and ~/.local. Not npm: the images have no Node.
 set -euo pipefail
 WANT=${1:-latest}
 API=https://api.github.com/repos/openai/codex/releases
@@ -48,7 +44,9 @@ get() { curl -fsSL -o "$2" "$1"; } # NOTE: the docker tests' fake curl expects t
 release() { curl -sSL -o "$2" "$1" -w '%{http_code}'; } # NOTE: as get, for the fake curl
 check() { echo "$1  $2" | sha256sum -c --quiet >/dev/null 2>&1; }
 
-# verify <tag> <file>: check <file>.sigstore with cosign, installed for the check if missing
+# verify <tag> <file>: check <file>.sigstore with cosign. A cosign on PATH is used and kept;
+# otherwise the distro's package is installed for the check and removed after, in the same
+# image layer.
 verify() {
   local own=
   command -v cosign >/dev/null || { cosign_add; own=1; }
@@ -118,4 +116,7 @@ mv "$tmp/pkg" "$DEST"
 chmod 755 "$DEST"
 ln -sfn ../lib/codex/bin/codex /usr/local/bin/codex # codex finds its package by its real path
 
+# agent.toml's volume mount point, and /etc/codex (codex's system config), empty, for the
+# user's link to their config.toml (docs/reference/agents/codex.md).
+# NOTE: /etc/codex agent-owned is no loss: agent's own ~/.codex/config.toml overrides it anyway.
 install -d -o agent -g agent /home/agent/.codex /etc/codex

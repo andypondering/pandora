@@ -1,13 +1,10 @@
 #!/bin/bash
-# Install Qwen Code in /usr/local/lib/qwen-code, run as /usr/local/bin/qwen; run as root at
-# image build: install.sh <version>, where <version> is X.Y.Z, or empty or `latest` (the latest
-# release). From the release's standalone tarball on GitHub (Node bundled), its sha256 from
-# SHA256SUMS, whose own sha256 is the digest GitHub's release API gives (as opencode). Qwen
-# publishes no signature on GitHub to check.
-# Also creates agent.toml's volume mount point, owned by agent (a new volume copies it), and
-# /etc/qwen-code (qwen's system settings) empty, agent-owned, for the user's links (as codex).
-# NOTE: agent-owned is no loss: the agent can already edit its own and the project's settings.
+# Installs Qwen Code in /usr/local/lib/qwen-code, run as /usr/local/bin/qwen; run as root at
+# image build: install.sh [<version>], where <version> is X.Y.Z, or empty or `latest`.
 # NOTE: root-owned on purpose: qwen updates only by a rebuild (`latest`) or a new pinned version.
+# From the release's standalone tarball on GitHub (Node bundled), its sha256 from SHA256SUMS,
+# whose own sha256 is the digest GitHub's release API gives (as opencode). Qwen publishes no
+# signature on GitHub to check.
 set -euo pipefail
 WANT=${1:-latest}
 API=https://api.github.com/repos/QwenLM/qwen-code/releases
@@ -84,4 +81,8 @@ chmod -R go-w "$LIB"
 printf '#!/bin/sh\nexec %s/bin/qwen "$@"\n' "$LIB" >/usr/local/bin/qwen
 chmod 755 /usr/local/bin/qwen
 
+# agent.toml's volume mount point (a new volume copies its owner), and /etc/qwen-code (qwen's
+# system settings), empty, for the user's links (as codex).
+# NOTE: /etc/qwen-code agent-owned is no loss: the agent can already edit its own and the
+# project's settings.
 install -d -o agent -g agent /home/agent/.qwen /etc/qwen-code

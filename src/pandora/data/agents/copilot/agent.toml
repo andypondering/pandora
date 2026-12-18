@@ -12,6 +12,8 @@ COPILOT_AUTO_UPDATE = "false"
 COPILOT_CLI_DIST_DIR = "/usr/local/lib/copilot/pkg"
 # sign-in telemetry; its other telemetry hosts are not on the allowlist
 COPILOT_TELEMETRY_DISABLED = "true"
+# Not COPILOT_ALLOW_ALL: it approves every tool, so `skip_permissions = false` could no longer
+# bring the prompts back.
 
 # Per-project volume `pandora-<key>-copilot-config`; install.sh creates the mount point.
 [volumes]

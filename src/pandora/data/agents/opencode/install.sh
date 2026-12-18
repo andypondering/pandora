@@ -1,11 +1,10 @@
 #!/bin/bash
-# Install opencode as /usr/local/bin/opencode; run as root at image build: install.sh <version>,
-# where <version> is X.Y.Z, or empty or `latest` (the latest release).
+# Installs opencode as /usr/local/bin/opencode; run as root at image build:
+# install.sh [<version>], where <version> is X.Y.Z, or empty or `latest`.
+# NOTE: root-owned on purpose: opencode updates only by a rebuild (`latest`) or a new pinned version.
 # From the release's tarball on GitHub, its sha256 from SHA256SUMS, whose own sha256 is the
 # digest GitHub's release API gives (as codex). opencode publishes no signature to check.
-# NOTE: opencode's installer takes the same build from npm; GitHub keeps one source with codex.
-# Also creates agent.toml's volume mount points, agent-owned with their parents.
-# NOTE: root-owned on purpose: opencode updates only by a rebuild (`latest`) or a new pinned version.
+# Not npm, where opencode's installer takes the same build: GitHub keeps one source with codex.
 set -euo pipefail
 WANT=${1:-latest}
 API=https://api.github.com/repos/anomalyco/opencode/releases
@@ -70,6 +69,7 @@ tar -xzf "$tmp/opencode.tar.gz" -C "$tmp" --no-same-owner opencode || die "no op
 # a second install (a pin after `latest`) replaces the first
 install -m 755 "$tmp/opencode" /usr/local/bin/opencode
 
+# agent.toml's volume mount points, agent-owned with their parents
 h=/home/agent
 install -d -o agent -g agent $h/.config $h/.config/opencode $h/.local $h/.local/share \
   $h/.local/share/opencode $h/.local/state $h/.local/state/opencode

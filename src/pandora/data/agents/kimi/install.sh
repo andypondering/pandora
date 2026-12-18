@@ -1,12 +1,9 @@
 #!/bin/bash
-# Install Kimi Code as /usr/local/bin/kimi; run as root at image build: install.sh <version>,
-# where <version> is X.Y.Z, or empty or `latest` (npm's latest tag). From the release's
-# tarball on GitHub (one Node single-executable binary), its sha256 the digest GitHub's
-# release API gives for it. Moonshot publishes no signature to check.
-# Also installs ripgrep and fd from the distro (apt or pacman): kimi would otherwise download
-# them at runtime. Creates agent.toml's volume mount point, owned by agent (a new volume
-# copies it).
+# Installs Kimi Code as /usr/local/bin/kimi; run as root at image build: install.sh [<version>],
+# where <version> is X.Y.Z, or empty or `latest` (npm's latest tag).
 # NOTE: root-owned on purpose: kimi updates only by a rebuild (`latest`) or a new pinned version.
+# From the release's tarball on GitHub (one Node single-executable binary), its sha256 the
+# digest GitHub's release API gives for it. Moonshot publishes no signature to check.
 set -euo pipefail
 WANT=${1:-latest}
 API=https://api.github.com/repos/MoonshotAI/kimi-code/releases
@@ -63,6 +60,7 @@ out=$(HOME=$tmp KIMI_DISABLE_TELEMETRY=1 "$tmp/kimi" --version 2>&1) ||
   die "the $WANT binary does not run: $out"
 [ "$out" = "$WANT" ] || die "binary is not $WANT: $out"
 
+# ripgrep and fd from the distro: kimi would otherwise download them at runtime.
 # NOTE: kimi finds them on PATH (Debian's fd is fdfind; kimi looks for both)
 if command -v apt-get >/dev/null; then
   apt-get update -qq && apt-get install -y -qq --no-install-recommends ripgrep fd-find >/dev/null &&
@@ -76,4 +74,5 @@ fi || die "cannot install ripgrep and fd"
 # a second install (a pin after `latest`) replaces the first
 install -m 755 -o root -g root "$tmp/kimi" /usr/local/bin/kimi
 
+# agent.toml's volume mount point: a new volume copies its owner
 install -d -o agent -g agent /home/agent/.kimi-code

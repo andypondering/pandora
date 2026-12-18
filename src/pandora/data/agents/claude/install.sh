@@ -1,12 +1,15 @@
 #!/bin/bash
-# Install Claude Code as /usr/local/bin/claude, run as root at image build: install.sh <version>,
-# where <version> is X.Y.Z, `stable`, or empty or `latest` (the latest release).
-# As Anthropic's install.sh does (release manifest, sha256 check), minus `claude install`, which
-# would put it in agent's writable ~/.local; plus a check of the manifest's PGP signature
-# against Anthropic's release key (below; fingerprint as in Claude Code's setup docs).
-# Also creates agent.toml's volume mount point, owned by agent (a new volume copies it).
+# Installs Claude Code as /usr/local/bin/claude; run as root at image build:
+# install.sh [<version>], where <version> is X.Y.Z, `stable`, or empty or `latest`.
 # NOTE: root-owned on purpose: neither `claude update` nor the agent can replace it; claude
 # updates only by a rebuild (`latest`) or a new pinned version.
+# As Anthropic's install.sh does (release manifest, sha256 check), plus a check of the
+# manifest's PGP signature against Anthropic's release key (below; fingerprint as in Claude
+# Code's setup docs). Not that script itself: its `claude install` puts claude in agent's
+# writable ~/.local. Not npm: Node for claude alone, and an agent-writable binary. Not apt:
+# Debian only, and release channels only.
+# No managed settings (as for the skip flag's warning): they are policy the user can't
+# override.
 set -euo pipefail
 WANT=${1:-latest}
 BASE=https://downloads.claude.ai/claude-code-releases
@@ -88,4 +91,5 @@ get "$BASE/$version/$platform/claude" "$tmp/claude" || die "download failed"
 echo "$sha256  $tmp/claude" | sha256sum -c --quiet >/dev/null 2>&1 ||
   die "checksum mismatch for $version"
 install -m 755 "$tmp/claude" /usr/local/bin/claude
+# agent.toml's volume mount point: a new volume copies its owner
 install -d -o agent -g agent /home/agent/.claude

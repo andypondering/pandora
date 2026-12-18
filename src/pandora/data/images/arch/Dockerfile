@@ -9,7 +9,7 @@ RUN sed -i -e '/^NoExtract.*usr\/share\/man/d' \
     -e 's/^ParallelDownloads.*/ParallelDownloads = 3/' /etc/pacman.conf
 
 # Debian's packages by their Arch names (dnsutils: bind; openssh-client: openssh;
-# poppler-utils: poppler)
+# poppler-utils: poppler). tzdata: a TZ set in the environment works.
 RUN pacman -Syu --noconfirm --needed \
     bash \
     bind \

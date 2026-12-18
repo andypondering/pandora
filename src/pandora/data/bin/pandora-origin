@@ -2,11 +2,6 @@
 # pandora-origin upload-pack|published: the agent's way to the user's repo, through the
 # session socket a running `pandora AGENT` or `pandora exec` serves in /run/pandora/.
 # Requests name the clone by its path under /workspaces (DEST).
-# upload-pack: the clone's remote.origin.uploadpack; git appends the URL's path,
-# /pandora/origin/<DEST>.
-# published: the post-receive hook of the outbox /var/lib/pandora/outbox/<DEST>.git; asks
-# Pandora to fetch the push into the user's repo. Only warns when no session runs: the push
-# itself has already succeeded.
 set -u
 dir=/run/pandora
 origin=/pandora/origin/
@@ -27,7 +22,7 @@ live_socket() {
 }
 
 case "${1:-}" in
-    upload-pack)
+    upload-pack) # as the clone's remote.origin.uploadpack: git appends the URL's path
         [[ ${2:-} == "$origin"?* ]] || usage
         dest=${2#"$origin"}
         s=$(live_socket) || {
@@ -38,7 +33,9 @@ case "${1:-}" in
         # git sees EOF. In a pipeline, sh would also hold it and wait for cat: a deadlock.
         exec socat - "UNIX-CONNECT:$s" < <(echo "upload-pack $dest"; exec cat)
         ;;
-    published)
+    published) # as the outbox's post-receive hook: asks Pandora to fetch the push
+        # into the user's repo. Only warns when no session runs: the push itself has already
+        # succeeded.
         [[ $PWD == "$outboxes"?*.git ]] || usage
         dest=${PWD#"$outboxes"}
         dest=${dest%.git}

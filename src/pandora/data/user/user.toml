@@ -1,4 +1,4 @@
 {header}
-# The activity logs' dir, <log.dir>/<project key>/: Pandora's state dir when `pandora init`
-# wrote this file.
+# Where activity logs go, a dir per project (<log.dir>/<project key>/); `pandora init` set it
+# to Pandora's state dir.
 {log_dir}

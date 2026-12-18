@@ -1,12 +1,9 @@
 #!/bin/bash
-# Install GitHub Copilot CLI as /usr/local/bin/copilot; run as root at image build:
-# install.sh <version>, where <version> is X.Y.Z, or empty or `latest` (the latest release).
+# Installs GitHub Copilot CLI as /usr/local/bin/copilot; run as root at image build:
+# install.sh [<version>], where <version> is X.Y.Z, or empty or `latest`.
+# NOTE: root-owned on purpose: copilot updates only by a rebuild (`latest`) or a new pinned version.
 # From the release's tarball on GitHub, its sha256 from SHA256SUMS.txt, whose own sha256 is
 # the digest GitHub's release API gives (as opencode). Copilot publishes no signature to check.
-# The binary unpacks its bundled package on first run; this unpacks it here instead, into
-# /usr/local/lib/copilot/pkg, which agent.toml's COPILOT_CLI_DIST_DIR runs.
-# Also creates agent.toml's volume mount point, owned by agent.
-# NOTE: root-owned on purpose: copilot updates only by a rebuild (`latest`) or a new pinned version.
 set -euo pipefail
 WANT=${1:-latest}
 API=https://api.github.com/repos/github/copilot-cli/releases
@@ -69,8 +66,9 @@ get "$DL/$tag/$pkg" "$tmp/copilot.tar.gz" || die "download failed"
 check "$sha256" "$tmp/copilot.tar.gz" || die "checksum mismatch for $version"
 tar -xzf "$tmp/copilot.tar.gz" -C "$tmp" --no-same-owner copilot || die "no copilot in $pkg"
 
-# The first launch unpacks the bundled package into COPILOT_CACHE_HOME (documented), then
-# prints the version: a smoke test too. HOME keeps its logs out of the image.
+# The binary unpacks its bundled package at first launch, into COPILOT_CACHE_HOME
+# (documented); this launch does it at build, for agent.toml's COPILOT_CLI_DIST_DIR, and its
+# version output is a smoke test. HOME keeps its logs out of the image.
 out=$(HOME=$tmp COPILOT_CACHE_HOME=$tmp/cache COPILOT_AUTO_UPDATE=false \
   "$tmp/copilot" --version 2>&1) || die "the $version binary does not run: $out"
 [[ $out == *" $version"* ]] || die "binary is not $version: $out"
@@ -85,4 +83,5 @@ chmod -R a+rX,go-w "$PKG"
 chown -R root:root "$PKG"
 install -m 755 "$tmp/copilot" /usr/local/bin/copilot
 
+# agent.toml's volume mount point
 install -d -o agent -g agent /home/agent/.copilot

@@ -1,22 +1,14 @@
 #!/bin/bash
-# pandora-firewall: the firewall container's entrypoint, at every container start.
-# A stopped container's netns loses its rules, so a plain `docker start` must reload them:
-# refuse a netns that already has rules. Save the nameservers Docker wrote to resolv.conf
-# (firewall.py's UPSTREAM) and point it at dnsmasq: the agent's container reads this file too.
-# Start dnsmasq (its upstream per allowlisted domain in SERVERS; its log through dns-log),
-# then the hostname relay
-# (HAProxy, RELAY_CONF; its refusals go to the log), then load the ruleset (RULES)
-# with the upstream nameservers in its DNS sets and the Docker host's addresses (/etc/hosts)
-# in its host sets, in one transaction: the loaded table tells Pandora the firewall is
-# ready. Then log rejected packets (nflog group 1, LOG_GROUP).
-# The log is the container's output: Docker's log driver keeps and rotates it, and Pandora
-# saves it to the host before it removes the firewall.
-# `pandora-firewall reload` (docker exec): the running entrypoint checks the *.new files
-# Pandora copied in, then applies them (see reload); the agent keeps the netns.
-# `pandora-firewall dns-log`: dnsmasq's log on stdin, a line per blocked name on stdout.
+# pandora-firewall: the firewall container's entrypoint, run at every container start; its
+# `reload` and `dns-log` subcommands are below.
+# WARN: a stopped container's netns loses its rules, so every start, a plain `docker start`
+# too, loads them again; the loaded table tells Pandora the firewall is ready, so it comes
+# after dnsmasq (the agent's resolver) and the relay (HAProxy, the hostname check) listen.
 # If dnsmasq, the relay or the log reader dies, the container stops: the agent loses its
 # network.
 set -euo pipefail
+# firewall.py's RULES, DNSMASQ_CONF, UPSTREAM, SERVERS, RELAY_CONF; Pandora copies the
+# ruleset and configs in before the first start
 rules=/etc/pandora/firewall.nft conf=/etc/pandora/dnsmasq.conf
 upstream=/etc/pandora/upstream.conf servers=/etc/pandora/servers.conf
 relay=/etc/pandora/haproxy.cfg
@@ -27,7 +19,9 @@ fail() {
   exit 1
 }
 
-# the reload command: signal the entrypoint and wait for the result it writes to $status
+# `pandora-firewall reload` (by docker exec): signals the running entrypoint, which checks the
+# *.new files Pandora copied in, then applies them (see reload()), and waits for the result it
+# writes to $status. The agent keeps the netns.
 if [ "${1:-}" = reload ]; then
   rm -f "$status"
   pid=$(cat "$pidfile")
@@ -45,9 +39,10 @@ if [ "${1:-}" = reload ]; then
   fail "reload: no result in time"
 fi
 
-# dnsmasq's log (log-queries) less its per-query lines, but for a line per blocked name: a
-# name with no server= line gets local=/#/'s NXDOMAIN (a carved one its local='s); the
-# lookup's queries (A, AAAA) come in a row: the same name within 2s of its line is dropped
+# `pandora-firewall dns-log`: dnsmasq's log (log-queries) on stdin, out on stdout less its
+# per-query lines, but for a line per blocked name: a name with no server= line gets
+# local=/#/'s NXDOMAIN (a carved one its local='s); the lookup's queries (A, AAAA) come in a
+# row: the same name within 2s of its line is dropped
 if [ "${1:-}" = dns-log ]; then
   p='^dnsmasq[^:]*: '
   type='' qname='' last='' last_at=0
@@ -72,7 +67,9 @@ fi
 [ -f "$conf" ] || fail "no $conf"
 [ -f "$relay" ] || fail "no $relay"
 [ -z "$(nft list ruleset)" ] || fail "the ruleset is not empty before loading Pandora's"
-# Docker writes resolv.conf again at each start; should it keep ours, keep the saved upstream
+# Save the nameservers Docker wrote to resolv.conf (the upstream) and point it at dnsmasq:
+# the agent's container reads this file too. Docker writes resolv.conf again at each start;
+# should it keep ours, keep the saved upstream.
 if ! grep -qx "$mark" /etc/resolv.conf; then
   cp /etc/resolv.conf "$upstream"
   printf '%s\nnameserver 127.0.0.1\n' "$mark" >/etc/resolv.conf
@@ -111,8 +108,9 @@ write_servers() {
   done >"$servers"
 }
 
-# the ruleset in FILE with the upstream nameservers; with replace, it replaces the loaded
-# table in the same transaction
+# the ruleset in FILE with the upstream nameservers in its DNS sets and the Docker host's
+# addresses in its host sets, for one transaction; with replace, it replaces the loaded table
+# in it too
 ruleset() { # FILE [replace]
   [ -z "${2:-}" ] || echo "delete table inet pandora"
   cat "$1"
@@ -143,6 +141,7 @@ await() { # NAME PID PROTO PORT STATE
   fail "$1 is not listening on 127.0.0.1:$4"
 }
 
+# its upstream per allowlisted domain in $servers; its log through dns-log
 start_dnsmasq() {
   write_servers
   dnsmasq --keep-in-foreground --conf-file="$conf" 2> >(pandora-firewall dns-log >&2) &
@@ -150,8 +149,8 @@ start_dnsmasq() {
   await dnsmasq "$dnsmasq_pid" udp 53 07
 }
 
-# HAProxy; given the running one's PID, the new one takes over its ports and lets it finish
-# its open connections (-sf)
+# HAProxy (its refusals go to the log); given the running one's PID, the new one takes over
+# its ports and lets it finish its open connections (-sf)
 start_relay() { # [OLD_PID]
   haproxy -f "$relay" ${1:+-sf "$1"} > >(sed -u 's/^/pandora relay: /') &
   relay_pid=$!
@@ -212,8 +211,13 @@ if grep -q '^00000000000000000000000000000001 ' /proc/net/if_inet6 2>/dev/null; 
 fi
 start_relay
 need_host "$rules"
+# Not followed by behaviour probes, passing or failing: a failed probe has no obvious next
+# step. Pandora checks the ruleset before and after loading; the docker tests cover behaviour.
 ruleset "$rules" | nft -f - || fail "loading $rules failed"
 
+# Rejected packets (nflog group 1: firewall.py's LOG_GROUP) go to the container's output:
+# Docker's log driver keeps and rotates it, and Pandora saves it to the host before it
+# removes the firewall.
 # -Z root: Debian's tcpdump drops to its own user by default, which needs SETUID/SETGID
 tcpdump -Z root -i nflog:1 -n -l -tttt &
 log_pid=$!

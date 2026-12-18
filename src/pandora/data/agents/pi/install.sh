@@ -1,13 +1,10 @@
 #!/bin/bash
-# Install pi as /usr/local/bin/pi; run as root at image build: install.sh <version>, where
-# <version> is X.Y.Z, or empty or `latest` (the latest release).
+# Installs pi in /usr/local/lib/pi, linked as /usr/local/bin/pi; run as root at image build:
+# install.sh [<version>], where <version> is X.Y.Z, or empty or `latest`.
+# NOTE: root-owned on purpose: pi updates only by a rebuild (`latest`) or a new pinned version.
 # From the release's tarball on GitHub, its sha256 from SHA256SUMS, whose own sha256 is the
 # digest GitHub's release API gives (as opencode). pi publishes no signature to check.
-# The tarball is a single binary (no Node needed) plus files it reads beside its real path:
-# all go to /usr/local/lib/pi, linked from /usr/local/bin/pi.
-# NOTE: pi's installer takes the npm package (needs Node) instead; the binary keeps Node out.
-# Also creates agent.toml's volume mount point, agent-owned with its parent.
-# NOTE: root-owned on purpose: pi updates only by a rebuild (`latest`) or a new pinned version.
+# Not pi's installer: it takes the npm package, which needs Node; the release binary doesn't.
 set -euo pipefail
 WANT=${1:-latest}
 API=https://api.github.com/repos/earendil-works/pi/releases
@@ -74,9 +71,11 @@ out=$(HOME=$tmp PI_OFFLINE=1 "$tmp/pi/pi" --version 2>&1) || die "the $version b
 # a second install (a pin after `latest`) replaces the first
 rm -rf "$LIB"
 install -d "${LIB%/*}"
+# the whole dir: the binary reads files beside its real path
 mv "$tmp/pi" "$LIB"
 chmod -R a+rX,go-w "$LIB"
 chown -R root:root "$LIB"
 ln -sfn "$LIB/pi" /usr/local/bin/pi
 
+# agent.toml's volume mount point, agent-owned with its parent
 install -d -o agent -g agent /home/agent/.pi /home/agent/.pi/agent

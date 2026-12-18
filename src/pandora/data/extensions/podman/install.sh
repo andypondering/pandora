@@ -1,10 +1,8 @@
 #!/bin/bash
-# Install rootless Podman for nested_containers; run as root at image build: install.sh
-# (no version: the distro's packages). Adds a `docker` command (podman-docker) and Compose.
-# newuidmap/newgidmap get file caps instead of the setuid bit: as the base images, no program
-# keeps a setuid or setgid bit (docs/explanation/security.md).
-# subuid/subgid give agent 65536 ids; podman's config turns its keyring off (keyctl stays
-# blocked by the seccomp profile) and uses kernel overlay (no fuse in the container).
+# Installs rootless Podman for nested_containers, with a `docker` command (podman-docker) and
+# Compose; run as root at image build: install.sh (no version: the distro's packages).
+# WARN: as in the base images, no program keeps a setuid or setgid bit
+# (docs/explanation/security.md): newuidmap/newgidmap get file caps instead.
 set -euo pipefail
 die() {
   echo "podman: $*" >&2
@@ -36,6 +34,8 @@ for f in /etc/subuid /etc/subgid; do
   grep -q '^agent:' "$f" 2>/dev/null || echo "agent:100000:65536" >>"$f"
 done
 
+# keyring off: keyctl stays blocked by the seccomp profile. Kernel overlay: no fuse in the
+# container.
 install -d /etc/containers/containers.conf.d
 printf '[containers]\nkeyring = false\n' >/etc/containers/containers.conf.d/pandora.conf
 printf '[storage]\ndriver = "overlay"\n' >/etc/containers/storage.conf
