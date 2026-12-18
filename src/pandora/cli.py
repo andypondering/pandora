@@ -149,8 +149,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     config_cmd = sub.add_parser("config", help="print the effective config")
     config_cmd.add_argument(
-        "--format", choices=("text", "json"), default="text",
-        help="output format (text names each setting's file; json is for scripts)",
+        "--format", choices=("text", "toml", "json"), default="text",
+        help="output format (text names each setting's file; toml is the keys as a "
+             "config file spells them; json is for scripts)",
     )  # fmt: skip
     config_cmd.set_defaults(run=_config)
 
@@ -760,6 +761,9 @@ def _config(args: argparse.Namespace) -> None:
         out = config_json(p, layers, cfg, installed, allowlist, repos)
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return
+    if args.format == "toml":
+        print(config_toml(p, cfg, installed))
+        return
     print(config_text(p, layers, cfg, installed, allowlist, repos))
 
 
@@ -875,6 +879,61 @@ def config_json(
         ],
         "config": _config_keys(p, cfg, names),
     }
+
+
+def config_toml(
+    p: project.Project, cfg: config.Config, installed: tuple[Agent, ...] | None
+) -> str:
+    """The merged keys for `pandora config --format toml`, as a config file spells them,
+    defaults filled in; a key still unset is a comment naming where its value comes from;
+    installed is None before a build."""
+    names = [a.name for a in installed] if installed is not None else agents.names()
+    return "\n".join(_toml_lines(_config_keys(p, cfg, names), names))
+
+
+# What a key with no fixed default falls back to: config.md's Default column, in words
+_UNSET = {
+    "dest": "the repo's dir name",
+    "instance": "none (default instance)",
+    "images.dockerfile": ".pandora/Dockerfile in the main worktree",
+    "git.name": "host git's user.name",
+    "git.email": "host git's user.email",
+    "log.dir": "Pandora's state dir",
+}
+
+
+def _toml_lines(keys: dict, names: Iterable[str]) -> list[str]:
+    """keys as TOML: top-level keys dotted, then each agent's table (a table header
+    captures every key below it)."""
+    names = list(names)
+    top = {k: v for k, v in keys.items() if k not in names}
+    lines = _dotted(top)
+    for n in names:
+        lines += ["", f"[{n}]", *_dotted(keys[n])]
+    return lines
+
+
+def _dotted(keys: dict, prefix: str = "") -> list[str]:
+    lines = []
+    for k, v in keys.items():
+        if isinstance(v, dict):
+            lines += _dotted(v, f"{prefix}{k}.")
+        elif v is None:
+            lines.append(f"# {prefix}{k}: {_UNSET[prefix + k]}")
+        else:
+            lines.append(f"{prefix}{k} = {_toml_value(v)}")
+    return lines
+
+
+def _toml_value(v: object) -> str:
+    if isinstance(v, bool):
+        return str(v).lower()
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(e) for e in v) + "]"
+    # JSON's string escapes are TOML's, but TOML also refuses a raw DEL
+    return json.dumps(str(v), ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _config_keys(p: project.Project, cfg: config.Config, names: Iterable[str]) -> dict:

@@ -794,6 +794,47 @@ def test_config_json_repos_entry_keeps_its_dest():
     assert out["config"]["repos"] == ["/home/u/shared:libs/shared"]
 
 
+def _without_nulls(d: dict) -> dict:
+    return {
+        k: _without_nulls(v) if isinstance(v, dict) else v
+        for k, v in d.items()
+        if v is not None
+    }
+
+
+def test_config_toml_reads_back_as_the_json_config():
+    user = config.Config(
+        allowlist=("github.com",), env=('Q="x" \\ \x7f é',), git_name="Me",
+        agents_settings={"fake": AgentSettings(args=("--x",), allowlist=("f.example",))},
+    )  # fmt: skip
+    layers = [("user", Path("/u/config.toml"), user)]
+    text = cli.config_toml(PROJECT, user, (AGENT,))
+    keys = cli.config_json(PROJECT, layers, user, (AGENT,), (), ())["config"]
+    assert tomllib.loads(text) == _without_nulls(keys)
+    lines = text.splitlines()
+    assert "firewall.allowlist = [\"github.com\"]" in lines
+    assert "# git.email: host git's user.email" in lines
+    assert "# instance: none (default instance)" in lines
+    assert lines[lines.index("[fake]") + 1 :][-1] == 'firewall.allowlist = ["f.example"]'
+
+
+def test_config_toml_lists_every_agent_before_a_build():
+    tables = [ln for ln in cli.config_toml(PROJECT, config.Config(), None).splitlines()
+              if ln.startswith("[")]  # fmt: skip
+    assert tables == [f"[{n}]" for n in agents.names()]
+
+
+def test_config_format_toml_prints_toml(monkeypatch, capsys):
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False, instance=None: PROJECT)
+    monkeypatch.setattr(clone, "check_owner", lambda p: None)
+    monkeypatch.setattr(containers, "worktree_note", lambda p: None)
+    monkeypatch.setattr(config, "load_layers", lambda root, env, instance=None: [])
+    monkeypatch.setattr(docker, "inspect_image", lambda image: None)
+    monkeypatch.setattr(project, "resolve_repos", lambda p, repos, dest: ())
+    assert main(["config", "--format", "toml"]) == 0
+    assert tomllib.loads(capsys.readouterr().out)["dest"] == PROJECT.dest
+
+
 def test_config_format_json_prints_indented_json(monkeypatch, capsys):
     monkeypatch.setattr(project, "locate", lambda cwd, worktree=False, instance=None: PROJECT)
     monkeypatch.setattr(clone, "check_owner", lambda p: None)

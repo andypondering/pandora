@@ -171,6 +171,7 @@ Updating an agent, and GitHub's limit on builds: [agents.md](../how-to/agents.md
 
 ```sh
 pandora config                       # project, containers, image, agents, allowlist, mounts, env
+pandora config --format toml         # the merged keys as TOML
 pandora config --format json         # the same as JSON, for scripts
 pandora ps                           # docker ps of the project's containers
 pandora ps -a --format '{{.Names}} {{.Status}}'
@@ -210,6 +211,10 @@ before the first build), `allowlist` (the firewall's), `files` (the four files i
 order, `layer` and `path`; a missing one counts as empty), and `config`: every key as the
 files spell it, defaults filled in, values as Pandora read them (paths absolute, `ports`
 as `IP:HOST:CONTAINER`). `git.name` and `git.email` are `null` when host git supplies them.
+
+`--format toml` prints that `config` object as a config file spells it: top-level keys
+dotted (`firewall.allowlist = []`), then a table per agent. A key that is `null` in JSON
+is a comment naming where its value comes from: `# git.name: host git's user.name`.
 
 `ls` lists project instances as `docker compose ls` does, by the labels on their containers:
 
