@@ -9,6 +9,7 @@ import json
 import os
 import shlex
 import sys
+import time
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -34,9 +35,11 @@ from pandora import (
 from pandora.agents import Agent
 
 LOGS_HELP = (
-    "Pandora's activity log and the firewall's (blocked packets, refused connections)"
+    "Pandora's activity log and the firewall's (allowed and blocked network activity)"
 )
-FW_LOGS_HELP = "the firewall's log: blocked packets, refused connections, reloads"
+FW_LOGS_HELP = (
+    "the firewall's log: allowed and blocked lookups, packets and connections, reloads"
+)
 FORCE = ("-f", "--force", "-y", "--yes")  # --yes, -y: compose's name for it
 # WARN: no global -f: `logs -f` follows, and compose's global -f names its file
 GLOBAL_FORCE = ("--force", "-y", "--yes")
@@ -198,6 +201,30 @@ def _logs_parser(
     logs.add_argument(
         "-n", "--tail", type=_tail, metavar="N",
         help='only the last N lines ("all": every line)',
+    )  # fmt: skip
+    logs.add_argument(
+        "--since", metavar="TIME",
+        help="entries since TIME (duration like 30m, timestamp, or epoch)",
+    )  # fmt: skip
+    logs.add_argument(
+        "--until", metavar="TIME",
+        help="entries up to TIME (duration like 30m, timestamp, or epoch)",
+    )  # fmt: skip
+    logs.add_argument(
+        "--no-log-prefix", action="store_true",
+        help="omit the `firewall | ` and `pandora  | ` prefixes",
+    )  # fmt: skip
+    logs.add_argument(
+        "--blocked", action="store_true",
+        help="only blocked or denied traffic, warnings, and failures",
+    )  # fmt: skip
+    logs.add_argument(
+        "--summary", action="store_true",
+        help="summarize targets, git transfers, sessions, and errors",
+    )  # fmt: skip
+    logs.add_argument(
+        "--format", choices=("text", "json"), default="text",
+        help="output format (text or JSON lines)",
     )  # fmt: skip
     logs.set_defaults(run=_logs)
     return logs
@@ -551,12 +578,31 @@ def _tail(value: str) -> int | None:
 
 
 def _logs(args: argparse.Namespace) -> None:
+    if args.follow and args.summary:
+        raise Error("cannot combine --follow with --summary")
+    if args.summary and args.format == "json":
+        raise Error("cannot combine --summary with --format json")
+    now = time.time()
+    since = activity.parse_time_spec(args.since, now=now) if args.since else None
+    until = activity.parse_time_spec(args.until, now=now) if args.until else None
+    if since is not None and until is not None and since > until:
+        raise Error("--since must not be after --until")
     p = _locate(args)
     log_dir = config.load(p.config_root, os.environ).log_dir_for(p.key)
     if args.source != "pandora" and not _running(p.firewall):
         _say("the firewall is not running: its log so far is shown")
     passthrough.show(
-        p, log_dir, source=args.source, follow=args.follow, lines=args.tail
+        p,
+        log_dir,
+        source=args.source,
+        follow=args.follow,
+        lines=args.tail,
+        since=since,
+        until=until,
+        no_log_prefix=args.no_log_prefix,
+        blocked=args.blocked,
+        summary=args.summary,
+        fmt=args.format,
     )
 
 

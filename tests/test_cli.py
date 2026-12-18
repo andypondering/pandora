@@ -787,14 +787,14 @@ def test_ls_command(monkeypatch, capsys):
 
 @pytest.fixture
 def shown(monkeypatch, no_tty) -> list[tuple]:
-    """Each passthrough.show call: (log dir, source, follow, lines); the firewall running
-    unless set; the config's log.dir /logs."""
+    """Each passthrough.show call: (log dir, source, follow, lines, opts); the firewall
+    running unless set; the config's log.dir /logs."""
     calls: list[tuple] = []
     monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
     monkeypatch.setattr(
         passthrough, "show",
-        lambda p, log_dir, *, source, follow, lines: calls.append(
-            (log_dir, source, follow, lines)
+        lambda p, log_dir, *, source, follow, lines, **opts: calls.append(
+            (log_dir, source, follow, lines, opts)
         ),
     )  # fmt: skip
     monkeypatch.setattr(
@@ -819,8 +819,52 @@ def shown(monkeypatch, no_tty) -> list[tuple]:
 )
 def test_logs(shown, capsys, argv, shows):
     assert main(argv) == 0
-    assert shown == [(Path("/logs") / PROJECT.key, *shows)]
+    assert shown == [
+        (
+            Path("/logs") / PROJECT.key, *shows,
+            {"since": None, "until": None, "no_log_prefix": False,
+             "blocked": False, "summary": False, "fmt": "text"},
+        )
+    ]  # fmt: skip
     assert capsys.readouterr().err == ""
+
+
+def test_logs_passes_filter_and_output_flags(shown, monkeypatch):
+    monkeypatch.setattr("time.time", lambda: 1700000000.0)
+    assert main([
+        "logs", "--since", "10m", "--until", "1700000000",
+        "--no-log-prefix", "--blocked", "--format", "json",
+    ]) == 0  # fmt: skip
+    assert shown == [
+        (
+            Path("/logs") / PROJECT.key, None, False, None,
+            {"since": 1700000000.0 - 600, "until": 1700000000.0,
+             "no_log_prefix": True, "blocked": True, "summary": False, "fmt": "json"},
+        )
+    ]  # fmt: skip
+    assert main(["fw", "logs", "--summary", "--blocked"]) == 0
+    assert shown[-1][4]["summary"] is True and shown[-1][1] == "firewall"
+
+
+@pytest.mark.parametrize(
+    "argv, msg",
+    [
+        (["logs", "--follow", "--summary"], "cannot combine --follow with --summary"),
+        (["logs", "--summary", "--format", "json"], "cannot combine --summary with --format json"),
+        (["logs", "--since", "10m", "--until", "20m"], "--since must not be after --until"),
+        (["logs", "--since", "bad"], "invalid time"),
+    ],
+)
+def test_logs_rejects_invalid_flag_combinations(shown, capsys, argv, msg):
+    assert main(argv) == 1
+    assert msg in capsys.readouterr().err
+    assert shown == []
+
+
+def test_logs_has_no_timestamps_flag(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["logs", "-t"])
+    assert exc.value.code == 2
 
 
 @pytest.mark.parametrize("state", [None, {"State": {"Running": False}}])
@@ -830,7 +874,7 @@ def test_logs_without_a_running_firewall_says_so(
 ):
     monkeypatch.setattr(docker, "inspect_container", lambda name: state)
     assert main(["logs", *source]) == 0
-    assert shown == [(Path("/logs") / PROJECT.key, (source or [None])[0], False, None)]
+    assert shown[0][:4] == (Path("/logs") / PROJECT.key, (source or [None])[0], False, None)
     assert "the firewall is not running" in capsys.readouterr().err
 
 

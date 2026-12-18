@@ -203,8 +203,12 @@ themselves, past `ports` ([dev-server.md](dev-server.md#limits-of-port-forwardin
 
 ### See what the agent did
 
-`pandora logs` shows what the firewall blocked, and what the agent fetched and pushed
-([cli.md](../reference/cli.md#the-activity-log)).
+`pandora logs` shows allowed and blocked network activity (DNS lookups, relay connections,
+and packet rules), git fetches and pushes, and host command/session outcomes
+([cli.md](../reference/cli.md#the-activity-log)). Use `--blocked` to filter to refused
+traffic and failures, `--since` / `--until` to bound a session window, `--summary` for
+counts, or `--format json` for scripts. Terminal transcripts, agent-writable logs inside
+the container, and `<agent>` CLI arguments are not recorded in `activity.log`.
 
 ## What Pandora does not protect against
 

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
@@ -77,42 +78,144 @@ def show(
     source: str | None,
     follow: bool,
     lines: int | None,
+    since: float | None = None,
+    until: float | None = None,
+    no_log_prefix: bool = False,
+    blocked: bool = False,
+    summary: bool = False,
+    fmt: str = "text",
 ) -> None:
     """`pandora logs`: source's log (firewall, pandora) from log_dir, or both merged by
-    time; the last lines only for lines; follow then prints new lines as they come, the
-    firewall's while it runs."""
+    time; supports time windows (`since`/`until`), `blocked` filtering, `--summary`,
+    `--format json`, `--no-log-prefix`, `-n`/`lines`, and gap-free `-f`/`follow`."""
     fw, ours = source in (None, "firewall"), source in (None, "pandora")
     data = docker.inspect_container(project.firewall) if fw else None
-    theirs = firewall_lines(project, log_dir, data is not None) if fw else []
-    mine = activity.read(log_dir) if ours else []
-    shown = activity.merged(theirs, mine) if fw and ours else theirs + mine
-    # XXX: lines written since the reads above are skipped
-    tail = activity.Tail(log_dir / activity.LOG) if ours else None
-    out = sys.stdout
-    for ln in activity.last(shown, lines):
-        out.write(ln + "\n")
-    out.flush()
     running = data is not None and data["State"]["Running"]
+    follow_since = int(time.time()) - 1 if (fw and running and follow) else None
+    live = (
+        activity.output_lines(docker.output(project.firewall))
+        if (fw and data is not None)
+        else []
+    )
+    theirs_raw = (activity.read(log_dir, activity.FIREWALL_LOG) + live) if fw else []
+    theirs = (
+        activity.filter_lines(
+            theirs_raw, source="firewall", since=since, until=until, blocked_only=blocked
+        )
+        if fw
+        else []
+    )
+    if ours:
+        mine_raw, tail = (
+            activity.read_with_tail(log_dir) if follow else (activity.read(log_dir), None)
+        )
+        mine = activity.filter_lines(
+            mine_raw, source="pandora", since=since, until=until, blocked_only=blocked
+        )
+    else:
+        mine, tail = [], None
+
+    if fw and ours:
+        entries = activity.merged_entries(theirs, mine)
+    else:
+        only = "firewall" if fw else "pandora"
+        entries = [(only, ln) for ln in (theirs + mine)]
+    entries = activity.last(entries, lines)
+
+    out = sys.stdout
+    if summary:
+        fw_s = [ln for src, ln in entries if src == "firewall"]
+        pa_s = [ln for src, ln in entries if src == "pandora"]
+        out.write(activity.summarize(fw_s, pa_s))
+        out.flush()
+        return
+
+    def render(name: str, ln: str) -> str:
+        if fmt == "json":
+            return activity.format_json(name, ln)
+        prefix = activity.PREFIX[name] if (fw and ours and not no_log_prefix) else ""
+        return prefix + ln
+
+    for src, ln in entries:
+        out.write(render(src, ln) + "\n")
+    out.flush()
+
     if not follow or not (running or tail):
         return
+    if until is not None and time.time() > until:
+        return
+
+    overlap, max_live_ts = _overlap_window(live, follow_since)
     lock = threading.Lock()
+    stop_until = threading.Event()
+    last_stamp = {"firewall": None, "pandora": None}  # type: dict[str, float | None]
 
     def emit(name: str, ln: str) -> None:
+        stamp = activity.line_timestamp(ln)
+        if stamp is not None:
+            last_stamp[name] = stamp
+        else:
+            stamp = last_stamp[name]
+        if name == "firewall" and overlap:
+            if stamp is not None and max_live_ts is not None and stamp > max_live_ts:
+                overlap.clear()
+            elif overlap[ln] > 0:
+                overlap[ln] -= 1
+                return
+        if until is not None and stamp is not None and stamp > until:
+            stop_until.set()
+            return
+        if since is not None and (stamp is None or stamp < since):
+            return
+        if blocked and not activity.is_blocked(name, ln):
+            return
         with lock:
-            out.write((activity.PREFIX[name] if fw and ours else "") + ln + "\n")
+            out.write(render(name, ln) + "\n")
             out.flush()
 
-    proc = _follow_firewall(project, emit) if running else None
+    proc_and_thread = (
+        _follow_firewall(project, emit, since=follow_since) if running else None
+    )
+    proc = proc_and_thread[0] if proc_and_thread else None
+    pump_thread = proc_and_thread[1] if proc_and_thread else None
     try:
         while True:
             for ln in tail.read_new() if tail else []:
                 emit("pandora", ln)
+            if stop_until.is_set() or (until is not None and time.time() > until):
+                return
             if proc is not None and proc.poll() is not None:
+                assert pump_thread is not None
+                pump_thread.join(timeout=0.5)
+                if stop_until.is_set() or (until is not None and time.time() > until):
+                    return
                 raise Error("the firewall's log ended: the firewall stopped")
-            time.sleep(POLL)
+            stop_until.wait(POLL)
     finally:
         if proc is not None:
             proc.kill()
+
+
+def _overlap_window(
+    live: list[str], follow_since: int | None
+) -> tuple[Counter[str], float | None]:
+    """Lines in the live firewall snapshot at or after `follow_since`, plus the snapshot's
+    max timestamp, so `docker logs -f --since` boundary duplicates are dropped cleanly."""
+    if follow_since is None or not live:
+        return Counter(), None
+    overlap: Counter[str] = Counter()
+    last_ts: float | None = None
+    max_ts: float | None = None
+    for ln in live:
+        ts = activity.line_timestamp(ln)
+        if ts is not None:
+            last_ts = ts
+            max_ts = ts if max_ts is None or ts > max_ts else max_ts
+        else:
+            ts = last_ts
+        if ts is None or ts >= follow_since:
+            overlap[ln] += 1
+    return overlap, max_ts
 
 
 def firewall_lines(project: Project, log_dir: Path, exists: bool) -> list[str]:
@@ -123,10 +226,12 @@ def firewall_lines(project: Project, log_dir: Path, exists: bool) -> list[str]:
 
 
 def _follow_firewall(
-    project: Project, emit: Callable[[str, str], None]
-) -> subprocess.Popen[bytes]:
-    """`docker logs -f` of the firewall from now, each line to emit in a thread."""
-    argv = ["docker", "logs", "-f", "--tail", "0", project.firewall]
+    project: Project, emit: Callable[[str, str], None], *, since: int | None = None
+) -> tuple[subprocess.Popen[bytes], threading.Thread]:
+    """`docker logs -f` of the firewall from `since` (or tail 0), each line to emit in a
+    thread."""
+    window = ["--since", str(since)] if since is not None else ["--tail", "0"]
+    argv = ["docker", "logs", "-f", *window, project.firewall]
     # bytes: text mode would split lines at a "\r" too
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
@@ -136,5 +241,6 @@ def _follow_firewall(
             ln = raw.decode(errors="replace").removesuffix("\n")
             emit("firewall", activity.escape(ln))
 
-    threading.Thread(target=pump, daemon=True).start()
-    return proc
+    thread = threading.Thread(target=pump, daemon=True)
+    thread.start()
+    return proc, thread

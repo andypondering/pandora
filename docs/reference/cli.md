@@ -33,8 +33,8 @@ Global options, before the command:
 | `config` | prints the effective config |
 | `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
 | `firewall reload` (or `fw reload`) | applies the `firewall.*` settings to the running firewall; the agent keeps running |
-| `logs [-f] [-n N] [firewall\|pandora]` | the firewall's log (blocked lookups, packets and connections, reloads) and Pandora's activity log, merged; one of them by name |
-| `fw logs [-f] [-n N]` | `logs firewall` |
+| `logs [-f] [-n N] [--since T] [--until T] [--blocked] [--summary] [--no-log-prefix] [--format F] [firewall\|pandora]` | the firewall's log (allowed and blocked lookups, packets and connections, reloads) and Pandora's activity log, merged; one of them by name |
+| `fw logs [-f] [-n N] [--since T] [--until T] [--blocked] [--summary] [--format F]` | `logs firewall` |
 | `exec [OPTIONS] COMMAND` | `docker exec` in the clone, while Pandora serves its `origin`; an agent's command gets the agent's flags |
 | `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
 
@@ -168,6 +168,9 @@ pandora ps                           # docker ps of the project's containers
 pandora ps -a --format '{{.Names}} {{.Status}}'
 pandora top                          # processes in the agent container (running sessions)
 pandora logs -f                      # follow both logs, each line prefixed with its source
+pandora logs --since 30m --blocked   # blocked traffic and failures from the last 30 minutes
+pandora logs --summary               # grouped counts of targets, git transfers and sessions
+pandora logs --format json           # JSON lines for scripts
 pandora logs firewall -n 20          # the firewall's last 20 lines (-n, --tail: as docker's)
 pandora logs pandora                 # the activity log: what the agent and Pandora did
 pandora ls                           # every project with running containers, from any dir
@@ -217,39 +220,62 @@ old                  volumes(3)          /home/me/code/old
 
 ### The activity log
 
-`pandora logs` shows the firewall's log and the activity log merged by time, as `docker
-compose logs` shows services: each line starts `firewall |` or `pandora  |`. With `-f`, lines
-come as they are written. With the firewall stopped or gone, it shows the firewall's log so
-far (saved to the host when Pandora removed it:
+`pandora logs` shows Pandora's host-persisted review log: the firewall's log (allowed and
+blocked network traffic, reloads) and the host activity log merged by UTC time, as `docker
+compose logs` shows services: each line starts `firewall | ` or `pandora  | `. Raw
+container stdout/stderr (such as `sleep infinity` or custom `ENTRYPOINT` output) and
+Docker engine diagnostics belong to `docker logs` and `docker events`, not `pandora logs`.
+With the firewall stopped or gone, `pandora logs` still shows the firewall's log so far
+(saved to the host when Pandora removed it:
 [firewall.md](../explanation/firewall.md#the-firewalls-log)).
+
+Flags on `pandora logs` (and `pandora fw logs`):
+
+- `-f`, `--follow`: wait for and stream new lines as they are written.
+- `-n`, `--tail N`: show only the last `N` lines (`all` for every line).
+- `--since TIME`, `--until TIME`: filter entries by UTC timestamp. Accepts relative
+  durations (`30s`, `42m`, `1h30m`, `2d`), Unix epoch seconds, RFC3339/RFC3339Nano, or ISO
+  dates/times (local timezone when offset is omitted).
+- `--blocked`: show only blocked or denied network activity, DNS-rebind warnings, and
+  command/session failures.
+- `--no-log-prefix`: omit the `firewall | ` and `pandora  | ` prefixes when merging both
+  sources.
+- `--summary`: print grouped counts of blocked/allowed hosts and addresses, git transfers,
+  sessions, and errors (cannot combine with `-f` or `--format json`).
+- `--format json`: emit one JSON object per line (`text` is the default).
 
 Pandora records what the agent and Pandora did in `activity.log`, by default in the
 project's state dir (`~/.local/state/pandora/<project-key>/`), one line each, times in UTC:
 
 ```
 2026-12-12 14:02:11 up: create firewall
-2026-12-12 14:02:15 claude: session started
-2026-12-12 14:10:40 agent fetch [proj]: served
-2026-12-12 14:31:02 agent push [proj]: fetched pandora: refs/remotes/pandora/fix 0000…..3f2a…
-2026-12-12 14:31:02 git fetch pandora [proj]: started
-2026-12-12 15:20:09 claude: session ended (exit 0)
+2026-12-12 14:02:15 claude: session_started
+2026-12-12 14:10:40 agent_fetch: served repo=proj
+2026-12-12 14:31:02 agent_push: fetched repo=proj remote=pandora ref=refs/remotes/pandora/fix old=0000 new=3f2a
+2026-12-12 14:31:02 git_fetch: started repo=proj remote=pandora
+2026-12-12 14:31:02 git_fetch: ended repo=proj remote=pandora exit=0
+2026-12-12 15:20:09 claude: session_ended exit=0
 ```
 
-- `[proj]`: the clone, by its path under `/workspaces`: one per repo
+- `repo=proj`: the clone, by its path under `/workspaces`: one per repo
   ([config.md](config.md#repos)).
-- `agent fetch`: the agent fetched from your repo; `agent push`: it pushed, and Pandora's
-  `git fetch pandora` (`pandora-<dir>` in another repo) updated these refs (or failed, with
-  git's error).
-- `git fetch pandora`, `git push pandora`: any fetch or push through a Pandora remote,
-  yours or Pandora's; git prints the outcome, the log only its start.
-- `up`, `down`, `start`, `stop`, `fw reload`, and `<agent>` for the containers it starts:
-  each line the command printed. `<agent>: session ...`: a `pandora AGENT` run.
-- `build`: its start and its outcome (the image built, or the error).
-- `exec: session ...`: a `pandora exec` run, its command line as given; a run of an agent's
-  command is logged as the agent's (`<agent>: session ...`).
-- `cp`: the command line as given, at its start; docker prints the outcome.
-- Control characters (in ref names, git's errors) are escaped as `\n`, `\x1b`, ...; the
-  firewall's lines too (its relay logs the server name the agent sent).
+- `agent_fetch`: the agent fetched from your repo; `agent_push`: it pushed, and Pandora's
+  `git fetch pandora` (`pandora-<dir>` in another repo) updated those refs or logged the
+  failure.
+- `git_fetch`, `git_push`: any fetch or push through a Pandora remote, yours or Pandora's,
+  recording both start and exit code or failure.
+- `up`, `down`, `start`, `stop`, `fw reload`, `move`, `repair`, and `<agent>` for the
+  containers it starts: progress lines, `post_start_failed`, and command errors.
+  `<agent>: session_started` / `session_ended` / `session_failed`: a `pandora AGENT` run
+  (agent CLI arguments are omitted).
+- `build`: start, built image tag, or error.
+- `exec`: a `pandora exec` run (`cmd=...` for non-agent commands; an installed agent's
+  command logs under `<agent>` without arguments).
+- `cp`: arguments, start, and exit code or error.
+- `forward`: port-forwarding bind, error, and connection failures.
+- Control characters, line separators, and invisible/bidi characters are escaped as `\n`,
+  `\x1b`, `\u202e`, ...; the firewall's lines too (its relay logs the server name the
+  agent sent).
 - No container mounts the log: the agent can't write it. It rotates according to
   `log.max_size` and `log.max_file` ([config.md](config.md#logdir-logmax_size-logmax_file)).
 
