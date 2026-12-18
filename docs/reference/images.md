@@ -15,19 +15,7 @@ The tags above are Pandora 0.2.0's: see [Versions](#versions). The same images a
 `andypondering/pandora-fw`; Pandora pulls from GHCR, which has no anonymous pull limit
 (Docker Hub's is per IP address).
 
-## Quick ref: Common tasks
-
-| Want | Do |
-|---|---|
-| your Dockerfile changes applied | `pandora up` (builds, then asks to recreate) |
-| a new agent release | `pandora build --no-cache`, then `pandora up` |
-| the base or firewall image again | `pandora down` (Docker won't remove an image a container uses), `docker image rm` it, then `pandora up` pulls it |
-| a newer base image after a Pandora upgrade | edit `FROM` in `.pandora/Dockerfile` to the tag `pandora init` writes now (`pandora up` names it when the old base no longer fits), then `pandora up` |
-| old releases' images gone | `docker image rm` their `ghcr.io/andypondering/pandora:<version>…` and `ghcr.io/andypondering/pandora-fw:<version>` tags |
-| Pandora's own images changed and built | [Building the images yourself](#building-the-images-yourself) |
-
-A release's images are fixed: distro updates arrive with the next Pandora release, as new
-images. A pull that fails (offline, the registry's limit) stops `up` with Docker's error.
+Tasks with these images: [how-to/images.md](../how-to/images.md).
 
 ## Base images
 
@@ -40,10 +28,8 @@ One Dockerfile per variant, chosen by tag:
 
 Each holds common tools (bash, git, curl, jq, less, vim, nano, man pages, dnsutils/bind,
 iproute2, unzip, gnupg, openssh-client, poppler for PDFs, socat), user `agent` (UID/GID
-1000, home `/home/agent`), `/workspaces` and `/var/lib/pandora/outbox` (the agent's pushes
-to `origin`) owned by `agent`, `pandora-install`, every shipped agent's and extension's
-`install.sh`, and `pandora-origin`, the agent's git transport to your repo during a
-`pandora` session.
+1000, home `/home/agent`), `/workspaces` owned by `agent`, `pandora-install`, and
+Pandora's session git helper.
 There is no `sudo`, and no program keeps a setuid or setgid bit: the agent container runs
 with no capabilities and `no-new-privileges`, so nothing in it could raise privileges. The
 missing setuid bits matter with `nested_containers`, which drops `no-new-privileges`: there a
@@ -53,13 +39,14 @@ steps install as root; containers run as `agent`. For system packages, see
 [dev-env.md](../how-to/dev-env.md#system-packages-and-root).
 
 `pandora init` writes `FROM ghcr.io/andypondering/pandora:0.2`, the Debian image of this
-Pandora release. To use Arch, edit the `FROM` line of `.pandora/Dockerfile` to
-`ghcr.io/andypondering/pandora:0.2-arch`; it may also name your own image built
+Pandora release. The `FROM` line may also name the Arch image
+(`ghcr.io/andypondering/pandora:0.2-arch`), or your own image built
 `FROM ghcr.io/andypondering/pandora:0.2`.
 
 ## The project image
 
-`.pandora/Dockerfile` is the team's, committed, written once by `pandora init`:
+`.pandora/Dockerfile` is the team's, committed, written once by `pandora init`. An example,
+after enabling claude and adding a build step:
 
 ```dockerfile
 FROM ghcr.io/andypondering/pandora:0.2
@@ -85,10 +72,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 nodejs 
 - The build context is `.pandora/`, read from your main worktree (with `-W`, the current
   one).
 - Pandora passes no build args: the Dockerfile says everything.
-- **Build steps run without the firewall**, with the build's network. Review changes to this
-  file ([security.md](../explanation/security.md#review-pandora-changes)).
-- Put tools the project always needs here, not in a running container: anything installed
-  by hand outside the volumes is lost when the container is recreated.
+- **Build steps run without the firewall**, with the build's network
+  ([limits](../explanation/security.md#what-pandora-does-not-protect-against)). A change to
+  this file runs at your next `up`: review it before you run or apply it
+  ([security.md](../explanation/security.md#review-pandora-changes)).
 
 ### Extensions
 
@@ -108,7 +95,7 @@ the way dev containers' `updateRemoteUserUID` does. Then files the agent writes 
 read-write mount are yours, your `0600` files are readable through a read-only mount, and
 `pandora cp` into the container keeps files editable by the agent.
 
-It follows dev containers' rules:
+Exceptions:
 
 - another user in the image already has your UID: no change;
 - another group has your GID: `agent` keeps its GID;
@@ -119,8 +106,9 @@ machine.
 
 ## Versions
 
-Pandora's images carry Pandora's version, and every release publishes its own, changed or
-not (`ghcr.io/andypondering/` left out below):
+Pandora follows [Semantic Versioning](https://semver.org/); while it is 0.x, a breaking
+change bumps the minor version. Pandora's images carry Pandora's version, and every release
+publishes its own, changed or not (`ghcr.io/andypondering/` left out below):
 
 - `pandora:<version>[-<variant>]`, e.g. `pandora:0.2.0-arch`: this release's image. Pandora
   pulls this one.
@@ -129,19 +117,16 @@ not (`ghcr.io/andypondering/` left out below):
   release's image it pulled.
 - `pandora-fw:<version>`: the firewall, used by Pandora only.
 
-Your `FROM` names a version, never `:latest`, and an upgrade of Pandora leaves it alone, as
-an upgrade of Docker leaves your `FROM` alone. With this release's compatible tag (the one
-`pandora init` writes), `pandora up` pulls each new release's image once, so patch releases
-arrive without an edit. With an older release's tag, `pandora up` keeps building on that
-image (pulled by its tag when missing) and says nothing; edit `FROM` to the newer tag when
-you want its updates.
+Your `FROM` names a version, never `:latest`, and an upgrade of Pandora leaves it alone.
+With this release's compatible tag (the one `pandora init` writes), `pandora up` pulls each
+new release's image once, so patch releases arrive without an edit. With an older release's
+tag, `pandora up` keeps building on that image (pulled by its tag when missing) and says
+nothing; edit `FROM` to the newer tag when you want its updates.
+A release's images are fixed: distro updates arrive with the next Pandora release, as new
+images.
 
-What Pandora needs from a base image (user `agent`, its directories, `pandora-origin`,
-`pandora-install`) is its contract, a number in the image's label
-`io.github.andypondering.pandora.base-contract` (images without the label: contract 1).
-Each Pandora release runs a range of contracts; the number only changes when that list
-changes incompatibly. `pandora up` refuses a base outside the range and names the tag to
-write, or asks for a newer Pandora when the base is newer than it.
+If a base image is no longer compatible with your installed Pandora release, `pandora up`
+refuses it and tells you whether to update your `FROM` tag or upgrade Pandora.
 
 ### Pinned digests
 
@@ -151,33 +136,13 @@ points elsewhere on the registry changes nothing. Pandora pulls by digest
 the local image under the tag, or the tag your `FROM` names, doesn't hold that digest. Pandora
 run from a source checkout has no digests and uses the tags.
 
-Releases attest their images. To check one yourself:
-
-```sh
-gh attestation verify oci://ghcr.io/andypondering/pandora-fw:0.2.0 -R andypondering/pandora
-```
-
-### Building the images yourself
-
-For work on Pandora's own image Dockerfiles: set
-[`images.build = true`](config.md#imagesbuild) in your user config. A missing base or
-firewall image is then built from the Dockerfiles shipped with Pandora (the `data/images/`
-dirs of the package), under the same names, instead of pulled, and Pandora checks no
-digest. Remove an image to rebuild it:
-
-```sh
-pandora down
-docker image rm ghcr.io/andypondering/pandora:0.2.0-debian ghcr.io/andypondering/pandora-fw:0.2.0
-pandora up
-```
-
-The build doesn't pull the distro's image: to get its latest packages, pull it first
-(`docker pull debian:13-slim`, `docker pull archlinux:base`).
+Releases attest their images
+([verify one](../how-to/images.md#verify-an-images-attestation)).
 
 ## Gotcha: provenance and image IDs
 
-`up` decides whether the agent container changed by comparing image IDs. With BuildKit on
-the containerd image store (Docker 29's default), the default provenance attestation holds
-the build time, so an unchanged rebuild would get a new ID. Pandora builds with
-`--provenance=false`. If you build a Pandora image yourself with plain `docker build`, the
-next `up` sees a new image and asks to recreate.
+`up` decides whether the agent container changed by comparing image IDs. `pandora build`
+and `pandora up` disable BuildKit provenance attestations (`--provenance=false`) because
+attestation timestamps give an unchanged rebuild a new ID. If you build a Pandora image
+yourself with plain `docker build`, pass `--provenance=false` or the next `up` sees a new
+image and asks to recreate.
