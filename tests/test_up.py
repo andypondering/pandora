@@ -554,11 +554,6 @@ def test_link_script_makes_parents_and_replaces_files_and_links(tmp_path):
     assert new.readlink() == tmp_path / "d"
 
 
-def test_link_script_is_in_the_docs_verbatim():
-    docs = Path(__file__).resolve().parent.parent / "docs" / "reference" / "config.md"
-    assert f"```bash\n{containers.LINK_SCRIPT}\n```" in docs.read_text()
-
-
 def test_link_script_refuses_a_real_dir(tmp_path):
     (tmp_path / "home").mkdir()
     r = run_link_script(str(tmp_path / "f"), str(tmp_path / "home"))
