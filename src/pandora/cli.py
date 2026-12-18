@@ -855,6 +855,8 @@ def config_json(
     """The effective config for `pandora config --format json`: the project's facts, the
     files merged, and under "config" the merged keys as the TOML has them, defaults
     filled in; installed is None before a build."""
+    # Plain values, not {"value","from"}: provenance is the text view's; besides the
+    # keys, scripts get the files in merge order, container names, the composed allowlist.
     names = [a.name for a in installed] if installed is not None else agents.names()
     return {
         "project": str(p.main_worktree),
