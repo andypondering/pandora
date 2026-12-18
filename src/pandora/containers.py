@@ -646,12 +646,12 @@ def _make_links(
 
 # Remove only symlinks pointing into the shared auth mount root; user files and other
 # symlinks stay untouched when switching back to `auth = "project"`.
-UNLINK_AUTH_SCRIPT = """set -e
+UNLINK_AUTH_SCRIPT = r"""set -e
 root="$1"; shift
 for p in "$@"; do
     if [ -L "$p" ]; then
         case "$(readlink "$p")" in
-            "$root"/*) rm -f "$p" ;;
+            "$root"/*) rm -f "$p"; printf '%s\n' "$p" ;;
         esac
     fi
 done"""
@@ -685,9 +685,12 @@ def _sync_auth_links(
             say(f"link {link} -> {target}")
         docker.exec_in(project.container, link_argv(to_link), what="auth symlinks")
     if to_unlink:
-        docker.exec_in(
+        removed = docker.exec_in(
             project.container, unlink_auth_argv(to_unlink), what="auth symlinks"
         )
+        for path in removed.splitlines():
+            if path in to_unlink:
+                say(f"unlink {path}")
 
 
 def _clones(

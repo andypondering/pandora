@@ -61,6 +61,7 @@ class Fake:
         self.git = True  # the clone has <ws>/.git
         self.fail_on = ""  # an event that raises Error
         self.installed = "agy\n"  # the agent container's /etc/pandora/agents
+        self.unlinked = ""
         self.allowlist = ["agy.example.com", "github.com"]  # the firewall should get
         self.check_hostnames: bool | None = None  # what the firewall got
         self.hook_exits: dict[str, int] = {}  # post_start line -> its exit code
@@ -182,7 +183,11 @@ class Fake:
                 raise Error("no .git")
             return ""
         self.log("exec " + " ".join(argv))
-        return self.installed if argv[0] == "cat" else ""
+        if argv[0] == "cat":
+            return self.installed
+        if argv[:3] == ["bash", "-c", containers.UNLINK_AUTH_SCRIPT]:
+            return self.unlinked
+        return ""
 
     def exec_shown(self, container, argv, *, workdir):
         assert container == self.p.container and argv[:2] == ["bash", "-c"]
@@ -783,9 +788,18 @@ def test_up_auth_change_no_recreate_skips_auth_link_sync(fake, p, monkeypatch):
 def test_up_project_auth_unlinks_prior_shared_auth_link(fake, p, monkeypatch):
     monkeypatch.setattr(images, "installed_agents", lambda i: (CODEX,))
     fake.allowlist = ["openai.example", "github.com"]
-    up(p, cfg=Config(allowlist=("github.com",)))
+    _, said = up(p, cfg=Config(allowlist=("github.com",)))
     unlink_cmd = " ".join(["exec", *containers.unlink_auth_argv(["/home/agent/.codex/auth.json"])])
     assert unlink_cmd in fake.events
+    assert not any(s.startswith("unlink ") for s in said)
+
+    fake.events.clear()
+    fake.containers.clear()
+    fake.volumes.clear()
+    fake.unlinked = "/home/agent/.codex/auth.json\n/elsewhere/ignored\n"
+    _, said = up(p, cfg=Config(allowlist=("github.com",)))
+    assert "unlink /home/agent/.codex/auth.json" in said
+    assert "unlink /elsewhere/ignored" not in said
 
 
 def test_up_shared_auth_volume_swap(fake, p, monkeypatch):
@@ -878,6 +892,7 @@ def test_unlink_auth_script_only_removes_links_into_auth_root(tmp_path):
     )
     r = subprocess.run(argv, check=False, capture_output=True, text=True)
     assert r.returncode == 0
+    assert r.stdout.splitlines() == [str(link_shared), str(dangling)]
     assert not link_shared.is_symlink() and not link_shared.exists()
     assert not dangling.is_symlink()
     assert link_other.is_symlink()

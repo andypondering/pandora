@@ -470,7 +470,8 @@ def test_shared_auth_volume_and_symlink_lifecycle(project, monkeypatch):
         )
 
         # Switch back to project auth: unlinks the shared-auth symlink, keeps other files
-        up(p, cfg=CONFIG)
+        _, said = up(p, cfg=CONFIG)
+        assert "unlink /home/agent/.codex/auth.json" in said
         assert (
             sh(
                 "docker", "exec", "-u", "agent", p.container, "bash", "-c",
@@ -485,7 +486,8 @@ def test_shared_auth_volume_and_symlink_lifecycle(project, monkeypatch):
             "docker", "exec", "-u", "agent", p.container, "bash", "-c",
             'echo \'{"proj":1}\' > /home/agent/.codex/auth.json',
         )
-        up(p, cfg=CONFIG)
+        _, said = up(p, cfg=CONFIG)
+        assert not any(s.startswith("unlink ") for s in said)
         assert (
             sh("docker", "exec", "-u", "agent", p.container, "cat", "/home/agent/.codex/auth.json")
             == '{"proj":1}'
