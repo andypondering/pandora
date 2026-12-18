@@ -92,6 +92,7 @@ jobs:
           file: src/pandora/data/images/debian/Dockerfile
           push: true
           provenance: false
+          labels: org.opencontainers.image.version=${{ needs.test.outputs.version }}
           tags: |
             ghcr.io/andypondering/pandora:${{ needs.test.outputs.version }}-debian
             ghcr.io/andypondering/pandora:${{ needs.test.outputs.compatible }}-debian
@@ -109,6 +110,7 @@ jobs:
           file: src/pandora/data/images/arch/Dockerfile
           push: true
           provenance: false
+          labels: org.opencontainers.image.version=${{ needs.test.outputs.version }}
           tags: |
             ghcr.io/andypondering/pandora:${{ needs.test.outputs.version }}-arch
             ghcr.io/andypondering/pandora:${{ needs.test.outputs.compatible }}-arch
@@ -122,6 +124,7 @@ jobs:
           file: src/pandora/data/images/firewall/Dockerfile
           push: true
           provenance: false
+          labels: org.opencontainers.image.version=${{ needs.test.outputs.version }}
           tags: |
             ghcr.io/andypondering/pandora-fw:${{ needs.test.outputs.version }}
             docker.io/andypondering/pandora-fw:${{ needs.test.outputs.version }}
