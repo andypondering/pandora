@@ -4,29 +4,38 @@ Run coding agents YOLO in a firewalled container.
 
 Pandora runs a coding agent with its permission prompts turned off, inside a Docker
 container whose network is limited to an allowlist, working on its own git clone of your
-repo. You get the agent's speed without handing it your machine: its work comes back as
-commits you review and merge.
+repo. The agent never, by itself, runs code on your host or reaches past the allowlist: its
+work comes back as commits you review before you run or merge them.
 
-It closes three holes of the usual "firewall inside a dev container" setup:
+How Pandora holds that line:
 
 - **The agent can't change its firewall.** The rules live in a separate container; the
   agent's container has no capabilities.
 - **The agent can't change how its container runs.** Pandora reads its config on the host,
-  from your main worktree: the agent's changes to it apply only once you merge them, and no
-  config sets privileges or capabilities.
+  from your main worktree, and no config grants privileges or capabilities (unless you
+  need and turn on
+  [`nested_containers`](https://github.com/andypondering/pandora/blob/main/docs/explanation/docker-in-docker.md#containers-inside-the-agent-container)).
 - **The agent can't plant code that host git runs.** Your repo is never mounted: the agent
   works in its own clone, and host git never opens it.
 
-Status: alpha. Supported agents: claude (Anthropic's Claude Code), codex (OpenAI's
-Codex CLI), agy (Google's Antigravity CLI), copilot (GitHub's Copilot CLI), opencode
-(open source, any model provider), kimi (Moonshot AI's Kimi Code), pi (Earendil's minimal agent,
-any model provider) and qwen (Alibaba's Qwen Code). Runs on Linux with rootful Docker Engine.
+Status: alpha.
+
+Supported agents:
+
+- [agy](https://antigravity.google): Google's Antigravity CLI
+- [claude](https://claude.com/product/claude-code): Anthropic's Claude Code
+- [codex](https://openai.com/codex/): OpenAI's Codex CLI
+- [copilot](https://docs.github.com/en/copilot/how-tos/copilot-cli): GitHub's Copilot CLI
+- [kimi](https://www.kimi.com/code): Moonshot AI's Kimi Code
+- [opencode](https://opencode.ai): the open source coding agent, for any model provider
+- [pi](https://pi.dev): Earendil's minimal coding agent, for any model provider
+- [qwen](https://qwenlm.github.io/qwen-code-docs/): Alibaba's Qwen Code
 
 ## Requirements
 
 - Linux, with Docker Engine (rootful)
 - Python >= 3.11
-- git
+- git: it carries commits between your repo and the agent's clone
 
 ## Installation
 
@@ -38,18 +47,11 @@ The script installs the latest release to `~/.local/share/pandora/<version>` and
 `pandora` and `git-remote-pandora` into `~/.local/bin` (`XDG_DATA_HOME` and `XDG_BIN_HOME`
 move them). Both must be on your `PATH`: `git-remote-pandora` is the git remote helper that
 moves commits between your repo and the agent's clone. The script doesn't edit your shell
-profile; if `~/.local/bin` is not on your `PATH`, it prints the line to add.
+profile; if `~/.local/bin` is not on your `PATH`, it prints the line for you to add.
 
-- It needs `curl`, `sha256sum` and Python >= 3.11. Pandora has no dependencies beyond the
-  Python standard library.
-- It checks the download against the release's `SHA256SUMS`.
-- Pandora runs with the `python3` that was on your `PATH` at install time: run the script
-  again to switch.
-- Run it again to upgrade; it keeps one version. `sh -s -- --version 0.1.0` instead of `sh`
-  installs a given release.
-- It refuses to replace a `pandora` or `git-remote-pandora` it didn't install: remove that
-  file first.
-- To uninstall: `rm ~/.local/bin/pandora ~/.local/bin/git-remote-pandora` and
+- Needs `curl`, `sha256sum` and Python >= 3.11 (no third-party Python dependencies).
+- Run again to upgrade, or pass `sh -s -- --version X.Y.Z` for a specific release.
+- Uninstall: `rm ~/.local/bin/pandora ~/.local/bin/git-remote-pandora` and
   `rm -r ~/.local/share/pandora`.
 
 To read and check the script before running it:
@@ -144,145 +146,86 @@ git-remote-pandora ── docker exec ──▶    │
                                       volume: the agent's clone; volumes: its sign-in
 ```
 
-- **[security.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/security.md)**: the threat model, what Pandora trusts, what it leaves
-  to you.
-- **[firewall.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/firewall.md)**: a separate firewall container owns the agent's
-  network.
-- **[git.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/git.md)**: clone mode and the `pandora` remote.
+The agent may do anything *inside* its container. It has two ways out, each also its way to
+the data it needs: on your side, git, plus the doors you open in config (mounts, env,
+ports, tokens); on the network side, the firewall's allowlist. Pandora keeps the
+container's own wall sealed unless you trade some of it for nested containers or a Docker
+socket. The decisions left to you: what data and access you hand over, which domains the
+agent reaches, and how sealed its container is
+([security.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/security.md)).
 
 ## Commands
 
-| Command | Does |
-|---|---|
-| `pandora AGENT [ARGS...]` | makes sure the containers run, then runs the agent |
-| `init` | writes the project's and your config files when missing |
-| `up [--recreate] [--force]` | builds, creates, starts or recreates the containers; seeds the clone |
-| `down [-v] [--force]` | removes the containers; with `-v`, the project's volumes too |
-| `move NEW [--force]` (or `mv`) | moves or renames the repo and its Pandora project |
-| `repair [OLD] [--force]` | after you moved or renamed the repo: carries its Pandora project to the new path |
-| `start`, `stop`, `restart` | starts, stops or restarts the containers, keeping them |
-| `build [--no-cache]` | builds the project image |
-| `config` | prints the effective config |
-| `ls [-a] [-q] [--format F]` | lists the projects on this machine; `-a` adds stopped ones and leftover volumes |
-| `firewall reload` (or `fw reload`) | applies the `firewall.*` settings to the running firewall; the agent keeps running |
-| `logs [-f] [-n N] [firewall\|pandora]` | the firewall's log (blocked lookups, packets and connections, reloads) and Pandora's activity log, merged; one of them by name |
-| `fw logs [-f] [-n N]` | `logs firewall` |
-| `exec [OPTIONS] COMMAND` | `docker exec` in the clone, while Pandora serves its `origin`; an agent's command gets the agent's flags |
-| `cp`, `top`, `ps` | Docker's own commands, aimed at the project's containers |
-
-Details: [cli.md](https://github.com/andypondering/pandora/blob/main/docs/reference/cli.md).
+`pandora AGENT` runs an agent; `init`, `up`, `down`, `start`, `stop`, `logs`, `exec` and
+the rest manage its containers:
+[cli.md](https://github.com/andypondering/pandora/blob/main/docs/reference/cli.md).
 
 ## Configuration
 
-Four config files, each taking every key; a later one wins, lists are combined:
+Four config files: system (`/etc/pandora/config.toml`), user
+(`~/.config/pandora/config.toml`), project (`.pandora/config.toml`, committed) and local
+(`.pandora/config.local.toml`, gitignored). `.pandora/Dockerfile`, committed, holds the
+base image, the agents and your project's build steps:
+[config.md](https://github.com/andypondering/pandora/blob/main/docs/reference/config.md),
+[images.md](https://github.com/andypondering/pandora/blob/main/docs/reference/images.md).
 
-| File | Who writes it |
-|---|---|
-| system: `/etc/pandora/config.toml` | the host's admin, optional |
-| user: `~/.config/pandora/config.toml` | you, every project |
-| project: `.pandora/config.toml`, committed | your team |
-| local: `.pandora/config.local.toml`, gitignored | you, this project |
+## Documentation
 
-`.pandora/Dockerfile`, committed, holds the base image, the agents and your project's build
-steps.
+How-to:
 
-Details: [config.md](https://github.com/andypondering/pandora/blob/main/docs/reference/config.md), [images.md](https://github.com/andypondering/pandora/blob/main/docs/reference/images.md), [agents.md](https://github.com/andypondering/pandora/blob/main/docs/how-to/agents.md).
+- [Allow a domain, see what the firewall blocked](https://github.com/andypondering/pandora/blob/main/docs/how-to/firewall.md)
+- [Take the agent's work, send yours, sign commits](https://github.com/andypondering/pandora/blob/main/docs/how-to/git.md)
+- [Enable, sign in, configure and update agents](https://github.com/andypondering/pandora/blob/main/docs/how-to/agents.md)
+- [Give the agent secrets, files and system packages](https://github.com/andypondering/pandora/blob/main/docs/how-to/dev-env.md)
+- [Work on several repos at once](https://github.com/andypondering/pandora/blob/main/docs/how-to/multi-repo.md)
+- [See the agent's work running](https://github.com/andypondering/pandora/blob/main/docs/how-to/dev-server.md)
+- [Run the app on Docker, or containers in the agent's](https://github.com/andypondering/pandora/blob/main/docs/how-to/docker-in-docker.md)
+- [Refresh, verify or build Pandora's images](https://github.com/andypondering/pandora/blob/main/docs/how-to/images.md)
+- [Move or rename the repo](https://github.com/andypondering/pandora/blob/main/docs/how-to/git.md#move-or-rename-the-repo)
+- [Try a config change in a worktree](https://github.com/andypondering/pandora/blob/main/docs/how-to/config.md#try-a-config-change-in-a-worktree)
 
-## Common tasks
+Reference: [commands](https://github.com/andypondering/pandora/blob/main/docs/reference/cli.md),
+[configuration](https://github.com/andypondering/pandora/blob/main/docs/reference/config.md),
+[images](https://github.com/andypondering/pandora/blob/main/docs/reference/images.md),
+each agent ([claude](https://github.com/andypondering/pandora/blob/main/docs/reference/agents/claude.md),
+[codex](https://github.com/andypondering/pandora/blob/main/docs/reference/agents/codex.md),
+[agy](https://github.com/andypondering/pandora/blob/main/docs/reference/agents/agy.md),
+[copilot](https://github.com/andypondering/pandora/blob/main/docs/reference/agents/copilot.md),
+[kimi](https://github.com/andypondering/pandora/blob/main/docs/reference/agents/kimi.md),
+[opencode](https://github.com/andypondering/pandora/blob/main/docs/reference/agents/opencode.md),
+[pi](https://github.com/andypondering/pandora/blob/main/docs/reference/agents/pi.md),
+[qwen](https://github.com/andypondering/pandora/blob/main/docs/reference/agents/qwen.md)).
 
-**Allow a domain.** Add it to an allowlist, then `pandora fw reload`: the firewall applies
-it, and the agent keeps running. (`pandora up` shows the change and asks to recreate the
-containers instead.)
+Explanation: [security](https://github.com/andypondering/pandora/blob/main/docs/explanation/security.md),
+[the firewall](https://github.com/andypondering/pandora/blob/main/docs/explanation/firewall.md),
+[git and the clone](https://github.com/andypondering/pandora/blob/main/docs/explanation/git.md),
+[how agents run](https://github.com/andypondering/pandora/blob/main/docs/explanation/agents.md),
+[the agent's dev environment](https://github.com/andypondering/pandora/blob/main/docs/explanation/dev-env.md),
+[several repos in one project](https://github.com/andypondering/pandora/blob/main/docs/explanation/multi-repo.md),
+[the agent's dev server](https://github.com/andypondering/pandora/blob/main/docs/explanation/dev-server.md),
+[Docker for the agent's work](https://github.com/andypondering/pandora/blob/main/docs/explanation/docker-in-docker.md).
 
-**Apply config changes.** `pandora up`. The agent command and `start` never rebuild or
-recreate: they use the containers as they are.
-
-**After a reboot.** The containers are stopped. `pandora claude` (or `start`, or `up`) starts
-them again.
-
-**See what the firewall blocked.** `pandora logs firewall -f`. **See what the agent fetched
-and pushed.** `pandora logs pandora`.
-
-**Work on several repos at once.** List the others in `repos`
-(`repos = ["../backend"]`), then `pandora up`: each gets its own clone under `/workspaces`,
-for the same agent: [multi-repo.md](https://github.com/andypondering/pandora/blob/main/docs/how-to/multi-repo.md).
-
-**Use your own agent settings.** Mount the folder that holds them, and link each file where
-the agent looks with `symlinks`: [agents.md](https://github.com/andypondering/pandora/blob/main/docs/how-to/agents.md#your-agent-settings).
-
-**Give the agent a secret or an ignored file.** Env, env files, or a read-only mount outside
-the clone plus a symlink: [dev-env.md](https://github.com/andypondering/pandora/blob/main/docs/how-to/dev-env.md).
-
-```toml
-# .pandora/config.local.toml
-env = ["OPENAI_API_KEY"]   # your shell's value
-mounts = ["type=bind,src=~/.config/myproject,dst=/opt/config,readonly"]
-```
-
-**See the agent's work running.** Run its branch in your own dev server
-(`git fetch pandora`, then check it out); the agent tests its own copy in its container.
-Opening the agent's server on your host is a loosening, off by default (`ports`): read
-[dev-server.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/dev-server.md) first.
-
-**Copy files in or out.**
-
-```sh
-pandora cp ./data.json :data.json       # a relative :PATH is in the clone
-pandora cp :report.html .
-```
-
-**Open a shell in the agent's container.** `pandora exec bash`.
-
-**Install a system package.** There is no `sudo` in the agent's container. Add it to
-`.pandora/Dockerfile` and run `pandora up`; for a one-off, `pandora exec --privileged -u root
-bash`, which can change the firewall: read [dev-env.md](https://github.com/andypondering/pandora/blob/main/docs/how-to/dev-env.md#system-packages-and-root)
-first.
-
-**Update the agent.** `pandora build --no-cache`, then `pandora up`
-([agents.md](https://github.com/andypondering/pandora/blob/main/docs/how-to/agents.md)).
-
-**Move or rename the repo.** `pandora move NEW`; or after your own `mv`, `pandora repair`
-in the new place carries the clone and the agents' volumes over ([cli.md](https://github.com/andypondering/pandora/blob/main/docs/reference/cli.md#moving-or-renaming-the-repo)).
-
-**Start over.** `pandora down -v` removes the containers and the project's volumes: the
-clone (with any commits you haven't fetched) and the agent's sign-in. It asks first.
+Deeper reading (optional): [filtering egress by hostname](https://github.com/andypondering/pandora/blob/main/docs/explanation/hostname-filtering.md),
+[why a shared working tree isn't enough](https://github.com/andypondering/pandora/blob/main/docs/explanation/shared-tree.md),
+[comparing coding-agent sandboxes](https://github.com/andypondering/pandora/blob/main/docs/explanation/alternatives.md).
 
 ## Your responsibilities
 
 Pandora's protections are structural and ask nothing of you per run. What they can't cover
-is yours. Details: [security.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/security.md).
+is yours ([security.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/security.md#your-responsibilities)):
 
-**Review `.pandora/` changes.** `.pandora/` holds the config Pandora runs its containers
-with, and Pandora applies your main worktree's copy as-is at every `up`, with no approval
-step. Review changes to it before you trust it to cage your agent:
-
-- an allowlist entry lets the agent send data to that domain;
-- a mount, a host env value (bare `KEY`) or an env file hands the agent your host files or
-  secrets;
-- `Dockerfile` changes what runs in the container, and its `RUN` steps run at build time
-  **without the firewall**;
-- changes arrive through the agent's commits you merge, your other worktrees, a worktree
-  you run `pandora -W` in, teammates, or a repo you clone: read a cloned repo's
-  `.pandora/` before your first `up` there. If you have the agent edit Pandora's config,
-  review its commits before merging.
-
-**Review the agent's commits** as a pull request from an untrusted contributor: build
-scripts, test config, `.gitattributes`, CI files are code you will run.
-
-**Choose what you hand the agent.** Anything it can read can leave through an allowlisted
-domain: give it dev-only, scoped credentials. And know what these choices give away:
-
-- a **read-write mount** lets the agent write that host path ([dev-env.md](https://github.com/andypondering/pandora/blob/main/docs/how-to/dev-env.md));
-- **`nested_containers`** lets the agent run containers behind the firewall, and reach more
-  of the host's kernel through user namespaces
-  ([docker-in-docker.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/docker-in-docker.md#containers-inside-the-agent-container));
-- a **Docker socket mount** is root on the Docker host, and containers started through it
-  bypass the firewall; running the app on your Docker keeps the sandbox
-  ([docker-in-docker.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/docker-in-docker.md));
-- a port in **`ports`**, opened in your browser, runs the agent's page there unreviewed,
-  past the firewall ([dev-server.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/dev-server.md));
-- **`protocol.pandora.allow always`**, set globally, lets any repo's `.gitmodules` reach your
-  Pandora clones: set it per repo ([git.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/git.md#submodules)).
+- **Review what the agent hands over before you run or apply it.** Its commits, as a pull
+  request from an untrusted contributor: build scripts, test config, `.gitattributes`, CI
+  files are code you will run. Changes to `.pandora/`, from the agent, a teammate or a repo
+  you clone: Pandora applies your main worktree's copy at every `up`, and its `Dockerfile`
+  builds without the firewall.
+- **Choose what you hand the agent.** Anything it can read can leave through an allowed
+  domain: give it dev-only, scoped credentials.
+- **Loosen only on purpose.** A read-write mount, `nested_containers`, `ports`, a Docker
+  socket, a token in `env` or `env_file`, a signing key or agent socket, and
+  `firewall.check_hostnames = false` each give the agent something it can use by itself.
+  Each ships off, with its warning at its key
+  ([security.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/security.md#loosenings)).
 
 ## Limits
 
@@ -292,13 +235,15 @@ domain: give it dev-only, scoped credentials. And know what these choices give a
   allowing a shared-content name (`raw.githubusercontent.com`) opens everyone's content
   there. Other ports filter by address: a CDN's other sites on an address the agent looked
   up are reachable there.
+- **Tokens are in the agent's reach**: a token you pass sits in its container.
+- **Build steps** in `.pandora/Dockerfile` run without the firewall.
 - **Every branch's whole history** reaches the agent, including secrets committed once and
   deleted since.
+- **A container is not a VM**: Pandora relies on Docker's isolation against kernel escapes.
 - **Only commits travel** between your repo and the clone; other files are copied by hand.
-- **Moving or renaming your repo** gives it a new, empty clone: fetch first.
-- **Eight agents so far** (claude, codex, agy, copilot, kimi, opencode, pi, qwen); Linux with rootful Docker Engine only.
-- **Sign-in is per project.**
 - **Submodules are not seeded** into the clone.
+
+The security limits in full: [security.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/security.md#what-pandora-does-not-protect-against).
 
 ## Development
 
@@ -311,26 +256,8 @@ uv run ty check            # typecheck
 uv run ruff check          # lint
 ```
 
-Layout:
-
-| Path | Holds |
-|---|---|
-| `pandora`, `git-remote-pandora` | sh wrappers that run the Python package from the checkout |
-| `install.sh` | the release installer ([Installation](#installation)), a release asset |
-| `src/pandora/cli.py` | argument parsing, dispatch |
-| `src/pandora/project.py` | the project: main worktree, key, names, state dir |
-| `src/pandora/config.py` | config files: load, validate, merge; templates |
-| `src/pandora/containers.py` | the agent container's arguments; `up`, `down`, `start`, `stop` |
-| `src/pandora/firewall.py` | allowlist, ruleset, the firewall container and its checks |
-| `src/pandora/images.py` | base, project, `-uid` and firewall image builds |
-| `src/pandora/clone.py`, `remote.py` | clone mode: the `pandora` remote, seeding, the remote helper |
-| `src/pandora/passthrough.py` | `exec`, `cp`, `top`, `ps`, `logs` |
-| `src/pandora/activity.py` | the activity log: writing, rotating, merging with the firewall's |
-| `src/pandora/docker.py` | every docker call, and the labels Pandora sets |
-| `src/pandora/agents.py`, `data/agents/` | agent definitions, as data ([agents.md](https://github.com/andypondering/pandora/blob/main/docs/how-to/agents.md#how-a-definition-is-built)) |
-| `src/pandora/data/extensions/` | extensions' `install.sh` ([images.md](https://github.com/andypondering/pandora/blob/main/docs/reference/images.md#extensions)) |
-| `src/pandora/data/` | Dockerfiles, the firewall's entrypoint, config templates |
-| `src/pandora/data/seccomp/nested.json`, `tools/seccomp_nested.py` | the agent's seccomp profile with `nested_containers`: Docker's default plus the namespace and mount calls; the script regenerates it from a pinned upstream commit |
+How Pandora's parts fit together, module by module:
+[ARCHITECTURE.md](https://github.com/andypondering/pandora/blob/main/ARCHITECTURE.md).
 
 Keep `__version__` in `src/pandora/__init__.py` in step with `pyproject.toml`'s version (a
 test checks it). The image tags follow it ([images.md](https://github.com/andypondering/pandora/blob/main/docs/reference/images.md#versions)).
@@ -340,7 +267,7 @@ test checks it). The image tags follow it ([images.md](https://github.com/andypo
 Most logic is pure (it takes and returns plain data) and is unit-tested without Docker.
 Docker tests cover images, the firewall's behaviour, clone mode and the lifecycle against a
 real daemon: they need a Linux host with rootful Docker Engine, so an agent inside Pandora
-cannot run them.
+itself cannot run them.
 
 | Command | Runs | When |
 |---|---|---|
@@ -350,8 +277,5 @@ cannot run them.
 | `uv run pytest --agents` | Docker tests plus the real agent installs, on Debian | a change to an agent's definition or `install.sh` |
 | `uv run pytest --full` | both: the agent installs on every distro too | before a release; a regression run |
 
-Each of `--distros`, `--agents` and `--full` implies `-m docker`. Agent installs on a distro
-other than Debian (such as codex's cosign through pacman) run only with `--full`.
-`-m agents --agents` runs the agent installs alone. Tests that install a pinned codex,
-opencode, copilot, kimi, pi or qwen release read its GitHub release metadata from `tests/data/<agent>-releases/`, sparing
-GitHub's API rate limit (60 calls an hour per IP); only the `latest` installs (`--agents`) call the API.
+Each of `--distros`, `--agents` and `--full` implies `-m docker`; `-m agents --agents`
+runs the agent install tests alone.
