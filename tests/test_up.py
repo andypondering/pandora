@@ -537,10 +537,12 @@ def test_up_runs_no_post_start_on_a_running_agent(fake, p):
 
 def test_post_start_stops_at_a_failing_line_and_keeps_the_containers(fake, p):
     fake.hook_exits["uv sync"] = 3
+    said = []
     with pytest.raises(Error, match=r"post_start failed \(exit 3\): uv sync"):
-        up(p, cfg=HOOKS)
+        containers.up(p, HOOKS, recreate=False, ask=lambda _: True, say=said.append)
     assert hooks(fake) == [f"hook in {workspace(p)}: uv sync"]
     assert not any(e.startswith("remove") for e in fake.events)
+    assert said[-1] == 'post_start_failed exit=3 cmd="uv sync"'
 
 
 def test_link_script_makes_parents_and_replaces_files_and_links(tmp_path):

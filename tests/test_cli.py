@@ -372,7 +372,7 @@ def test_agent_command_exits_with_the_agents_code(agent_run, logged, monkeypatch
     monkeypatch.setattr("sys.stdin", Tty("y\n"))
     agent_run.exit_code = 3
     assert main(["fake"]) == 3
-    assert logged == [("fake", "session started"), ("fake", "session ended (exit 3)")]
+    assert logged == [("fake", "session_started"), ("fake", "session_ended exit=3")]
 
 
 def test_agent_command_ends_the_session_when_the_child_fails(
@@ -385,7 +385,7 @@ def test_agent_command_ends_the_session_when_the_child_fails(
     monkeypatch.setattr(docker, "run_child", boom)
     assert main(["fake"]) == 125  # Pandora's own failure, as docker's
     assert calls[-1] == ("served", PROJECT)
-    assert logged[-1] == ("fake", "session failed: cannot run docker")
+    assert logged[-1] == ("fake", 'session_failed error="cannot run docker"')
 
 
 @pytest.mark.parametrize("argv", [["-e", "A=1", "fake"], ["--env-file", "f", "fake"]])
@@ -407,7 +407,7 @@ def test_exec_of_an_agent_adds_its_flags_and_serves_origin(
         "docker", "exec", "-i", "-t", "-u", "agent", "-w", workspace(PROJECT),
         "-e", "A=1", PROJECT.container, "fake-cli", "--yolo", "x",
     ]]  # fmt: skip
-    assert logged == [("fake", "session started"), ("fake", "session ended (exit 0)")]
+    assert logged == [("fake", "session_started"), ("fake", "session_ended exit=0")]
 
 
 @pytest.mark.parametrize("installed", [[], None])  # None: the container doesn't run
@@ -431,7 +431,7 @@ def test_exec_of_any_command_serves_origin(agent_run, calls, logged, monkeypatch
         "-u", "root", PROJECT.container, "id", "-u",
     ]]  # fmt: skip
     assert logged == [
-        ("exec", "session started: -u root id -u"), ("exec", "session ended (exit 4)")
+        ("exec", 'session_started cmd="-u root id -u"'), ("exec", "session_ended exit=4")
     ]  # fmt: skip
 
 
@@ -470,7 +470,6 @@ def replaced(monkeypatch, no_tty) -> list[list[str]]:
 @pytest.mark.parametrize(
     "argv, expected",
     [
-        (["cp", "a", ":/tmp/a"], ["docker", "cp", "-a", "a", f"{PROJECT.container}:/tmp/a"]),
         (["top"], ["docker", "top", PROJECT.container]),
         (["ps", "-a", "--format", "{{.Names}}"], ["docker", "ps", "--filter",
          f"label=pandora.project={PROJECT.main_worktree}", "-a", "--format", "{{.Names}}"]),
@@ -493,9 +492,28 @@ def test_passthrough_commands_fail_with_125_on_pandoras_own_error(
     assert capsys.readouterr().err == "pandora: not in a git repo\n"
 
 
-def test_cp_is_logged_before_docker_runs(replaced, logged):
-    assert main(["cp", "a", ":/tmp/a"]) == 0
-    assert logged == [("cp", "a :/tmp/a")]
+def test_cp_runs_as_child_and_logs_outcome(monkeypatch, logged, no_tty):
+    got: list[list[str]] = []
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
+    monkeypatch.setattr(docker, "run_child", lambda argv: got.append(argv) or 2)
+    assert main(["cp", "a", ":/tmp/a"]) == 2
+    assert got == [["docker", "cp", "-a", "a", f"{PROJECT.container}:/tmp/a"]]
+    assert logged == [
+        ("cp", 'started args="a :/tmp/a"'),
+        ("cp", 'ended args="a :/tmp/a" exit=2'),
+    ]
+
+
+def test_mutating_command_failure_is_logged(monkeypatch, logged, no_tty):
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
+    monkeypatch.setattr(config, "load", lambda root, env: STANDIN)
+
+    def boom(p, *, say, post_start=()):
+        raise Error("containers missing")
+
+    monkeypatch.setattr(containers, "start", boom)
+    assert main(["start"]) == 1
+    assert logged == [("start", 'failed error="containers missing"')]
 
 
 @pytest.mark.parametrize(
@@ -517,8 +535,8 @@ def test_build(replaced, logged, monkeypatch, argv, no_cache):
     monkeypatch.setattr(images, "build_project", build_project)
     assert main(argv) == 0
     assert built == [("base", PROJECT, True), ("project", no_cache)]
-    started = "started" + (" (--no-cache)" if no_cache else "")
-    assert logged == [("build", started), ("build", "built img-uid")]
+    started = "started no_cache=true" if no_cache else "started"
+    assert logged == [("build", started), ("build", "built image=img-uid")]
 
 
 def test_a_failed_build_is_logged(replaced, logged, monkeypatch):
@@ -531,7 +549,7 @@ def test_a_failed_build_is_logged(replaced, logged, monkeypatch):
 
     monkeypatch.setattr(images, "build_project", build_project)
     assert main(["build"]) == 1
-    assert logged == [("build", "started"), ("build", "failed: docker build failed")]
+    assert logged == [("build", "started"), ("build", 'failed error="docker build failed"')]
 
 
 def test_config_text():

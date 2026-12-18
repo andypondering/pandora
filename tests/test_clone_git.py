@@ -348,7 +348,7 @@ def test_fetch_agent_work_through_running_container(env, tmp_path):
     git(host, "fetch", "-q", "pandora")
     assert git(host, "log", "-1", "--format=%s", "pandora/main") == "agent"
     assert "exec" in docker_log(tmp_path)
-    assert last_logged(host) == "git fetch pandora [proj]: started"
+    assert last_logged(host) == "git_fetch: ended repo=proj remote=pandora exit=0"
 
 
 def test_fetch_leaves_the_agents_tags_out(env):
@@ -383,7 +383,7 @@ def test_push_refreshes_origin_only(env):
     git(host, "push", "-q", "pandora")
     assert git(clone, "log", "-1", "--format=%s", "origin/main") == "host"
     assert git(clone, "rev-parse", "main") == agent_head
-    assert last_logged(host) == "git push pandora [proj]: started"
+    assert last_logged(host) == "git_push: ended repo=proj remote=pandora exit=0"
 
 
 def last_logged(host: Path) -> str | None:
@@ -493,7 +493,7 @@ def test_fetch_and_push_another_repos_clone_through_the_helper(multi):
     git(back, "commit", "-q", "--allow-empty", "-m", "host2")
     git(back, "push", "-q", "pandora-proj")
     assert git(ws / "backend", "log", "-1", "--format=%s", "origin/main") == "host2"
-    assert last_logged(p.main_worktree) == "git push pandora-proj [backend]: started"
+    assert last_logged(p.main_worktree) == "git_push: ended repo=backend remote=pandora-proj exit=0"
 
 
 def fetch_fails(repo: Path, url: str) -> str:

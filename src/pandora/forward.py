@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 
-from pandora import config
+from pandora import activity, config
 from pandora.config import Port
 from pandora.session import ACCEPT_POLL, Children
 
@@ -107,7 +107,7 @@ class _Forward:
             return
         with listener:
             self.log(
-                f"forwarding {self.name} to the agent's port {self.port.container}"
+                f"forwarding {activity.format_fields(listen=self.name, target=self.port.container)}"
             )
             self._accept_loop(listener)
 
@@ -123,7 +123,9 @@ class _Forward:
             except OSError as e:
                 if e.strerror != last:  # once per error, not per retry
                     last = e.strerror or str(e)
-                    self.log(f"can't forward {self.name}: {last}; retrying")
+                    self.log(
+                        f"bind_failed {activity.format_fields(listen=self.name, error=last, retrying='true')}"
+                    )
             self.stopped.wait(self.retry)
         return None
 
@@ -150,9 +152,9 @@ class _Forward:
             if done is not None and done.returncode != 0:
                 last = (done.stderr or "").strip().splitlines()[-1:] or ["no output"]
                 self.log(
-                    f"{self.name} to the agent's port {self.port.container}: {last[0]}"
+                    f"connect_failed {activity.format_fields(listen=self.name, target=self.port.container, error=last[0])}"
                 )
         except OSError as e:
-            self.log(f"{self.name}: {e}")
+            self.log(f"error {activity.format_fields(listen=self.name, error=str(e))}")
         finally:
             self.slots.release()

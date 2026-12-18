@@ -2,9 +2,12 @@
 
 import io
 
+from pathlib import Path
+
 import pytest
 
-from pandora import Error
+from pandora import Error, activity, docker
+from pandora.project import Project, Repo
 from pandora.remote import main, serve
 
 
@@ -47,3 +50,55 @@ def test_refuses_other_commands(lines):
 def test_main_refuses_other_than_two_arguments(argv, capsys):
     assert main(argv) == 1
     assert "usage: git-remote-pandora" in capsys.readouterr().err
+
+
+def test_main_runs_transport_as_child_and_logs_outcome(monkeypatch, tmp_path, capsys):
+    from pandora import remote
+
+    p = Project(tmp_path, tmp_path, "k", tmp_path / "state")
+    repo = Repo(tmp_path, "proj", "pandora")
+    logged: list[tuple[str, str, dict]] = []
+    monkeypatch.setattr(remote, "locate", lambda cwd: p)
+    monkeypatch.setattr(remote, "check_owner", lambda here: None)
+    monkeypatch.setattr(remote, "resolve_address", lambda addr, here: (p, repo))
+    monkeypatch.setattr(remote, "transport", lambda proj: lambda proj_, svc, dst: ["fake-tr", svc, dst])
+    monkeypatch.setattr(remote, "serve", lambda stdin, stdout: "git-upload-pack")
+    monkeypatch.setattr(docker, "run_child", lambda argv: 7)
+    monkeypatch.setattr(
+        activity, "write_event", lambda proj, src, ev, **kw: logged.append((src, ev, kw))
+    )
+    assert main(["pandora", "pandora::k"]) == 7
+    out, err = capsys.readouterr()
+    assert out == "" and err == ""
+    assert logged == [
+        ("git_fetch", "started", {"repo": "proj", "remote": "pandora"}),
+        ("git_fetch", "ended", {"repo": "proj", "remote": "pandora", "exit": 7}),
+    ]
+
+
+def test_main_logs_transport_failure_and_exits_1(monkeypatch, tmp_path, capsys):
+    from pandora import remote
+
+    p = Project(tmp_path, tmp_path, "k", tmp_path / "state")
+    repo = Repo(tmp_path, "proj", "pandora")
+    logged: list[tuple[str, str, dict]] = []
+    monkeypatch.setattr(remote, "locate", lambda cwd: p)
+    monkeypatch.setattr(remote, "check_owner", lambda here: None)
+    monkeypatch.setattr(remote, "resolve_address", lambda addr, here: (p, repo))
+    monkeypatch.setattr(remote, "transport", lambda proj: lambda proj_, svc, dst: ["missing"])
+    monkeypatch.setattr(remote, "serve", lambda stdin, stdout: "git-receive-pack")
+
+    def boom(argv):
+        raise Error("cannot run missing")
+
+    monkeypatch.setattr(docker, "run_child", boom)
+    monkeypatch.setattr(
+        activity, "write_event", lambda proj, src, ev, **kw: logged.append((src, ev, kw))
+    )
+    assert main(["pandora", "pandora::k"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "git-remote-pandora: cannot run missing" in err
+    assert logged == [
+        ("git_push", "started", {"repo": "proj", "remote": "pandora"}),
+        ("git_push", "failed", {"repo": "proj", "remote": "pandora", "error": "cannot run missing"}),
+    ]

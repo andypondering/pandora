@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from pandora import Error, clone, config, docker, firewall, images, passthrough, session
+from pandora import Error, activity, clone, config, docker, firewall, images, passthrough, session
 from pandora.agents import Agent
 from pandora.config import AgentSettings, Config
 from pandora.project import Project, Repo, resolve_repos
@@ -649,6 +649,7 @@ def _post_start(
             project.container, ["bash", "-c", line], workdir=clone.workspace(project)
         )
         if code:
+            say(f"post_start_failed {activity.format_fields(exit=code, cmd=line)}")
             raise Error(f"post_start failed (exit {code}): {line}")
 
 

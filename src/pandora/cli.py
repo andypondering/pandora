@@ -9,7 +9,8 @@ import json
 import os
 import shlex
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TextIO
 
@@ -308,23 +309,36 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text)
 
 
+@contextmanager
+def _log_errors(p: project.Project, source: str) -> Generator[None]:
+    try:
+        yield
+    except Error as e:
+        with suppress(Error, OSError):
+            activity.write_event(p, source, "failed", error=str(e))
+        raise
+
+
 def _up(args: argparse.Namespace) -> None:
     p = _locate(args)
-    cfg = config.load(p.config_root, os.environ)
-    say = _logged_say(p, "up")
-    containers.up(p, cfg, recreate=args.recreate, ask=_ask(args), say=say)
+    with _log_errors(p, "up"):
+        cfg = config.load(p.config_root, os.environ)
+        say = _logged_say(p, "up")
+        containers.up(p, cfg, recreate=args.recreate, ask=_ask(args), say=say)
 
 
 def _down(args: argparse.Namespace) -> None:
     p = _locate(args)
-    containers.down(p, volumes=args.volumes, ask=_ask(args), say=_logged_say(p, "down"))
+    with _log_errors(p, "down"):
+        containers.down(p, volumes=args.volumes, ask=_ask(args), say=_logged_say(p, "down"))
 
 
 def _move(args: argparse.Namespace) -> None:
     p = _locate(args)
     new = move.project_at(Path(os.path.abspath(args.new)))
-    move.check(p, new, force=args.force)
-    move.move_repo(p.main_worktree, new.main_worktree)
+    with _log_errors(p, "move"):
+        move.check(p, new, force=args.force)
+        move.move_repo(p.main_worktree, new.main_worktree)
     try:
         _relocate(p, new, "move", force=True)  # checked above; the containers go now
     except Error as e:
@@ -343,31 +357,37 @@ def _repair(args: argparse.Namespace) -> None:
 
 
 def _relocate(old: project.Project, new: project.Project, source: str, *, force: bool) -> None:
-    cfg = config.load(new.config_root, os.environ)
-    if not move.pending(old, new, cfg):
-        _say(f"nothing to {source}")
-        return
-    move.check(old, new, force=force)
-    said: list[str] = []
+    with _log_errors(new, source):
+        cfg = config.load(new.config_root, os.environ)
+        if not move.pending(old, new, cfg):
+            _say(f"nothing to {source}")
+            return
+        move.check(old, new, force=force)
+        said: list[str] = []
 
-    def say(message: str) -> None:
-        _say(message)
-        said.append(message)
+        def say(message: str) -> None:
+            _say(message)
+            said.append(message)
 
-    move.relocate(old, new, cfg, say=say)
-    for message in said:  # now: the log dir moved with the state dir
-        activity.write(new, source, message)
+        try:
+            move.relocate(old, new, cfg, say=say)
+        finally:
+            for message in said:  # now: the log dir moved with the state dir
+                with suppress(Error, OSError):
+                    activity.write(new, source, message)
 
 
 def _start(args: argparse.Namespace) -> None:
     p = _locate(args)
-    cfg = config.load(p.config_root, os.environ)
-    containers.start(p, say=_logged_say(p, "start"), post_start=cfg.post_start)
+    with _log_errors(p, "start"):
+        cfg = config.load(p.config_root, os.environ)
+        containers.start(p, say=_logged_say(p, "start"), post_start=cfg.post_start)
 
 
 def _stop(args: argparse.Namespace) -> None:
     p = _locate(args)
-    containers.stop(p, say=_logged_say(p, "stop"))
+    with _log_errors(p, "stop"):
+        containers.stop(p, say=_logged_say(p, "stop"))
 
 
 def _restart(args: argparse.Namespace) -> None:
@@ -379,17 +399,18 @@ def _agent(args: argparse.Namespace) -> int:
     """`pandora AGENT ARGS`: `pandora exec AGENT ARGS` after starting what's missing;
     ARGS reach the agent untouched."""
     p = _locate(args)
-    cfg = config.load(p.config_root, os.environ)
-    # a question, not a notice: nothing may print before the fullscreen agent
-    if not containers.check_worktree(p, args.agent, _ask(args), _say):
-        return OWN_FAILURE
-    containers.ensure_running(p, cfg, say=_logged_say(p, args.agent))
-    containers.check_installed(p, args.agent)
-    agent = agents.load(args.agent)
-    argv = containers.agent_exec_argv(
-        p, agent, args.args, cfg.agent_settings(agent.name), tty=sys.stdin.isatty()
-    )
-    return _session(p, cfg, agent.name, "session started", argv)
+    with _log_errors(p, args.agent):
+        cfg = config.load(p.config_root, os.environ)
+        # a question, not a notice: nothing may print before the fullscreen agent
+        if not containers.check_worktree(p, args.agent, _ask(args), _say):
+            return OWN_FAILURE
+        containers.ensure_running(p, cfg, say=_logged_say(p, args.agent))
+        containers.check_installed(p, args.agent)
+        agent = agents.load(args.agent)
+        argv = containers.agent_exec_argv(
+            p, agent, args.args, cfg.agent_settings(agent.name), tty=sys.stdin.isatty()
+        )
+    return _session(p, cfg, agent.name, argv)
 
 
 def _exec(args: argparse.Namespace) -> int:
@@ -401,12 +422,12 @@ def _exec(args: argparse.Namespace) -> int:
     agent = _installed_agent(p, command[0]) if command else None
     if agent is None:
         argv = passthrough.exec_argv(p, args.args, tty=sys.stdin.isatty())
-        return _session(p, cfg, "exec", f"session started: {shlex.join(args.args)}", argv)
+        return _session(p, cfg, "exec", argv, cmd=shlex.join(args.args))
     argv = containers.agent_exec_argv(
         p, agent, command[1:], cfg.agent_settings(agent.name), tty=sys.stdin.isatty(),
         options=options,
     )  # fmt: skip
-    return _session(p, cfg, agent.name, "session started", argv)
+    return _session(p, cfg, agent.name, argv)
 
 
 def _installed_agent(p: project.Project, command: str) -> Agent | None:
@@ -422,11 +443,16 @@ def _installed_agent(p: project.Project, command: str) -> Agent | None:
 
 
 def _session(
-    p: project.Project, cfg: config.Config, source: str, started: str, argv: list[str]
+    p: project.Project,
+    cfg: config.Config,
+    source: str,
+    argv: list[str],
+    *,
+    cmd: str | None = None,
 ) -> int:
     """Run argv as a child while serving its origin, logged as source; its exit code."""
     # a child, not exec: Pandora serves origin while it runs
-    activity.write(p, source, started)
+    activity.write_event(p, source, "session_started", cmd=cmd)
     try:
         with session.serving(
             p,
@@ -445,16 +471,23 @@ def _session(
             ):
                 code = docker.run_child(argv)
     except Error as e:
-        activity.write(p, source, f"session failed: {e}")
+        activity.write_event(p, source, "session_failed", error=str(e))
         raise
-    activity.write(p, source, f"session ended (exit {code})")
+    activity.write_event(p, source, "session_ended", exit=code)
     return code
 
 
-def _cp(args: argparse.Namespace) -> None:
+def _cp(args: argparse.Namespace) -> int:
     p = _locate(args)
-    activity.write(p, "cp", shlex.join(args.args))  # at start: docker replaces Pandora
-    docker.replace(passthrough.cp_argv(p, args.args))
+    joined = shlex.join(args.args)
+    activity.write_event(p, "cp", "started", args=joined)
+    try:
+        code = docker.run_child(passthrough.cp_argv(p, args.args))
+    except Error as e:
+        activity.write_event(p, "cp", "failed", args=joined, error=str(e))
+        raise
+    activity.write_event(p, "cp", "ended", args=joined, exit=code)
+    return code
 
 
 def _top(args: argparse.Namespace) -> None:
@@ -499,10 +532,12 @@ def _table(lines: list[tuple[str, ...]]) -> str:
 
 def _fw_reload(args: argparse.Namespace) -> int | None:
     p = _locate(args)
-    cfg = config.load(p.config_root, os.environ)
-    if not containers.check_worktree(p, "fw reload", _ask(args), _say):
-        return 1
-    containers.reload_firewall(p, cfg, say=_logged_say(p, "fw reload"))
+    with _log_errors(p, "fw reload"):
+        cfg = config.load(p.config_root, os.environ)
+        if not containers.check_worktree(p, "fw reload", _ask(args), _say):
+            return 1
+        containers.reload_firewall(p, cfg, say=_logged_say(p, "fw reload"))
+    return None
 
 
 def _tail(value: str) -> int | None:
@@ -533,15 +568,15 @@ def _running(container: str) -> bool:
 def _build(args: argparse.Namespace) -> None:
     p = _locate(args)
     _note_worktree(p)
-    activity.write(p, "build", "started" + (" (--no-cache)" if args.no_cache else ""))
+    activity.write_event(p, "build", "started", no_cache="true" if args.no_cache else None)
     try:
         build = config.load(p.config_root, os.environ).images_build is True
         images.ensure_base(p, build=build)
         image = images.build_project(p, no_cache=args.no_cache)
     except Error as e:
-        activity.write(p, "build", f"failed: {e}")
+        activity.write_event(p, "build", "failed", error=str(e))
         raise
-    activity.write(p, "build", f"built {image}")
+    activity.write_event(p, "build", "built", image=image)
 
 
 def _config(args: argparse.Namespace) -> None:

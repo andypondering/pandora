@@ -3,23 +3,23 @@
 Git starts the helper for a `pandora::<key>` URL, asks its capabilities, then sends
 `connect git-upload-pack` (fetch) or `connect git-receive-pack` (push). After the
 helper's blank-line reply, the same stdin/stdout carry the pack protocol, so the
-helper execs the transport program in a container on them (clone.transport).
+helper runs the transport program in a container on them (clone.transport) as a child.
 
 Git runs the helper in the repo's top dir: the project comes from there, never the URL
 alone. Another project's `<key>/<dest>` is accepted only where that project's recorded
 repos list this repo at dest.
 """
 
-import os
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO
 
-from pandora import Error, activity
+from pandora import Error, activity, docker
 from pandora.clone import SERVICES, check_owner, resolve_address, transport
 from pandora.project import locate
 
-VERBS = {"git-upload-pack": "git fetch", "git-receive-pack": "git push"}
+VERBS = {"git-upload-pack": "git_fetch", "git-receive-pack": "git_push"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,14 +36,30 @@ def main(argv: list[str] | None = None) -> int:
         if service is None:
             return 0
         argv_ = build(project, service, repo.dest)
-        # the outcome is git's to print: the exec below leaves no one to log it
-        activity.write(
-            project, f"{VERBS[service]} {repo.remote} [{repo.dest}]", "started"
-        )
+        source = VERBS[service]
+        with suppress(Error, OSError):
+            activity.write_event(
+                project, source, "started", repo=repo.dest, remote=repo.remote
+            )
     except Error as e:
         print(f"git-remote-pandora: {e}", file=sys.stderr)
         return 1
-    os.execvp(argv_[0], argv_)  # hands git's stdin/stdout to the transport program
+    try:
+        # stdin/stdout carry binary git pack data; never write logs to them
+        code = docker.run_child(argv_)
+    except Error as e:
+        with suppress(Error, OSError):
+            activity.write_event(
+                project, source, "failed", repo=repo.dest, remote=repo.remote,
+                error=str(e),
+            )  # fmt: skip
+        print(f"git-remote-pandora: {e}", file=sys.stderr)
+        return 1
+    with suppress(Error, OSError):
+        activity.write_event(
+            project, source, "ended", repo=repo.dest, remote=repo.remote, exit=code
+        )
+    return code
 
 
 def serve(stdin: BinaryIO, stdout: BinaryIO) -> str | None:

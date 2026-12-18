@@ -28,7 +28,7 @@ ACCEPT_POLL = 0.1  # seconds between checks for the session's end
 HIDE_REFS = ("refs/", "!refs/heads/", "!refs/tags/")
 # Pinned off: the user's global config could turn them on, serving hidden refs' objects.
 ALLOW_SHA1 = ("allowTipSHA1InWant", "allowReachableSHA1InWant", "allowAnySHA1InWant")
-EVENTS = {"upload-pack": "agent fetch", "published": "agent push"}  # activity log names
+EVENTS = {"upload-pack": "agent_fetch", "published": "agent_push"}  # activity log names
 
 
 def socket_dir(project: Project) -> Path:
@@ -282,24 +282,24 @@ class _Server:
             else:
                 self.fetcher(repo).trigger()
 
-    def repo(self, dest: str, event: str) -> Repo | None:
+    def repo(self, dest: str, source: str) -> Repo | None:
         """The recorded repo cloned at dest (read per request: `up` may add one); None,
         logged, if there is none."""
         try:
             repos = clone.load_repos(self.project)
         except Error as e:
-            self.log(event, str(e))
+            self.log_event(source, "failed", repo=dest, error=str(e))
             return None
         repo = next((r for r in repos if r.dest == dest), None)
         if repo is None:
-            self.log(event, f"unknown repo {dest!r}")
+            self.log_event(source, "unknown_repo", repo=dest)
         return repo
 
-    def log(self, event: str, message: str) -> None:
-        """activity.write, whose failure (a config broken mid-session) is dropped: in a
-        handler thread it would print a traceback over the agent's view."""
+    def log_event(self, source: str, event: str, **fields: object) -> None:
+        """activity.write_event, whose failure (a config broken mid-session) is dropped:
+        in a handler thread it would print a traceback over the agent's view."""
         with suppress(Error, OSError):
-            activity.write(self.project, event, message)
+            activity.write_event(self.project, source, event, **fields)
 
     def fetcher(self, repo: Repo) -> Fetcher:
         with self._lock:
@@ -308,14 +308,14 @@ class _Server:
             return self._fetchers[repo]
 
     def upload_pack(self, conn: socket.socket, repo: Repo) -> None:
-        event = f"agent fetch [{repo.dest}]"
+        source = "agent_fetch"
         try:
             # upload-pack --strict takes the git dir, not a work tree
             git_dir = clone.host_git(
                 repo.host, "rev-parse", "--path-format=absolute", "--git-common-dir"
             )
         except Error as e:
-            self.log(event, f"failed: {e}")
+            self.log_event(source, "failed", repo=repo.dest, error=str(e))
             return
         r = self.packs.run(
             upload_pack_argv(git_dir),
@@ -323,12 +323,14 @@ class _Server:
             env=upload_pack_env(os.environ),
         )  # fmt: skip
         if r is None:
-            self.log(event, "stopped at session end")
+            self.log_event(source, "stopped", repo=repo.dest, reason="session_end")
         elif r.returncode:
             error = r.stderr.decode(errors="replace").strip()
-            self.log(event, f"failed: {error}")
+            self.log_event(
+                source, "failed", repo=repo.dest, exit=r.returncode, error=error
+            )
         else:
-            self.log(event, "served")
+            self.log_event(source, "served", repo=repo.dest)
 
     def fetch_published(self, repo: Repo) -> None:
         """Fetch the agent's push in the host repo, from the clone's remote (`pandora`
@@ -339,30 +341,48 @@ class _Server:
         # not -q: hides it. --no-tags: agent tags stay out, whatever the remote's tagOpt
         argv += ["fetch", "--porcelain", "--no-write-fetch-head", "--no-tags"]
         argv.append(repo.remote)
-        event = f"agent push [{repo.dest}]"
+        source = "agent_push"
         try:
             r = self.fetches.run(
                 argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True,
             )  # fmt: skip
         except OSError as e:
-            self.log(event, f"fetch failed: {e}")
+            self.log_event(
+                source, "fetch_failed", repo=repo.dest, remote=repo.remote, error=str(e)
+            )
             return
         if r is None:  # the push stays in the outbox
-            self.log(event, f"fetch stopped at session end: run `git fetch {repo.remote}`")
+            self.log_event(
+                source, "fetch_stopped", repo=repo.dest, remote=repo.remote,
+                reason="session_end",
+            )  # fmt: skip
             return
         if r.returncode:
-            self.log(event, f"fetch failed: {r.stderr.strip()}")
+            self.log_event(
+                source, "fetch_failed", repo=repo.dest, remote=repo.remote,
+                exit=r.returncode, error=r.stderr.strip(),
+            )  # fmt: skip
             return
-        for update in fetched_updates(r.stdout) or ["nothing new"]:
-            self.log(event, f"fetched {repo.remote}: {update}")
+        updates = fetched_updates(r.stdout)
+        if not updates:
+            self.log_event(
+                source, "fetched", repo=repo.dest, remote=repo.remote,
+                status="nothing_new",
+            )  # fmt: skip
+            return
+        for ref, old, new in updates:
+            self.log_event(
+                source, "fetched", repo=repo.dest, remote=repo.remote,
+                ref=ref, old=old, new=new,
+            )  # fmt: skip
 
 
-def fetched_updates(porcelain: str) -> list[str]:
-    """`git fetch --porcelain` output as `<ref> <old>..<new>` lines."""
+def fetched_updates(porcelain: str) -> list[tuple[str, str, str]]:
+    """`git fetch --porcelain` output as `(ref, old, new)` tuples."""
     # each line: a one-character flag (maybe a space), old, new, ref
     fields = (ln[2:].split(" ", 2) for ln in porcelain.splitlines() if ln)
-    return [f"{ref} {old}..{new}" for old, new, ref in fields]
+    return [(ref, old, new) for old, new, ref in fields]
 
 
 def _remove_stale(d: Path) -> None:

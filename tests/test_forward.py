@@ -53,7 +53,7 @@ def test_forwards_a_connection_through_the_exec():
     ):
         assert wait_for(lambda: lines)
         assert roundtrip(port, b"hello") == b"hello"
-    assert lines[0] == f"forwarding 127.0.0.1:{port} to the agent's port 80"
+    assert lines[0] == f"forwarding listen=127.0.0.1:{port} target=80"
 
 
 def test_passes_the_agents_port_to_the_exec():
@@ -86,13 +86,13 @@ def test_host_port_in_use_is_retried_until_free():
         retry=0.05,
     ):  # fmt: skip
         assert wait_for(lambda: lines)
-        assert lines[0].startswith(f"can't forward 127.0.0.1:{port}: ")
+        assert lines[0].startswith(f"bind_failed listen=127.0.0.1:{port} error=")
         time.sleep(0.2)
         assert len(lines) == 1  # logged once, not per retry
         taken.close()
         assert wait_for(lambda: len(lines) == 2)
         assert roundtrip(port, b"after") == b"after"
-    assert lines[1] == f"forwarding 127.0.0.1:{port} to the agent's port 80"
+    assert lines[1] == f"forwarding listen=127.0.0.1:{port} target=80"
 
 
 def test_failed_connection_logs_the_exec_error():
@@ -108,7 +108,7 @@ def test_failed_connection_logs_the_exec_error():
         with contextlib.suppress(ConnectionResetError):  # closed with "x" unread
             roundtrip(port, b"x")
         assert wait_for(lambda: len(lines) == 2)
-    assert lines[1] == f"127.0.0.1:{port} to the agent's port 80: Connection refused"
+    assert lines[1] == f'connect_failed listen=127.0.0.1:{port} target=80 error="Connection refused"'
 
 
 def test_stops_open_connections_at_the_end():

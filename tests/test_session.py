@@ -149,14 +149,14 @@ def test_other_requests_close(project, request_):
 
 
 @pytest.mark.parametrize(
-    ("request_", "event"), [("upload-pack", "agent fetch"), ("published", "agent push")]
+    ("request_", "event"), [("upload-pack", "agent_fetch"), ("published", "agent_push")]
 )
 def test_unknown_repo_closes_and_is_logged(project, request_, event):
     with session.serving(project) as sock, connect(sock) as c:
         c.sendall(f"{request_} other\n".encode())
         c.shutdown(socket.SHUT_WR)
         assert c.recv(1) == b""
-        assert wait_for(lambda: logged(project) == [f"{event}: unknown repo 'other'"])
+        assert wait_for(lambda: logged(project) == [f"{event}: unknown_repo repo=other"])
 
 
 def test_a_log_write_failure_stays_in_the_handler(project, monkeypatch):
@@ -224,7 +224,7 @@ def test_upload_pack_of_a_gone_host_repo_closes_and_is_logged(project):
         c.sendall(b"upload-pack proj\n")
         c.shutdown(socket.SHUT_WR)
         assert c.recv(1) == b""
-        failed = "agent fetch [proj]: failed: git rev-parse "
+        failed = 'agent_fetch: failed repo=proj error="git rev-parse '
         assert wait_for(lambda: any(m.startswith(failed) for m in logged(project)))
 
 
@@ -235,7 +235,7 @@ def test_upload_pack_serves_branches_and_tags(project, tmp_path):
         git(agent, "pull", "-q", "origin", "main")
     assert refs == ["HEAD", "refs/heads/main", "refs/tags/v1"]  # no stash
     assert git(agent, "log", "--format=%s").stdout.strip() == "one"
-    assert logged(project) == ["agent fetch [proj]: served"] * 2
+    assert logged(project) == ["agent_fetch: served repo=proj"] * 2
 
 
 def test_upload_pack_refuses_a_hidden_sha_even_asked_for_v2(
@@ -284,7 +284,10 @@ def test_published_fetches_into_pandora_refs(project, tmp_path):
         with connect(sock) as c:
             c.sendall(b"published proj\n")
         assert wait_for(fetched)
-        update = f"agent push [proj]: fetched pandora: refs/remotes/pandora/main {'0' * 40}..{head}"
+        update = (
+            f"agent_push: fetched repo=proj remote=pandora "
+            f"ref=refs/remotes/pandora/main old={'0' * 40} new={head}"
+        )
         assert wait_for(lambda: update in logged(project))
     assert not (host / ".git" / "FETCH_HEAD").exists()
 
@@ -301,7 +304,7 @@ def test_published_fetches_no_tags_without_the_remotes_tag_opt(project, tmp_path
     with session.serving(project) as sock:
         with connect(sock) as c:
             c.sendall(b"published proj\n")
-        assert wait_for(lambda: any("fetched pandora" in m for m in logged(project)))
+        assert wait_for(lambda: any("remote=pandora ref=" in m for m in logged(project)))
     assert git(host, "tag", "-l", "agent-tag").stdout == ""
 
 
@@ -321,7 +324,7 @@ def test_published_refuses_malformed_objects(project, tmp_path):
     with session.serving(project) as sock:
         with connect(sock) as c:
             c.sendall(b"published proj\n")
-        failed = "agent push [proj]: fetch failed: "
+        failed = "agent_push: fetch_failed repo=proj remote=pandora "
         assert wait_for(lambda: any(m.startswith(failed) for m in logged(project)))
     assert git(host, "cat-file", "-e", commit, check=False).returncode != 0
 
@@ -356,7 +359,7 @@ def test_session_end_stops_a_running_upload_pack(project):
     assert said == []  # only a push's fetch is waited for
     assert not running(f"upload-pack --strict {project.main_worktree}")
     assert wait_for(
-        lambda: "agent fetch [proj]: stopped at session end" in logged(project)
+        lambda: "agent_fetch: stopped repo=proj reason=session_end" in logged(project)
     )
 
 
@@ -381,7 +384,7 @@ def test_session_end_lets_a_push_fetch_finish(project, tmp_path):
         assert wait_for(lambda: running("sleep 1.25"))
     host = project.main_worktree
     assert git(host, "rev-parse", "pandora/main").stdout.strip() == head
-    assert any("fetched pandora" in m for m in logged(project))
+    assert any("remote=pandora ref=" in m for m in logged(project))
     assert said == [
         "fetching the agent's push, up to 10 s (session.git_push_fetch_timeout)"
     ]
@@ -398,7 +401,7 @@ def test_session_end_stops_a_push_fetch_past_its_timeout(project, tmp_path, trap
         start = time.monotonic()
     assert time.monotonic() - start < 4
     assert not running("sleep 29.75")  # the whole process group, not just git
-    stopped = "agent push [proj]: fetch stopped at session end: run `git fetch pandora`"
+    stopped = "agent_push: fetch_stopped repo=proj remote=pandora reason=session_end"
     assert wait_for(lambda: stopped in logged(project))
 
 
@@ -411,7 +414,7 @@ def test_published_failure_goes_to_the_activity_log(project):
     with session.serving(project) as sock:  # no pandora remote: the fetch fails
         with connect(sock) as c:
             c.sendall(b"published proj\n")
-        failed = "agent push [proj]: fetch failed: fatal: 'pandora' does not appear"
+        failed = "agent_push: fetch_failed repo=proj remote=pandora "
         assert wait_for(lambda: any(m.startswith(failed) for m in logged(project)))
 
 
