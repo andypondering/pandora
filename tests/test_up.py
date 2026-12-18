@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from pandora import Error, clone, config, containers, docker, firewall, images
-from pandora.agents import Agent
-from pandora.config import Config
+from pandora.agents import Agent, AuthSpec
+from pandora.config import AgentSettings, Config
 from pandora.project import Project, Repo, project_key
 from pandora.clone import workspace
 
@@ -57,7 +57,7 @@ class Fake:
         self.p = p
         self.events: list[str] = []
         self.containers: dict[str, dict] = {}
-        self.volumes: dict[str, str] = {}  # name -> owner
+        self.volumes: dict[str, str | dict[str, str]] = {}  # name -> owner or labels
         self.git = True  # the clone has <ws>/.git
         self.fail_on = ""  # an event that raises Error
         self.installed = "agy\n"  # the agent container's /etc/pandora/agents
@@ -141,6 +141,22 @@ class Fake:
     def run(self, argv):
         self.log(" ".join(argv[:3]) if argv[1] == "create" else " ".join(argv))
         if argv[1:3] == ["volume", "ls"]:
+            if "--filter" in argv:
+                key, _, val = (
+                    argv[argv.index("--filter") + 1]
+                    .removeprefix("label=")
+                    .partition("=")
+                )
+                return "".join(
+                    f"{v}\n"
+                    for v, owner in self.volumes.items()
+                    if (
+                        owner
+                        if isinstance(owner, dict)
+                        else {docker.PROJECT_LABEL: owner}
+                    ).get(key)
+                    == val
+                )
             return "".join(f"{v}\n" for v in self.volumes)
         if argv[1] == "create":
             self.has(argv[3], running=False)
@@ -155,7 +171,10 @@ class Fake:
 
     def inspect_volume(self, name):
         owner = self.volumes.get(name)
-        return None if owner is None else {"Labels": {docker.PROJECT_LABEL: owner}}
+        if owner is None:
+            return None
+        labels = owner if isinstance(owner, dict) else {docker.PROJECT_LABEL: owner}
+        return {"Labels": labels}
 
     def exec_in(self, container, argv, *, user="agent", stdin=None, what=None):
         if argv[0] == "test":
@@ -648,6 +667,221 @@ def test_down_volumes_without_volumes_asks_nothing(fake, p):
     fake.has(p.container)
     assert down(p, volumes=True) == []
     assert fake.events[-1] == f"remove {p.container}"
+
+
+def test_down_volumes_leaves_shared_auth_volumes(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    fake.volumes = {
+        p.volume: str(p.main_worktree),
+        "pandora-auth-codex": {docker.AUTH_LABEL: "codex"},
+    }
+    asked = down(p, volumes=True)
+    assert len(asked) == 1
+    assert "pandora-auth-codex" not in asked[0]
+    assert f"docker volume rm {p.volume}" in fake.events
+    assert not any("pandora-auth-codex" in e for e in fake.events)
+
+
+# shared auth: volume creation, symlink sync on up, and cleanup on switch-back
+
+
+CODEX = Agent(
+    name="codex", command="codex", skip_permissions=("--yolo",), env={},
+    volumes={"config": "/home/agent/.codex"}, allowlist=("openai.example",),
+    auth=AuthSpec(files=("/home/agent/.codex/auth.json",)),
+)  # fmt: skip
+
+
+def auth_volume_create(agent: str) -> str:
+    return f"docker volume create --label {docker.AUTH_LABEL}={agent} pandora-auth-{agent}"
+
+
+def test_up_shared_auth_creates_auth_volume_and_links_before_user_symlinks(
+    fake, p, monkeypatch
+):
+    monkeypatch.setattr(images, "installed_agents", lambda i: (CODEX,))
+    fake.allowlist = ["openai.example", "github.com"]
+    cfg = Config(
+        allowlist=("github.com",),
+        symlinks=(("/mnt/a", "/home/agent/a"),),
+        post_start=("echo hi",),
+        agents_settings={"codex": AgentSettings(auth="shared")},
+    )
+    _, said = up(p, cfg=cfg)
+    assert auth_volume_create("codex") in fake.events
+    auth_link = " ".join([
+        "exec",
+        *containers.link_argv(
+            [("/home/agent/.pandora-auth/codex/auth.json", "/home/agent/.codex/auth.json")]
+        ),
+    ])
+    user_link = " ".join(["exec", *containers.link_argv(cfg.symlinks)])
+    assert auth_link in fake.events and user_link in fake.events
+    assert fake.events.index(auth_link) < fake.events.index(user_link)
+    assert fake.events.index(user_link) < fake.events.index(f"hook in {workspace(p)}: echo hi")
+    assert "link /home/agent/.codex/auth.json -> /home/agent/.pandora-auth/codex/auth.json" in said
+
+
+def test_up_refuses_unowned_shared_auth_volume(fake, p, monkeypatch):
+    monkeypatch.setattr(images, "installed_agents", lambda i: (CODEX,))
+    fake.allowlist = ["openai.example", "github.com"]
+    fake.volumes = {"pandora-auth-codex": {}}
+    cfg = Config(
+        allowlist=("github.com",),
+        agents_settings={"codex": AgentSettings(auth="shared")},
+    )
+    with pytest.raises(Error, match="pandora-auth-codex belongs to no Pandora shared auth"):
+        up(p, cfg=cfg)
+    assert fake.events == ["gitconfig", "ensure_base"]
+
+
+def test_up_auth_change_no_recreate_skips_auth_link_sync(fake, p, monkeypatch):
+    monkeypatch.setattr(images, "installed_agents", lambda i: (CODEX,))
+    fake.allowlist = ["openai.example", "github.com"]
+    proj_argv = containers.agent_create_argv(p, RUN_IMAGE, RUN_ID, [CODEX], CONFIG)
+    fw = firewall.create_argv(
+        p, images.FIREWALL_TAG, FW_ID, list(firewall.compose(CONFIG.allowlist, [CODEX])),
+        check_hostnames=True,
+    )
+    fake.containers[p.firewall] = {
+        "State": {"Running": True, "StartedAt": "2026-12-09T10:00:00Z"},
+        "Config": {"Labels": {
+            docker.PROJECT_LABEL: str(p.main_worktree),
+            docker.CONFIG_HASH_LABEL: containers.split_hash(fw)[1],
+        }},
+    }
+    fake.containers[p.container] = {
+        "State": {"Running": True, "StartedAt": "2026-12-09T10:00:00Z"},
+        "Config": {"Labels": {
+            docker.PROJECT_LABEL: str(p.main_worktree),
+            docker.CONFIG_HASH_LABEL: containers.split_hash(proj_argv)[1],
+        }},
+    }
+    fake.volumes = {
+        p.volume: str(p.main_worktree),
+        containers.agent_volume(p, "codex", "config"): str(p.main_worktree),
+    }
+    cfg = Config(
+        allowlist=("github.com",),
+        agents_settings={"codex": AgentSettings(auth="shared")},
+    )
+    asked, _ = up(p, answer=False, cfg=cfg)
+    assert len(asked) == 1
+    assert not any(e.startswith("exec bash") for e in fake.events)
+
+    asked, _ = up(p, answer=True, cfg=cfg)
+    assert len(asked) == 1
+    assert "docker create --name" in fake.events
+    assert any(
+        "/home/agent/.pandora-auth/codex/auth.json" in e
+        for e in fake.events
+        if e.startswith("exec bash")
+    )
+
+
+def test_up_project_auth_unlinks_prior_shared_auth_link(fake, p, monkeypatch):
+    monkeypatch.setattr(images, "installed_agents", lambda i: (CODEX,))
+    fake.allowlist = ["openai.example", "github.com"]
+    up(p, cfg=Config(allowlist=("github.com",)))
+    unlink_cmd = " ".join(["exec", *containers.unlink_auth_argv(["/home/agent/.codex/auth.json"])])
+    assert unlink_cmd in fake.events
+
+
+def test_up_shared_auth_volume_swap(fake, p, monkeypatch):
+    agy = Agent(
+        name="agy", command="agy", skip_permissions=("--dangerously-skip-permissions",), env={},
+        volumes={"config": "/home/agent/.gemini", "auth": "/home/agent/.config/antigravity"},
+        allowlist=("agy.example.com",), auth=AuthSpec(volume="auth"),
+    )  # fmt: skip
+    monkeypatch.setattr(images, "installed_agents", lambda i: (agy,))
+    fake.allowlist = ["agy.example.com", "github.com"]
+    cfg = Config(
+        allowlist=("github.com",),
+        agents_settings={"agy": AgentSettings(auth="shared")},
+    )
+    up(p, cfg=cfg)
+    assert auth_volume_create("agy") in fake.events
+    assert f"docker volume create --label pandora.project={p.main_worktree} pandora-{p.key}-agy-config" in fake.events
+    assert not any(f"pandora-{p.key}-agy-auth" in e for e in fake.events)
+    assert not any(e.startswith("exec bash") for e in fake.events)
+
+    fake.events.clear()
+    fake.containers.clear()
+    fake.volumes.clear()
+    up(p, cfg=Config(allowlist=("github.com",)))
+    assert f"docker volume create --label pandora.project={p.main_worktree} pandora-{p.key}-agy-auth" in fake.events
+    assert not any("pandora-auth-agy" in e for e in fake.events)
+    assert not any(e.startswith("exec bash") for e in fake.events)
+
+
+def test_up_shared_auth_pi_links_and_unlinks(fake, p, monkeypatch):
+    from pandora import agents
+
+    pi = agents.load("pi")
+    monkeypatch.setattr(images, "installed_agents", lambda i: (pi,))
+    fake.allowlist = ["pi.dev", "github.com"]
+    cfg = Config(
+        allowlist=("github.com",),
+        agents_settings={"pi": AgentSettings(auth="shared")},
+    )
+    _, said = up(p, cfg=cfg)
+    assert auth_volume_create("pi") in fake.events
+    auth_link = " ".join([
+        "exec",
+        *containers.link_argv(
+            [("/home/agent/.pandora-auth/pi/auth.json", "/home/agent/.pi/agent/auth.json")]
+        ),
+    ])
+    assert auth_link in fake.events
+    assert "link /home/agent/.pi/agent/auth.json -> /home/agent/.pandora-auth/pi/auth.json" in said
+
+    fake.events.clear()
+    fake.containers.clear()
+    fake.volumes.clear()
+    up(p, cfg=Config(allowlist=("github.com",)))
+    unlink_cmd = " ".join(["exec", *containers.unlink_auth_argv(["/home/agent/.pi/agent/auth.json"])])
+    assert unlink_cmd in fake.events
+
+
+def test_unlink_auth_script_only_removes_links_into_auth_root(tmp_path):
+    root = tmp_path / ".pandora-auth"
+    (root / "codex").mkdir(parents=True)
+    shared = root / "codex" / "auth.json"
+    shared.write_text('{"tok": 1}')
+
+    codex_dir = tmp_path / ".codex"
+    codex_dir.mkdir()
+    link_shared = codex_dir / "auth.json"
+    link_shared.symlink_to(shared)
+
+    dangling = codex_dir / "dangling.json"
+    dangling.symlink_to(root / "codex" / "missing.json")
+
+    other_target = tmp_path / "user-auth.json"
+    other_target.write_text("{}")
+    link_other = codex_dir / "other.json"
+    link_other.symlink_to(other_target)
+
+    regular = codex_dir / "regular.json"
+    regular.write_text("{}")
+
+    argv = containers.unlink_auth_argv(
+        [
+            str(link_shared),
+            str(dangling),
+            str(link_other),
+            str(regular),
+            str(codex_dir / "absent.json"),
+        ],
+        root=str(root),
+    )
+    r = subprocess.run(argv, check=False, capture_output=True, text=True)
+    assert r.returncode == 0
+    assert not link_shared.is_symlink() and not link_shared.exists()
+    assert not dangling.is_symlink()
+    assert link_other.is_symlink()
+    assert regular.is_file()
 
 
 # start: as they are, no build or change check; stop: agent, then firewall

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pandora import HOST_GIT, Error, config
+from pandora import HOST_GIT, Error, agents, config
 from pandora.config import (
     LOCAL_FILE,
     PROJECT_FILE,
@@ -108,13 +108,15 @@ def test_size_bytes_reads_dockers_syntax(value, size):
 
 
 def test_skip_permissions_defaults_to_true():
-    assert Config().agent_settings("fake") == AgentSettings(skip_permissions=True)
+    assert Config().agent_settings("fake") == AgentSettings(
+        skip_permissions=True, auth="project"
+    )
 
 
 def test_agent_args(tmp_path):
     c = load_text(tmp_path, '[fake]\nargs = ["--settings", "/mnt/fake/s.json"]')
     assert c.agent_settings("fake") == AgentSettings(
-        skip_permissions=True, args=("--settings", "/mnt/fake/s.json")
+        skip_permissions=True, args=("--settings", "/mnt/fake/s.json"), auth="project"
     )
 
 
@@ -130,7 +132,49 @@ def test_agent_mounts_and_links(tmp_path):
         skip_permissions=True,
         mounts=("type=bind,src=/home/u/f,dst=/mnt/f,readonly",),
         symlinks=(("/mnt/f/rc", "/home/agent/.fakerc"),),
+        auth="project",
     )
+
+
+def test_agent_auth_modes(tmp_path, monkeypatch):
+    assert Config().agent_settings("fake").auth == "project"
+    assert load_text(tmp_path, '[fake]\nauth = "project"').agent_settings("fake").auth == "project"
+
+    def fake_load(name):
+        return agents.Agent(
+            name=name, command=name, skip_permissions=(), env={}, volumes={},
+            allowlist=(), auth=agents.AuthSpec(files=("/home/agent/.fake/auth.json",)),
+        )
+
+    monkeypatch.setattr(agents, "load", fake_load)
+    assert load_text(tmp_path, '[fake]\nauth = "shared"').agent_settings("fake").auth == "shared"
+
+
+def test_agent_auth_shared_refused_without_auth_spec(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        agents,
+        "load",
+        lambda name: agents.Agent(
+            name=name, command=name, skip_permissions=(), env={}, volumes={}, allowlist=(),
+        ),
+    )
+    err = refused(tmp_path, '[fake]\nauth = "shared"')
+    assert "fake" in err and "docs/reference/agents/fake.md" in err
+
+
+@pytest.mark.parametrize("name", ("codex", "pi"))
+def test_agent_auth_real_agents_supporting_shared(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(config, "KNOWN_AGENTS", agents.names())
+    assert load_text(tmp_path, f'[{name}]\nauth = "project"').agent_settings(name).auth == "project"
+    assert load_text(tmp_path, f'[{name}]\nauth = "shared"').agent_settings(name).auth == "shared"
+
+
+@pytest.mark.parametrize("name", ("agy", "claude", "copilot", "kimi", "opencode", "qwen"))
+def test_agent_auth_real_agents_refusing_shared(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(config, "KNOWN_AGENTS", agents.names())
+    assert load_text(tmp_path, f'[{name}]\nauth = "project"').agent_settings(name).auth == "project"
+    err = refused(tmp_path, f'[{name}]\nauth = "shared"')
+    assert name in err and f"docs/reference/agents/{name}.md" in err
 
 
 def test_agent_firewall_allowlist(tmp_path):
@@ -410,6 +454,9 @@ def test_env_file_relative_to_main_worktree(tmp_path):
         ('env_file = ["$UNSET/x"]', "UNSET"),
         ('env_file = "a.env"', "env_file"),
         ("[fake]\nskip_permissions = 1", "skip_permissions"),
+        ("[fake]\nauth = true", "fake.auth"),
+        ('[fake]\nauth = "global"', "fake.auth"),
+        ("[fake]\nauth = 1", "fake.auth"),
         ('[fake]\nargs = "--x"', "fake.args"),
         ("[fake]\nargs = [1]", "fake.args"),
         ("fake = 1", "fake"),
@@ -613,7 +660,7 @@ def test_merge_settings_last_file_wins():
     merged = merge([user, project, local])
     assert (merged.git_name, merged.git_email) == ("Team", "l@x")
     assert merged.agent_settings("fake") == AgentSettings(
-        skip_permissions=True, args=("-m", "-t", "-l")
+        skip_permissions=True, args=("-m", "-t", "-l"), auth="project"
     )
 
 
@@ -676,7 +723,25 @@ def test_merge_agent_settings_per_key():
         mounts=("m", "l"),
         symlinks=(("/u", "/a"), ("/l", "/a")),  # the last one wins
         allowlist=("m.example", "l.example"),
+        auth="project",
     )
+
+
+@pytest.mark.parametrize(
+    "files, want",
+    [
+        (("shared", None), "shared"),
+        (("shared", "project"), "project"),
+        (("project", "shared"), "shared"),
+        ((None, None), "project"),
+    ],
+)
+def test_merge_agent_auth_last_file_wins(files, want):
+    configs = [
+        Config(agents_settings={"fake": AgentSettings(auth=v)} if v else {})
+        for v in files
+    ]
+    assert merge(configs).agent_settings("fake").auth == want
 
 
 # load: all three files, and the local file's git check

@@ -27,7 +27,7 @@ secrets and ignored files are passed in, and how running dev servers are exposed
 | Agent's own clone, host repo not mounted | yes | clone mode, with a read-only mount of the host repo | no | a copy and a branch | no |
 | The agent's ports on your host | `ports`, during a session | `-p`, `sbx port publish` | binding off by default (`allowLocalBinding`) | ports on commands and services | `forwardPorts`, `appPort` |
 | Containers inside the sandbox | `nested_containers`: rootless Podman | a private Docker daemon in the VM | n/a | services beside the environment | a Docker-in-Docker feature, `dockerComposeFile` |
-| Sign in once for every project | no: per project | `sbx secret`, global | the host's sign-in | the host's sign-in | per dev container |
+| Sign in once for every project | opt-in: `env` token or `<agent>.auth = "shared"` | `sbx secret`, global | the host's sign-in | the host's sign-in | per dev container |
 | Credentials the agent can't read | no: env values are readable | proxy injection | `credentials.*`: masking, SigV4 signing | references resolved at run time, scrubbed from logs | no |
 | Hosts | Linux, rootful Docker Engine | macOS, Windows, Linux (KVM) | macOS, Linux, Windows (alpha) | macOS, Linux | all |
 | Resource limits | none | `--cpus`, `--memory` | - | - | `hostRequirements` (minimums), `runArgs` |

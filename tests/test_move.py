@@ -21,7 +21,12 @@ def project(path: Path, state: Path) -> Project:
 
 def test_volume_pairs_rename_the_key_only():
     o, n = project_key(OLD), project_key(NEW)
-    names = [f"pandora-{o}-repo", f"pandora-{o}-claude-config", "pandora-other-repo"]
+    names = [
+        f"pandora-{o}-repo",
+        f"pandora-{o}-claude-config",
+        "pandora-other-repo",
+        "pandora-auth-codex",
+    ]
     assert move.volume_pairs(names, o, n) == [
         (f"pandora-{o}-repo", f"pandora-{n}-repo"),
         (f"pandora-{o}-claude-config", f"pandora-{n}-claude-config"),

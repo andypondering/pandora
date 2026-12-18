@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from pandora import Error, containers, docker, firewall
-from pandora.agents import Agent
+from pandora.agents import Agent, AuthSpec
 from pandora.config import AgentSettings, Config
 from pandora.project import Project, project_key
 from pandora.clone import workspace
@@ -125,6 +125,69 @@ def test_agent_create_argv_mounts_installed_agents_mounts_after_the_config_ones(
 def test_agent_create_argv_without_agents_mounts_no_agent_volume():
     argv = containers.agent_create_argv(project(), "img", "sha256:1", [], Config())
     assert not any("-agy-" in a for a in argv)
+
+
+def test_agent_create_argv_shared_auth_files():
+    codex = Agent(
+        name="codex", command="codex", skip_permissions=(), env={},
+        volumes={"config": "/home/agent/.codex"}, allowlist=(),
+        auth=AuthSpec(files=("/home/agent/.codex/auth.json",)),
+    )  # fmt: skip
+    p = project()
+    argv_proj = containers.agent_create_argv(p, "img", "sha256:1", [codex], Config())
+    mounts_proj = [argv_proj[i + 1] for i, a in enumerate(argv_proj) if a == "--mount"]
+    assert f"type=volume,src=pandora-{p.key}-codex-config,dst=/home/agent/.codex" in mounts_proj
+    assert not any("pandora-auth-codex" in m for m in mounts_proj)
+
+    cfg = Config(agents_settings={"codex": AgentSettings(auth="shared")})
+    argv_shared = containers.agent_create_argv(p, "img", "sha256:1", [codex], cfg)
+    mounts_shared = [
+        argv_shared[i + 1] for i, a in enumerate(argv_shared) if a == "--mount"
+    ]
+    assert f"type=volume,src=pandora-{p.key}-codex-config,dst=/home/agent/.codex" in mounts_shared
+    assert (
+        "type=volume,src=pandora-auth-codex,dst=/home/agent/.pandora-auth/codex"
+        in mounts_shared
+    )
+    assert hash_of(argv_proj) != hash_of(argv_shared)
+
+
+def test_agent_create_argv_shared_auth_volume_swap():
+    agy = Agent(
+        name="agy", command="agy", skip_permissions=(), env={},
+        volumes={"config": "/home/agent/.gemini", "auth": "/home/agent/.config/antigravity"},
+        allowlist=(), auth=AuthSpec(volume="auth"),
+    )  # fmt: skip
+    p = project()
+    argv_proj = containers.agent_create_argv(p, "img", "sha256:1", [agy], Config())
+    mounts_proj = [argv_proj[i + 1] for i, a in enumerate(argv_proj) if a == "--mount"]
+    assert f"type=volume,src=pandora-{p.key}-agy-auth,dst=/home/agent/.config/antigravity" in mounts_proj
+
+    cfg = Config(agents_settings={"agy": AgentSettings(auth="shared")})
+    argv_shared = containers.agent_create_argv(p, "img", "sha256:1", [agy], cfg)
+    mounts_shared = [
+        argv_shared[i + 1] for i, a in enumerate(argv_shared) if a == "--mount"
+    ]
+    assert f"type=volume,src=pandora-{p.key}-agy-config,dst=/home/agent/.gemini" in mounts_shared
+    assert "type=volume,src=pandora-auth-agy,dst=/home/agent/.config/antigravity" in mounts_shared
+    assert not any(f"pandora-{p.key}-agy-auth" in m for m in mounts_shared)
+    assert hash_of(argv_proj) != hash_of(argv_shared)
+
+
+def test_agent_create_argv_shared_auth_pi():
+    from pandora import agents
+
+    pi = agents.load("pi")
+    p = project()
+    argv_proj = containers.agent_create_argv(p, "img", "sha256:1", [pi], Config())
+    cfg = Config(agents_settings={"pi": AgentSettings(auth="shared")})
+    argv_shared = containers.agent_create_argv(p, "img", "sha256:1", [pi], cfg)
+    mounts_shared = [
+        argv_shared[i + 1] for i, a in enumerate(argv_shared) if a == "--mount"
+    ]
+    assert f"type=volume,src=pandora-{p.key}-pi-config,dst=/home/agent/.pi/agent" in mounts_shared
+    assert "type=volume,src=pandora-auth-pi,dst=/home/agent/.pandora-auth/pi" in mounts_shared
+    assert hash_of(argv_proj) != hash_of(argv_shared)
 
 
 def test_mount_quotes_a_path_with_a_comma():

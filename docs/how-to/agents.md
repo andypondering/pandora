@@ -61,9 +61,9 @@ after it (`claude:`), fails the build. The same command installs extensions
 
 ## Sign in to an agent
 
-The first run of an agent in a project asks you to sign in, as it would on your host. Its
-sign-in and sessions are stored in per-project volumes, so they survive `stop`, `down` and
-recreates, but not `down -v`. The domains of an agent's own sign-in are allowed
+The first run of an agent in a project asks you to sign in, as it would on your host. By
+default, its sign-in and sessions are stored in per-project volumes, so they survive `stop`,
+`down` and recreates, but not `down -v`. The domains of an agent's own sign-in are allowed
 automatically; a provider or API-key endpoint you pick is yours to allow, as its page lists
 ([opencode](../reference/agents/opencode.md#choosing-a-provider),
 [pi](../reference/agents/pi.md#choosing-a-provider), and API keys for
@@ -72,13 +72,18 @@ automatically; a provider or API-key endpoint you pick is yours to allow, as its
 [qwen](../reference/agents/qwen.md#an-api-key-or-another-endpoint)). You
 sign in once **per project** ([why](../explanation/agents.md#why-you-sign-in-once-per-project)).
 
+To sign in once across projects instead, use an env token (where the agent supports one) or
+set `auth = "shared"` in the agent's table (`[codex]`, in `~/.config/pandora/config.toml`)
+for agents with a separable sign-in store. Each agent's page lists what it supports.
+
 Where an agent offers several ways in, they hand the agent more, in this order:
 
 | Way in | What the agent holds |
 |---|---|
 | a sign-in in the project (the default) | a sign-in of its own, in the project's volume |
 | an API key or token in [`env`](../reference/config.md#env), scoped to the agent's use | a key it can use from anywhere the firewall allows, until it expires or you revoke it |
-| a copy of your host's sign-in (codex's `auth.json`, copilot's `gh auth token`) | your host's session or your whole GitHub access; revoking it signs your host out too |
+| `<agent>.auth = "shared"` (where supported) | one shared store across projects: any project with it enabled can overwrite or delete the sign-in for the rest |
+| a copy of your host's sign-in (such as copilot's `gh auth token`) | your host's session or your whole GitHub access; revoking it signs your host out too, and copies of rotating sign-ins break on refresh |
 
 Keep keys out of git: put them in your user config or the project's local file, not in the
 project's `.pandora/config.toml`.

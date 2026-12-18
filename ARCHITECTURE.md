@@ -104,7 +104,7 @@ directory name is a human hint; the hash identifies the project.
 |---|---|
 | containers | `pandora-<key>`, `pandora-<key>-fw` |
 | images | `pandora-<key>`, `pandora-<key>-uid` |
-| volumes | `pandora-<key>-repo` (clones), `pandora-<key>-<agent>-<what>` (`agent.toml` `[volumes]`), `pandora-<key>-containers` (`nested_containers`) |
+| volumes | `pandora-<key>-repo` (clones), `pandora-<key>-<agent>-<what>` (`agent.toml` `[volumes]`), `pandora-auth-<agent>` (shared auth, `<agent>.auth = "shared"`), `pandora-<key>-containers` (`nested_containers`) |
 | host remotes | `pandora` (`pandora::<key>`); for a repo in another project's `repos`, `pandora-<that project's dir>` (`pandora::<key>/<dest>`) |
 | state dir | `$XDG_STATE_HOME/pandora/<key>/`, default `~/.local/state/pandora/<key>/`, mode `0700` |
 | logs | `<log.dir>/<key>/` (default: the state dir): `activity.log`, `firewall.log` (`activity.py`) |
@@ -113,7 +113,8 @@ directory name is a human hint; the hash identifies the project.
   Containers, volumes (`docker.check_owner`), and state-dir `repos.json` (`clone.check_owner`)
   must match this project's path, turning a key collision into a refusal rather than a mix-up.
 - Other labels (`docker.py`, `firewall.py`): `pandora.role`, `pandora.config-hash`,
-  `pandora.worktree`, `pandora.check-hostnames`.
+  `pandora.worktree`, `pandora.check-hostnames`, `pandora.auth` (on shared auth volumes,
+  without `pandora.project` so `down -v` and `move` leave them).
 - The state dir holds `gitconfig`, session sockets (`origin/`), firewall files,
   `repos.json`, and last create argvs (`firewall.json`, `agent.json`) for `up` diffing.
 - Moving the repo changes the key: `move.py` migrates volumes, images, state and log
@@ -122,8 +123,9 @@ directory name is a human hint; the hash identifies the project.
 ## Agent and extension definitions
 
 An agent is defined as data in `data/agents/<name>/` (`agents.py` owns the schema and
-loader): `agent.toml` (command, skip-permissions rules, env, volumes), `install.sh` (run
-as root during image build), and `allowlist` (runtime domains read on the host).
+loader): `agent.toml` (command, skip-permissions rules, env, volumes, optional `[auth]`),
+`install.sh` (run as root during image build), and `allowlist` (runtime domains read on
+the host).
 
 - Base images carry every `install.sh` in `/opt/pandora/agents/` and
   `data/bin/pandora-install`. A project's `RUN pandora-install <name>[:<version>]` runs

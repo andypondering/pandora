@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from pandora import Error, activity, containers, docker, images, passthrough
-from pandora.config import Config
+from pandora.config import AgentSettings, Config
 from pandora.project import Project, locate
 from pandora.clone import workspace
 
@@ -418,3 +418,82 @@ def test_post_start_failure_fails_and_keeps_the_containers(project):
         up(p, cfg=cfg)
     assert running(p.firewall) and running(p.container)
     assert sh("docker", "exec", p.container, "sh", "-c", "ls ~/never", check=False) == ""
+
+
+def test_shared_auth_volume_and_symlink_lifecycle(project, monkeypatch):
+    p = project
+    auth_vol = f"pandora-test-auth-{p.key}-codex"
+    monkeypatch.setattr(containers, "auth_volume", lambda agent: f"pandora-test-auth-{p.key}-{agent}")
+    (p.main_worktree / ".pandora" / "Dockerfile").write_text(
+        images.project_dockerfile(images.DEFAULT_TAG, [])
+        + "\nUSER root\n"
+        + "RUN install -d -o agent -g agent /home/agent/.codex "
+        + "/home/agent/.pandora-auth /home/agent/.pandora-auth/codex "
+        + "&& echo codex >> /etc/pandora/agents\n"
+        + "USER agent\n"
+    )
+    try:
+        shared_cfg = dataclasses.replace(
+            CONFIG, agents_settings={"codex": AgentSettings(auth="shared")}
+        )
+        up(p, cfg=shared_cfg)
+        info = docker.inspect_volume(auth_vol)
+        assert info is not None
+        labels = info.get("Labels") or {}
+        assert labels.get(docker.AUTH_LABEL) == "codex"
+        assert docker.PROJECT_LABEL not in labels
+        assert (
+            sh("docker", "exec", "-u", "agent", p.container, "readlink", "/home/agent/.codex/auth.json")
+            == "/home/agent/.pandora-auth/codex/auth.json"
+        )
+        assert (
+            sh(
+                "docker", "exec", "-u", "agent", p.container, "stat", "-c", "%U:%G",
+                "/home/agent/.pandora-auth/codex",
+            )
+            == "agent:agent"
+        )
+        sh(
+            "docker", "exec", "-u", "agent", p.container, "bash", "-c",
+            'echo \'{"tok":1}\' > /home/agent/.codex/auth.json && echo keep > /home/agent/.codex/other',
+        )
+        assert (
+            sh("docker", "exec", "-u", "agent", p.container, "cat", "/home/agent/.pandora-auth/codex/auth.json")
+            == '{"tok":1}'
+        )
+        assert (
+            sh(
+                "docker", "exec", "-u", "agent", p.container, "bash", "-c",
+                "test -L /home/agent/.codex/auth.json && echo link",
+            )
+            == "link"
+        )
+
+        # Switch back to project auth: unlinks the shared-auth symlink, keeps other files
+        up(p, cfg=CONFIG)
+        assert (
+            sh(
+                "docker", "exec", "-u", "agent", p.container, "bash", "-c",
+                '[ ! -e /home/agent/.codex/auth.json ] && [ ! -L /home/agent/.codex/auth.json ] && echo gone',
+            )
+            == "gone"
+        )
+        assert sh("docker", "exec", "-u", "agent", p.container, "cat", "/home/agent/.codex/other") == "keep"
+
+        # A user-created regular file at auth.json stays untouched by project-mode up
+        sh(
+            "docker", "exec", "-u", "agent", p.container, "bash", "-c",
+            'echo \'{"proj":1}\' > /home/agent/.codex/auth.json',
+        )
+        up(p, cfg=CONFIG)
+        assert (
+            sh("docker", "exec", "-u", "agent", p.container, "cat", "/home/agent/.codex/auth.json")
+            == '{"proj":1}'
+        )
+
+        # down -v removes project volumes but preserves shared auth volume
+        down(p, volumes=True)
+        assert docker.inspect_volume(p.volume) is None
+        assert docker.inspect_volume(auth_vol) is not None
+    finally:
+        sh("docker", "volume", "rm", "-f", auth_vol, check=False)

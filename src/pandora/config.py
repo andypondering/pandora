@@ -55,8 +55,9 @@ _PLAIN = {
     "ports",
     "post_start",
 }
-_AGENT_KEYS = {"skip_permissions", "args", "mounts", "symlinks", "firewall"}
+_AGENT_KEYS = {"skip_permissions", "args", "mounts", "symlinks", "firewall", "auth"}
 _AGENT_FIREWALL = {"allowlist"}
+AuthMode = Literal["project", "shared"]
 
 
 def key_names() -> set[str]:
@@ -100,6 +101,7 @@ class AgentSettings:
     mounts: tuple[str, ...] = ()  # as Config's; only while the agent is installed
     symlinks: tuple[tuple[str, str], ...] = ()
     allowlist: tuple[str, ...] = ()  # its firewall.allowlist
+    auth: AuthMode | None = None  # None: not set in this file, which means "project"
 
 
 @dataclass(frozen=True)
@@ -167,9 +169,13 @@ class Config:
         return (self.log_dir or state_home()) / key
 
     def agent_settings(self, agent: str) -> AgentSettings:
-        """agent's settings, an unset skip_permissions made true."""
+        """agent's settings, unset skip_permissions made true and unset auth made project."""
         s = self.agents_settings.get(agent, AgentSettings())
-        return replace(s, skip_permissions=s.skip_permissions is not False)
+        return replace(
+            s,
+            skip_permissions=s.skip_permissions is not False,
+            auth=s.auth or "project",
+        )
 
     def mounts_for(self, installed: Iterable[str]) -> tuple[str, ...]:
         """In file order, each file's top-level mounts, then its installed agents'."""
@@ -307,13 +313,14 @@ def merge(configs: Iterable[Config]) -> Config:
 
 
 def _merge_agent(tables: list[AgentSettings]) -> AgentSettings:
-    """Per key: the last skip_permissions set wins; lists appended."""
+    """Per key: the last skip_permissions or auth set wins; lists appended."""
     return AgentSettings(
         skip_permissions=_last(t.skip_permissions for t in tables),
         args=tuple(x for t in tables for x in t.args),
         mounts=tuple(x for t in tables for x in t.mounts),
         symlinks=tuple(x for t in tables for x in t.symlinks),
         allowlist=tuple(dict.fromkeys(x for t in tables for x in t.allowlist)),
+        auth=_last(t.auth for t in tables),
     )
 
 
@@ -701,7 +708,23 @@ def _agent_settings(
             _firewall_entry(e, "allowlist")
             for e in _str_list(fw.get("allowlist", []), f"{agent}.firewall.allowlist")
         ),
+        auth=_auth_mode(table.get("auth"), agent),
     )
+
+
+def _auth_mode(value: Any, agent: str) -> AuthMode | None:
+    if value is None:
+        return None
+    if value == "project":
+        return "project"
+    if value != "shared":
+        raise Error(f'{agent}.auth must be "project" or "shared"')
+    if agents.load(agent).auth is None:
+        raise Error(
+            f'{agent}.auth = "shared" is not supported for {agent} '
+            f"(see docs/reference/agents/{agent}.md)"
+        )
+    return "shared"
 
 
 def _mount(spec: str, path: Callable[[str, str], Path]) -> str:

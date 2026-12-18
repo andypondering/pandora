@@ -96,6 +96,41 @@ def test_check_owner():
         docker.check_owner("container", "c", None, Path("/a"))
 
 
+def test_check_auth_owner():
+    docker.check_auth_owner("pandora-auth-codex", {docker.AUTH_LABEL: "codex"}, "codex")
+    with pytest.raises(Error, match="belongs to agy, not codex"):
+        docker.check_auth_owner("pandora-auth-codex", {docker.AUTH_LABEL: "agy"}, "codex")
+    with pytest.raises(Error, match="no Pandora shared auth, not codex"):
+        docker.check_auth_owner("pandora-auth-codex", None, "codex")
+
+
+def test_owned_auth_volume(tmp_path, monkeypatch):
+    fake_docker(tmp_path, monkeypatch, "echo 'No such volume' >&2; exit 1")
+    assert docker.owned_auth_volume("pandora-auth-codex", "codex") is None
+
+    fake_docker(
+        tmp_path,
+        monkeypatch,
+        'echo \'[{"Name": "pandora-auth-codex", "Labels": {"pandora.auth": "codex"}}]\'',
+    )
+    assert docker.owned_auth_volume("pandora-auth-codex", "codex") == {
+        "Name": "pandora-auth-codex",
+        "Labels": {"pandora.auth": "codex"},
+    }
+
+    fake_docker(tmp_path, monkeypatch, 'echo \'[{"Name": "pandora-auth-codex", "Labels": {}}]\'')
+    with pytest.raises(Error, match="no Pandora shared auth, not codex"):
+        docker.owned_auth_volume("pandora-auth-codex", "codex")
+
+
+def test_create_auth_volume(tmp_path, monkeypatch):
+    fake_docker(tmp_path, monkeypatch, 'echo "$*" > "$0.args"')
+    docker.create_auth_volume("pandora-auth-codex", "codex")
+    assert (
+        tmp_path / "docker.args"
+    ).read_text() == "volume create --label pandora.auth=codex pandora-auth-codex\n"
+
+
 def test_run_child_passes_its_exit_code():
     assert docker.run_child(["sh", "-c", "exit 3"]) == 3
 

@@ -166,7 +166,8 @@ Whatever the agent can read can leave through an allowed domain. It reads:
 - what you mount, even read-only ([`mounts`](../reference/config.md#mounts)), and the values in
   [`env`](../reference/config.md#env) and [`env_file`](../reference/config.md#env_file);
 - the sign-ins of every agent installed in the project: agents in one project share its
-  container.
+  container, including any shared sign-in store enabled with
+  [`<agent>.auth = "shared"`](../reference/config.md#agent-settings).
 
 Use dev-only, scoped credentials.
 
@@ -195,6 +196,7 @@ Each ships off; the warning is at its key.
 | a mount of the host's Docker socket | root on the host: the sandbox is gone |
 | a mount of a separate daemon's socket | that daemon, whose containers run without the firewall |
 | a token in [`env`](../reference/config.md#env) or [`env_file`](../reference/config.md#env_file) | whatever the token allows, from anywhere the firewall allows |
+| [`<agent>.auth = "shared"`](../reference/config.md#agent-settings) | another project's agent (or another agent in that container) can replace the shared sign-in with an attacker's account to receive other projects' prompts, or delete it |
 | a signing key, or your SSH agent's or gpg-agent's socket, in a mount | signing as you; through your SSH agent, logging in as you |
 | [`firewall.check_hostnames = false`](../reference/config.md#firewallcheck_hostnames) | the other sites on an allowed domain's shared addresses |
 

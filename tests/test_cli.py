@@ -590,6 +590,7 @@ def test_config_text():
     assert not any(line.startswith("init") for line in lines)
     # each setting names the file it came from, the last that sets it
     assert "fake: skip_permissions = true (default)" in lines
+    assert "fake: auth = project (default)" in lines
     assert "fake: args = --settings '/a b.json' (user)" in lines
     assert "firewall.check_hostnames: true (default)" in lines
     assert "nested_containers: false (default)" in lines
@@ -628,6 +629,14 @@ def test_config_text():
         f"  {workspace(PROJECT)}: {PROJECT.main_worktree}",
         "  /workspaces/backend: /home/u/backend (project)",
     ]
+
+
+def test_config_text_names_the_file_that_sets_agent_auth():
+    cfg = config.Config(agents_settings={"fake": config.AgentSettings(auth="shared")})
+    lines = cli.config_text(
+        PROJECT, [("user", Path("/u"), cfg)], cfg, (AGENT,), (), ()
+    ).splitlines()
+    assert "fake: auth = shared (user)" in lines
 
 
 def test_config_text_names_the_file_that_sets_dest():

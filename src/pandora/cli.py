@@ -761,7 +761,11 @@ def _agent_lines(name: str, cfg: config.Config, layers: Layers) -> list[str]:
 
     s = cfg.agent_settings(name)
     skip = _set_in(layers, lambda c: table(c).skip_permissions)
-    lines = [f"{name}: skip_permissions = {str(s.skip_permissions).lower()}{skip}"]
+    auth = _set_in(layers, lambda c: table(c).auth)
+    lines = [
+        f"{name}: skip_permissions = {str(s.skip_permissions).lower()}{skip}",
+        f"{name}: auth = {s.auth}{auth}",
+    ]
     if not s.args:
         return lines
     found = ", ".join(n for n, _, c in layers if table(c).args)

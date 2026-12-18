@@ -13,7 +13,7 @@ import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from pandora import Error, activity, clone, config, docker, firewall, images, passthrough, session
 from pandora.agents import Agent
@@ -27,6 +27,8 @@ SESSIONS = "/run/pandora"
 # nested_containers: Podman's storage, in a volume: its overlay can't stack on the container's
 # overlayfs root (the extension makes the dir agent's, so a new volume takes that owner)
 CONTAINERS_STORAGE = "/home/agent/.local/share/containers"
+# Shared file-based auth volumes mount per agent here so installed agents don't collide.
+AUTH_MOUNT_ROOT = "/home/agent/.pandora-auth"
 
 
 def nested_profile() -> Path:
@@ -42,6 +44,15 @@ def nested_profile() -> Path:
 def agent_volume(project: Project, agent: str, what: str) -> str:
     """The name of agent's volume what (a key of its volumes) in project."""
     return f"pandora-{project.key}-{agent}-{what}"
+
+
+def auth_volume(agent: str) -> str:
+    """The name of agent's shared auth volume (`<agent>.auth = "shared"`)."""
+    return f"pandora-auth-{agent}"
+
+
+def _shared_auth(agent: Agent, cfg: Config) -> bool:
+    return agent.auth is not None and cfg.agent_settings(agent.name).auth == "shared"
 
 
 def agent_create_argv(
@@ -66,7 +77,7 @@ def agent_create_argv(
         # no -w: docker would make the missing clone dir root-owned, and the seed would fail;
         # execs pass -w
         "-u", docker.USER,
-        *_mounts(project, installed, config.mounts_for(a.name for a in installed), nested),
+        *_mounts(project, installed, config),
         *_env(installed, config.env),
         *(a for f in config.env_file for a in ("--env-file", str(f))),
     ]  # fmt: skip
@@ -139,27 +150,39 @@ def agent_exec_argv(
 
 
 def _mounts(
-    project: Project, installed: list[Agent], mounts: Iterable[str], nested: bool
+    project: Project, installed: list[Agent], cfg: Config
 ) -> list[str]:
+    proj_vols, auth_vols = _agent_volumes(project, installed, cfg)
+    mounts = cfg.mounts_for(a.name for a in installed)
     specs = [
         _mount("volume", project.volume, WORKSPACES),
         _mount("bind", project.state_dir / "gitconfig", GITCONFIG, readonly=True),
         _mount("bind", session.socket_dir(project), SESSIONS, readonly=True),
         *mounts,  # as the user wrote them, bind sources made absolute
-        *(_mount("volume", n, path) for n, path in _own_volumes(project, installed, nested)),
+        *(_mount("volume", n, path) for n, path in proj_vols),
+        *(_mount("volume", n, path) for n, path, _ in auth_vols),
     ]
     return [arg for spec in specs for arg in ("--mount", spec)]
 
 
-def _own_volumes(
-    project: Project, installed: Iterable[Agent], nested: bool
-) -> list[tuple[str, str]]:
-    """The agents' volumes, and with nested Podman's storage: (name, container path)."""
-    return [
-        *((agent_volume(project, a.name, what), path)
-          for a in installed for what, path in a.volumes.items()),
-        *([(f"pandora-{project.key}-containers", CONTAINERS_STORAGE)] if nested else []),
-    ]  # fmt: skip
+def _agent_volumes(
+    project: Project, installed: Iterable[Agent], cfg: Config
+) -> tuple[list[tuple[str, str]], list[tuple[str, str, str]]]:
+    """(project volumes [(name, path)], shared auth volumes [(name, path, agent)])."""
+    proj: list[tuple[str, str]] = []
+    auth: list[tuple[str, str, str]] = []
+    for a in installed:
+        shared = _shared_auth(a, cfg)
+        for what, path in a.volumes.items():
+            if shared and a.auth is not None and a.auth.volume == what:
+                auth.append((auth_volume(a.name), path, a.name))
+            else:
+                proj.append((agent_volume(project, a.name, what), path))
+        if shared and a.auth is not None and a.auth.files:
+            auth.append((auth_volume(a.name), f"{AUTH_MOUNT_ROOT}/{a.name}", a.name))
+    if cfg.nested_containers is True:
+        proj.append((f"pandora-{project.key}-containers", CONTAINERS_STORAGE))
+    return proj, auth
 
 
 def _mount(
@@ -362,13 +385,17 @@ def up(
         fw_found, agent_found = _find_both(project, fw.spec.argv, specs["agent"].argv)
     else:
         fw_found, agent_found = _find_both(project, None, None)
-    volumes = _missing_volumes(project, installed, cfg.nested_containers is True)
+    volumes = _missing_volumes(project, installed, cfg)
     hint = worktree_mismatch(project, "up")
     recreate_fw, recreate_agent = _decide(
         project, specs, fw_found, agent_found, recreate, ask, say, hint
     )
     actions = plan(fw_found, agent_found, recreate_fw, recreate_agent)
     _act(project, specs, actions, volumes, fw, repos, say)
+    # Only sync auth links if the running container matches the current config (not
+    # declined recreate, which keeps the old container and its mounts as they are).
+    if not agent_found.changed or ("create", "agent") in actions:
+        _sync_auth_links(project, installed, cfg, say)
     symlinks = cfg.symlinks_for(a.name for a in installed)
     _make_links(project, symlinks, say)  # after _act: a failed one keeps the containers
     if _starts_agent(actions):
@@ -464,13 +491,24 @@ def _inspect_owned(project: Project, container: str) -> dict | None:
     return docker.owned_container(container, project.main_worktree)
 
 
+MissingVolumes = tuple[list[str], list[tuple[str, str]]]
+
+
 def _missing_volumes(
-    project: Project, installed: Iterable[Agent], nested: bool
-) -> list[str]:
-    """The missing volumes of the clone, the agents and nested Podman; refuses one of
-    another project."""
-    names = [project.volume] + [n for n, _ in _own_volumes(project, installed, nested)]
-    return [n for n in names if docker.owned_volume(n, project.main_worktree) is None]
+    project: Project, installed: Iterable[Agent], cfg: Config
+) -> MissingVolumes:
+    """The missing project volumes and shared auth volumes; refuses one owned elsewhere."""
+    proj_vols, auth_vols = _agent_volumes(project, installed, cfg)
+    proj_names = [project.volume, *(n for n, _ in proj_vols)]
+    missing_proj = [
+        n for n in proj_names if docker.owned_volume(n, project.main_worktree) is None
+    ]
+    missing_auth = [
+        (n, agent)
+        for n, _, agent in auth_vols
+        if docker.owned_auth_volume(n, agent) is None
+    ]
+    return missing_proj, missing_auth
 
 
 def _decide(
@@ -521,15 +559,18 @@ def _act(
     project: Project,
     specs: dict[str, _Spec],
     actions: list[Action],
-    volumes: list[str],
+    volumes: MissingVolumes,
     fw: _Firewall,
     repos: tuple[Repo, ...],
     say: Callable[[str], None],
 ) -> None:
     created: list[str] = []
+    proj_volumes, auth_volumes = volumes
     try:
-        for name in volumes:
+        for name in proj_volumes:
             docker.create_volume(name, project.main_worktree)
+        for name, agent in auth_volumes:
+            docker.create_auth_volume(name, agent)
         for verb, which in actions:
             spec = specs[which]
             say(f"{verb} {which}")
@@ -601,6 +642,52 @@ def _make_links(
     for target, link in links:
         say(f"link {link} -> {target}")
     docker.exec_in(project.container, link_argv(links), what="symlinks")
+
+
+# Remove only symlinks pointing into the shared auth mount root; user files and other
+# symlinks stay untouched when switching back to `auth = "project"`.
+UNLINK_AUTH_SCRIPT = """set -e
+root="$1"; shift
+for p in "$@"; do
+    if [ -L "$p" ]; then
+        case "$(readlink "$p")" in
+            "$root"/*) rm -f "$p" ;;
+        esac
+    fi
+done"""
+
+
+def unlink_auth_argv(paths: Iterable[str], root: str = AUTH_MOUNT_ROOT) -> list[str]:
+    """The argv that runs UNLINK_AUTH_SCRIPT in the agent container."""
+    return ["bash", "-c", UNLINK_AUTH_SCRIPT, "bash", root, *paths]
+
+
+def _sync_auth_links(
+    project: Project,
+    installed: Iterable[Agent],
+    cfg: Config,
+    say: Callable[[str], None],
+) -> None:
+    to_link: list[tuple[str, str]] = []
+    to_unlink: list[str] = []
+    for a in installed:
+        if not a.auth or not a.auth.files:
+            continue
+        if _shared_auth(a, cfg):
+            for path in a.auth.files:
+                to_link.append(
+                    (f"{AUTH_MOUNT_ROOT}/{a.name}/{PurePosixPath(path).name}", path)
+                )
+        else:
+            to_unlink.extend(a.auth.files)
+    if to_link:
+        for target, link in to_link:
+            say(f"link {link} -> {target}")
+        docker.exec_in(project.container, link_argv(to_link), what="auth symlinks")
+    if to_unlink:
+        docker.exec_in(
+            project.container, unlink_auth_argv(to_unlink), what="auth symlinks"
+        )
 
 
 def _clones(

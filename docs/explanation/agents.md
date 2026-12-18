@@ -18,6 +18,18 @@ Each agent's sign-in, settings and sessions live in volumes of the project. Agen
 session data by directory, and per-project volumes keep one project's sessions, and its
 sign-ins, out of another project's container.
 
+Whole config directories are never shared across projects: they hold hooks, plugins, MCP
+servers and instruction files (where a write in one project runs code in every other
+project's container), and every project clones under `/workspaces/<dest>`, so similarly named
+projects would collide on session paths.
+
+To sign in once across projects, Pandora offers two opt-in mechanisms depending on the
+agent: passing a token via [`env`](../reference/config.md#env), or setting
+[`<agent>.auth = "shared"`](../reference/config.md#agent-settings) where the agent keeps its
+sign-in apart from its settings and sessions (such as codex's `auth.json`). Sharing a
+writable store lets any project using it overwrite or delete the shared sign-in, so it ships
+off by default ([security.md](security.md#loosenings)).
+
 ## Why agents run without permission prompts
 
 The container and its firewall are the sandbox, so Pandora runs each agent with its

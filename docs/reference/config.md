@@ -41,6 +41,7 @@ Four TOML files, read in this order ([Merging](#merging)):
 | `session.git_push_fetch_timeout` | int | `10` | last file wins |
 | `session.stop_grace_period` | int | `2` | last file wins |
 | `<agent>.skip_permissions` | bool | `true` | last file wins |
+| `<agent>.auth` | string | `"project"` | last file wins |
 | `<agent>.args` | string[] | `[]` | appended |
 | `<agent>.mounts` | string[] | `[]` | appended, after the same file's `mounts` |
 | `<agent>.symlinks` | string[] | `[]` | appended, after the same file's `symlinks` |
@@ -540,6 +541,7 @@ Keys in the agent's table, `[claude]`, after every top-level key:
 | Key | Type, default | |
 |---|---|---|
 | `skip_permissions` | bool, `true` | run with the agent's skip-permissions flag; the last file that sets it wins |
+| `auth` | string, `"project"` | `"project"` (per-project) or `"shared"` (shared across projects, where supported); the last file that sets it wins |
 | `args` | string[], `[]` | flags put before each run's own |
 | `mounts` | string[], `[]` | as [`mounts`](#mounts) |
 | `symlinks` | string[], `[]` | as [`symlinks`](#symlinks) |
@@ -563,6 +565,22 @@ agent in it; `firewall.denylist` still takes entries out of it. An agent's table
 other `firewall` key. agy uses `args` to pass your own `settings.json`:
 [agents/agy.md](agents/agy.md#your-agy-settings). Each agent's page has its own example.
 
+`<agent>.auth = "shared"` is off by default and a loosening: it shares the agent's sign-in
+volume (`pandora-auth-<agent>`) across every project that sets it, instead of keeping each
+project's sign-in in its own volume. Only agents with a separable sign-in store accept
+`"shared"` (others refuse it and point to their reference page).
+
+- **What it hands over**: any project with `"shared"` — and any other agent installed in that
+  project's container ([security.md](../explanation/security.md#choose-what-you-hand-the-agent))
+  — can replace the shared sign-in with an attacker's account, sending another project's
+  prompts and code to that account over its allowed API host, or delete the sign-in for
+  every project.
+- **Concurrent sessions**: running several containers against one shared store depends on
+  the agent CLI's own locking and can race on token refresh.
+- **Lifecycle**: `pandora down -v` and `pandora move` leave `pandora-auth-<agent>` intact;
+  manage or remove it with plain Docker volume commands. Switching between `"project"` and
+  `"shared"` does not migrate credentials: sign in once in the new mode.
+
 ## When a change takes effect
 
 Config is read at `up`. The agent command and `start` use the containers as they are:
@@ -572,7 +590,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | Change | Applied by |
 |---|---|
 | allowlist (an agent's too), denylist, `firewall.check_hostnames`, `firewall.private_dns` | `fw reload`: the running firewall applies them, the agent keeps running; or `up`: asks to recreate the firewall and agent |
-| `mounts` (an agent's too), `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`), `nested_containers` | `up`: asks to recreate the agent |
+| `mounts` (an agent's too), `<agent>.auth`, `env`, `env_file` (including an env file's contents, or the host value of a bare `KEY`), `nested_containers` | `up`: asks to recreate the agent |
 | `symlinks` (an agent's too) | `up` makes them, in the running container; no recreate |
 | `post_start` | the next start Pandora makes: `up --recreate` or `restart` to run it now |
 | `repos` | `up` clones a new entry; no recreate. A removed entry's clone stays until `down -v` |

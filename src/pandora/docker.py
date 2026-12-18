@@ -23,6 +23,8 @@ PROJECT_LABEL = "pandora.project"
 CONFIG_HASH_LABEL = "pandora.config-hash"  # see config_hash
 # the linked worktree whose config (-W) created a container; absent: the main worktree's
 WORKTREE_LABEL = "pandora.worktree"
+# shared per-agent sign-in volume (`<agent>.auth = "shared"`); never carries PROJECT_LABEL
+AUTH_LABEL = "pandora.auth"
 
 
 def config_hash(argv: list[str], *inputs: str) -> str:
@@ -80,6 +82,28 @@ def create_volume(name: str, main_worktree: Path) -> None:
     """Create the volume, labelled as the project's (--mount would leave it unlabelled)."""
     label = f"{PROJECT_LABEL}={main_worktree}"
     run(["docker", "volume", "create", "--label", label, name])
+
+
+def check_auth_owner(name: str, labels: dict | None, agent: str) -> None:
+    """Refuse a shared auth volume whose auth label is not agent."""
+    owner = (labels or {}).get(AUTH_LABEL)
+    if owner != agent:
+        raise Error(
+            f"volume {name} belongs to {owner or 'no Pandora shared auth'}, not {agent}"
+        )
+
+
+def owned_auth_volume(name: str, agent: str) -> dict | None:
+    """inspect_volume, refusing a shared auth volume owned by another agent or unlabelled."""
+    data = inspect_volume(name)
+    if data is not None:
+        check_auth_owner(name, data.get("Labels"), agent)
+    return data
+
+
+def create_auth_volume(name: str, agent: str) -> None:
+    """Create a shared auth volume labelled for agent, without pandora.project."""
+    run(["docker", "volume", "create", "--label", f"{AUTH_LABEL}={agent}", name])
 
 
 def inspect_container(name: str) -> dict | None:
