@@ -179,10 +179,10 @@ class Fake:
             docker, "inspect_image", lambda i: {} if i in self.images else None
         )
         monkeypatch.setattr(
-            images, "ensure_base", lambda p, *, build: self.events.append("base")
+            images, "ensure_base", lambda p, *, build, dockerfile=None: self.events.append("base")
         )
 
-        def build_project(p):  # as up: from the cache when tagged, else a build
+        def build_project(p, dockerfile=None):  # as up: from the cache when tagged, else a build
             self.events.append("build" if p.image in self.images else "build anew")
             return p.image
 
@@ -358,3 +358,62 @@ def test_relocate_builds_the_image_when_old_has_none(world):
     fake.volumes |= {old.volume}
     move.relocate(old, new, Config(), say=[].append)
     assert fake.events[2:5] == ["base", "build anew", "volume create"]
+
+
+def test_relocate_named_instance_keeps_sibling_volumes_and_repoints_remotes(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(
+        move,
+        "resolve_repos",
+        lambda p, e, d: (Repo(p.main_worktree, d or p.dest, p.primary_remote),),
+    )
+    fake = Fake(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        move, "_repoint", lambda o, b, n, a: fake.events.append(f"repoint {b.remote}->{a.remote}")
+    )
+    old = move.project_at(OLD, "codex")
+    new = move.project_at(NEW, "codex")
+    sibling = move.project_at(OLD)
+    fake.volumes = {old.volume, sibling.volume}
+    old.state_dir.mkdir(parents=True)
+
+    # Return only old's volume when project_volumes filters by instance
+    monkeypatch.setattr(
+        docker,
+        "project_volumes",
+        lambda mw, inst=None: [old.volume] if inst == "codex" else [sibling.volume],
+    )
+    created: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        docker,
+        "create_volume",
+        lambda name, mw, inst=None: created.append((name, inst)),
+    )
+    move.relocate(old, new, Config(), say=[].append)
+    assert created == [(new.volume, "codex")]
+    assert f"docker volume rm {sibling.volume}" not in fake.events
+    assert "repoint pandora.codex->pandora.codex" in fake.events
+
+
+def test_moved_instances_and_instances_of_discover_all_instances(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    main = tmp_path / "app"
+    old_path = tmp_path / "proj"
+    init_git(main)
+    old_def = move.project_at(old_path)
+    old_codex = move.project_at(old_path, "codex")
+    clone.save_repos(old_def, (Repo(old_path, "proj", "pandora"),))
+    clone.save_repos(old_codex, (Repo(old_path, "proj", "pandora.codex"),))
+    git(main, "remote", "add", "pandora", f"pandora::{old_def.key}")
+    git(main, "remote", "add", "pandora.codex", f"pandora::{old_codex.key}")
+    git(main, "remote", "add", "pandora-proj.codex", f"pandora::{old_codex.key}/sub")
+
+    assert clone.moved_instances(main) == [old_def, old_codex]
+
+    monkeypatch.setattr(docker, "project_instances", lambda mw: {"review"})
+    assert move.instances_of(old_path) == [None, "codex", "review"]
+    # When nothing exists anywhere, defaults to [None]
+    monkeypatch.setattr(docker, "project_instances", lambda mw: set())
+    assert move.instances_of(tmp_path / "fresh") == [None]

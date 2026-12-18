@@ -29,13 +29,18 @@ if args[:2] == ["inspect", "--type"]:
     if not c:
         sys.exit(1)
     labels = {"pandora.project": c["label"]}
+    if c.get("instance"):
+        labels["pandora.instance"] = c["instance"]
     print(json.dumps([{"State": {"Running": c["running"]}, "Config": {"Labels": labels}}]))
     sys.exit(0)
 if args[:2] == ["volume", "inspect"]:
     v = state.get("volume")
     if not v:
         sys.exit(1)
-    print(json.dumps([{"Labels": {"pandora.project": v["label"]}}]))
+    vlabels = {"pandora.project": v["label"]}
+    if v.get("instance"):
+        vlabels["pandora.instance"] = v["instance"]
+    print(json.dumps([{"Labels": vlabels}]))
     sys.exit(0)
 if args[0] == "exec":
     i = 1
@@ -91,12 +96,18 @@ def env(tmp_path, monkeypatch):
 
 
 def set_state(
-    tmp_path: Path, ws: Path, running: bool | None, label: str | None
+    tmp_path: Path,
+    ws: Path,
+    running: bool | None,
+    label: str | None,
+    instance: str | None = None,
 ) -> None:
     """Set what the fake docker reports: the container's running state and the label of
     container and volume. running None: no container; label None: no volume."""
-    container = None if running is None else {"running": running, "label": label}
-    volume = None if label is None else {"label": label}
+    container = (
+        None if running is None else {"running": running, "label": label, "instance": instance}
+    )
+    volume = None if label is None else {"label": label, "instance": instance}
     lib = str(tmp_path / "lib")  # the container's /var/lib/pandora
     state = {"ws": str(ws), "lib": lib, "container": container, "volume": volume}
     (tmp_path / "state.json").write_text(json.dumps(state))
@@ -564,3 +575,22 @@ def test_agent_pushes_another_repo_through_the_session(multi, tmp_path, monkeypa
         git(clone, "push", "-q", "-u", "origin", "HEAD")
         sha = git(clone, "rev-parse", "HEAD")
         assert wait_for_ref(back, "refs/remotes/pandora-proj/topic", sha)
+
+
+def test_named_instance_seed_and_fetch_through_helper(env, tmp_path):
+    host, ws = env
+    set_state(tmp_path, ws, running=True, label=str(host), instance="codex")
+    p = locate(host, instance="codex")
+    repos = resolve_repos(p, [])
+    save_repos(p, repos)
+    add_remote(p, repos[0])
+    ensure_outbox(p, repos[0].dest)
+    seed(p, repos[0])
+
+    clone = ws / "proj"
+    git(clone, "checkout", "-q", "-b", "codex-branch")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "from codex")
+    sha = git(clone, "rev-parse", "HEAD")
+
+    git(host, "fetch", "-q", "pandora.codex")
+    assert git(host, "rev-parse", "refs/remotes/pandora.codex/codex-branch") == sha

@@ -102,3 +102,22 @@ def test_main_logs_transport_failure_and_exits_1(monkeypatch, tmp_path, capsys):
         ("git_push", "started", {"repo": "proj", "remote": "pandora"}),
         ("git_push", "failed", {"repo": "proj", "remote": "pandora", "error": "cannot run missing"}),
     ]
+
+
+def test_main_resolves_named_instance_for_primary_remote(monkeypatch, tmp_path, capsys):
+    from pandora import remote
+
+    here = Project(tmp_path, tmp_path, "k", tmp_path / "state")
+    inst = Project(tmp_path, tmp_path, "k-codex", tmp_path / "state-codex", instance="codex")
+    repo = Repo(tmp_path, "proj", "pandora.codex")
+    checked: list[Project] = []
+    monkeypatch.setattr(remote, "locate", lambda cwd: here)
+    monkeypatch.setattr(remote, "check_owner", checked.append)
+    monkeypatch.setattr(remote, "resolve_address", lambda addr, h: (inst, repo))
+    monkeypatch.setattr(remote, "transport", lambda proj: lambda proj_, svc, dst: ["tr"])
+    monkeypatch.setattr(remote, "serve", lambda stdin, stdout: "git-upload-pack")
+    monkeypatch.setattr(docker, "run_child", lambda argv: 0)
+    monkeypatch.setattr(activity, "write_event", lambda *a, **kw: None)
+
+    assert main(["pandora.codex", "pandora::k-codex"]) == 0
+    assert checked == [here, inst]

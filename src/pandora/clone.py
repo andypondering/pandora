@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pandora import HOST_GIT, Error, docker, images
 from pandora.project import (
-    REMOTE, Project, Repo, make_state_dir, project_key, state_home,
+    REMOTE, Project, Repo, make_state_dir, project_key, state_home, validate_instance,
 )
 
 SERVICES = ("git-upload-pack", "git-receive-pack")  # fetch, push
@@ -34,23 +34,32 @@ REPOS_FILE = "repos.json"  # in the state dir
 
 
 def primary(project: Project) -> Repo:
-    """The project's own repo: its main worktree, cloned at project.dest, remote `pandora`."""
-    return Repo(project.main_worktree, project.dest, REMOTE)
+    """The project's own repo: its main worktree, cloned at project.dest, primary remote."""
+    return Repo(project.main_worktree, project.dest, project.primary_remote)
 
 
 def save_repos(project: Project, repos: tuple[Repo, ...]) -> None:
     """Record the repos up clones: what the helper and the session accept."""
     data = [{"host": str(r.host), "dest": r.dest, "remote": r.remote} for r in repos]
+    payload: dict = {"repos": data}
+    if project.instance is not None:
+        payload = {"instance": project.instance, "repos": data}
     path = make_state_dir(project.state_dir) / REPOS_FILE
-    path.write_text(json.dumps({"repos": data}, indent=2) + "\n")
+    path.write_text(json.dumps(payload, indent=2) + "\n")
 
 
 def check_owner(project: Project) -> None:
-    """Refuse a project whose key's state dir another repo recorded (a key collision)."""
-    repos = _read_repos(project.state_dir)
-    if repos and repos[0].host != project.main_worktree:
+    """Refuse a project whose key's state dir another repo or instance recorded."""
+    found = _read_repos_file(project.state_dir)
+    if not found:
+        return
+    repos, recorded_inst = found
+    if repos and (
+        repos[0].host != project.main_worktree or recorded_inst != project.instance
+    ):
+        inst = f" ({recorded_inst})" if recorded_inst else ""
         raise Error(
-            f"project key {project.key} belongs to {repos[0].host}, not "
+            f"project key {project.key} belongs to {repos[0].host}{inst}, not "
             f"{project.main_worktree}: remove that project (`pandora down -v` there, or "
             f"delete {project.state_dir} if it is gone), or move this repo"
         )
@@ -67,20 +76,32 @@ def load_repos(project: Project) -> tuple[Repo, ...]:
 
 
 def _read_repos(state_dir: Path) -> tuple[Repo, ...] | None:
+    found = _read_repos_file(state_dir)
+    return found[0] if found else None
+
+
+def _read_repos_file(state_dir: Path) -> tuple[tuple[Repo, ...], str | None] | None:
     path = state_dir / REPOS_FILE
     try:
         data = json.loads(path.read_text())
-        return tuple(Repo(Path(r["host"]), r["dest"], r["remote"]) for r in data["repos"])
+        if not isinstance(data, dict):
+            raise TypeError("expected JSON object")
+        inst = data.get("instance")
+        if inst is not None:
+            validate_instance(inst)
+        repos = tuple(Repo(Path(r["host"]), r["dest"], r["remote"]) for r in data["repos"])
+        return repos, inst
     except FileNotFoundError:
         return None
-    except (ValueError, KeyError, TypeError) as e:
+    except (Error, ValueError, KeyError, TypeError) as e:
         raise Error(f"{path}: not a Pandora repo list ({e})") from e
 
 
 def moved_from(project: Project) -> Project | None:
-    """The project this repo was before it moved: the one its `pandora` remote reaches."""
+    """The project this repo was before it moved: the one its primary remote reaches."""
+    remote_name = project.primary_remote
     url = host_git(
-        project.main_worktree, "config", "--get", f"remote.{REMOTE}.url", check=False
+        project.main_worktree, "config", "--get", f"remote.{remote_name}.url", check=False
     )
     key = url.removeprefix(f"{REMOTE}::")
     if key == url or key == project.key:
@@ -88,10 +109,82 @@ def moved_from(project: Project) -> Project | None:
     old = _umbrella(key)
     if old is None:
         raise Error(
-            f"remote {REMOTE} of {project.main_worktree} is {url}, a project whose state "
+            f"remote {remote_name} of {project.main_worktree} is {url}, a project whose state "
             "is gone: give its old path, `pandora repair OLD`"
         )
     return old
+
+
+def moved_instances(main_worktree: Path) -> list[Project]:
+    """Old Projects whose primary remotes on main_worktree still point at a previous path."""
+    found: dict[str | None, Project] = {}
+    for remote_name, inst, key in _primary_remotes(main_worktree):
+        if key == project_key(main_worktree, inst):
+            continue
+        old = _umbrella(key)
+        if old is None:
+            raise Error(
+                f"remote {remote_name} of {main_worktree} is {REMOTE}::{key}, a project "
+                "whose state is gone: give its old path, `pandora repair OLD`"
+            )
+        found[old.instance] = old
+    return [found[k] for k in sorted(found, key=lambda n: (n is not None, n or ""))]
+
+
+def host_instances(main_worktree: Path) -> set[str | None]:
+    """Instance names whose primary remote on main_worktree points at this repo's key."""
+    return {
+        inst
+        for _, inst, key in _primary_remotes(main_worktree)
+        if key == project_key(main_worktree, inst)
+    }
+
+
+def _primary_remotes(main_worktree: Path) -> list[tuple[str, str | None, str]]:
+    out = host_git(
+        main_worktree, "config", "--get-regexp", r"^remote\.pandora(\.[^.]+)?\.url$",
+        check=False,
+    )  # fmt: skip
+    entries: list[tuple[str, str | None, str]] = []
+    for line in out.splitlines():
+        cfg_key, _, url = line.partition(" ")
+        if not cfg_key.startswith("remote.") or not cfg_key.endswith(".url"):
+            continue
+        rname = cfg_key.removeprefix("remote.").removesuffix(".url")
+        inst = None if rname == REMOTE else rname.removeprefix(f"{REMOTE}.")
+        if inst is not None:
+            try:
+                validate_instance(inst)
+            except Error:
+                continue
+        if not url.startswith(f"{REMOTE}::"):
+            continue
+        address = url.removeprefix(f"{REMOTE}::")
+        if "/" in address or not address:
+            continue
+        entries.append((rname, inst, address))
+    return entries
+
+
+def recorded_instances(main_worktree: Path) -> set[str | None]:
+    """Instance names recorded in state_home() whose primary host is main_worktree."""
+    home = state_home()
+    if not home.is_dir():
+        return set()
+    found: set[str | None] = set()
+    for entry in home.iterdir():
+        if not entry.is_dir():
+            continue
+        try:
+            res = _read_repos_file(entry)
+        except Error:
+            continue
+        if not res:
+            continue
+        repos, inst = res
+        if repos and repos[0].host == main_worktree and project_key(main_worktree, inst) == entry.name:
+            found.add(inst)
+    return found
 
 
 def check_placed(project: Project, repos: tuple[Repo, ...]) -> None:
@@ -121,12 +214,17 @@ def check_key(address: str, project: Project) -> None:
 
 def resolve_address(address: str, here: Project) -> tuple[Project, Repo]:
     """The project and repo a `pandora::<address>` reaches from the repo git runs the helper
-    in (here): `<key>` its own clone; `<key>/<dest>` a clone in another project that lists
-    this repo at dest."""
+    in (here): `<key>` its own clone (default or named instance); `<key>/<dest>` a clone in
+    another project that lists this repo at dest."""
     key, _, dest = address.partition("/")
     if not dest:
+        if address == here.key:
+            return here, load_repos(here)[0]
+        inst = _umbrella(address)
+        if inst is not None and inst.main_worktree == here.main_worktree:
+            return inst, load_repos(inst)[0]
         check_key(address, here)
-        return here, load_repos(here)[0]
+        raise Error(f"pandora::{address} is not this project's remote")
     found = _listed(key, dest, here.main_worktree)
     if found is None:
         raise Error(
@@ -150,15 +248,21 @@ def _listed(key: str, dest: str, host: Path) -> tuple[Project, Repo] | None:
 def _umbrella(key: str) -> Project | None:
     """The project with key, from its recorded repos; None unless they match the key."""
     try:
-        repos = _read_repos(state_home() / key)
+        found = _read_repos_file(state_home() / key)
     except Error:
         return None
+    if not found:
+        return None
+    repos, instance = found
     if not repos:
         return None
     main = repos[0].host
-    if project_key(main) != key:  # also refuses a key such as `..`, no project's
+    if project_key(main, instance) != key:  # also refuses a key such as `..`, no project's
         return None
-    return Project(main_worktree=main, here=main, key=key, state_dir=state_home() / key)
+    return Project(
+        main_worktree=main, here=main, key=key, state_dir=state_home() / key,
+        instance=instance,
+    )  # fmt: skip
 
 
 def address(project: Project, repo: Repo) -> str:
@@ -183,10 +287,10 @@ def remote_settings(project: Project, repo: Repo) -> list[tuple[str, str]]:
 
 def transport(project: Project) -> Callable[[Project, str, str], list[str]]:
     """The argv builder for this project's clone: the running agent, else a throwaway container."""
-    container = docker.owned_container(project.container, project.main_worktree)
+    container = docker.owned_container(project.container, project.main_worktree, project.instance)
     if container is not None and container["State"]["Running"]:
         return exec_argv
-    if docker.owned_volume(project.volume, project.main_worktree) is None:
+    if docker.owned_volume(project.volume, project.main_worktree, project.instance) is None:
         # WARN: `docker run -v` would create the missing volume: an empty, unowned clone.
         raise Error(
             f"no clone for {project.main_worktree}: volume {project.volume} is missing"

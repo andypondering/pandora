@@ -148,3 +148,31 @@ def test_run_argv_runs_the_uid_image(monkeypatch):
 def test_argv_refuses_other_programs(argv):
     with pytest.raises(Error, match="git-upload-pack"):
         argv(project(), "sh", "proj")
+
+
+def test_named_instance_repos_resolution_and_owner_check(tmp_path, monkeypatch):
+    from pandora.project import state_home
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    main = Path("/home/u/code/proj")
+    default = Project(main, main, project_key(main), state_home() / project_key(main))
+    codex_key = project_key(main, "codex")
+    codex = Project(
+        main, main, codex_key, state_home() / codex_key, instance="codex"
+    )
+    save_repos(codex, (Repo(main, "proj", "pandora.codex"),))
+    check_owner(codex)
+    # Wrong instance claiming the same state dir is refused
+    wrong = Project(main, main, codex_key, codex.state_dir, instance="other")
+    with pytest.raises(Error, match="belongs to /home/u/code/proj \\(codex\\)"):
+        check_owner(wrong)
+    # git-remote-pandora running in the host repo resolves its named instance key
+    assert resolve_address(codex_key, default) == (
+        codex,
+        Repo(main, "proj", "pandora.codex"),
+    )
+    # Another repo's named instance key is refused (.gitmodules protection)
+    other_main = Path("/home/u/code/other")
+    other = Project(other_main, other_main, project_key(other_main), tmp_path / "other")
+    with pytest.raises(Error, match="is not this project's remote"):
+        resolve_address(codex_key, other)

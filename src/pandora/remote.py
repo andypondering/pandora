@@ -31,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
         here = locate(Path.cwd())
         check_owner(here)
         project, repo = resolve_address(args[1], here)
+        if project.key != here.key:
+            check_owner(project)
         build = transport(project)  # before serving: a refusal then reaches git cleanly
         service = serve(sys.stdin.buffer, sys.stdout.buffer)
         if service is None:

@@ -18,10 +18,23 @@ from pandora.project import (
 Move = tuple[str, str]  # a clone's dir under /workspaces: from, to
 
 
-def project_at(main_worktree: Path) -> Project:
+def project_at(main_worktree: Path, instance: str | None = None) -> Project:
     """The project of a main worktree path that need not exist (any more, or yet)."""
-    key = project_key(main_worktree)
-    return Project(main_worktree, main_worktree, key, state_home() / key)
+    key = project_key(main_worktree, instance)
+    return Project(
+        main_worktree, main_worktree, key, state_home() / key, instance=instance
+    )
+
+
+def instances_of(main_worktree: Path) -> list[str | None]:
+    """Known instances (None for default, then sorted names) for main_worktree, from
+    Docker, state dirs, and host remotes; defaults to [None] when none exist yet."""
+    found = docker.project_instances(main_worktree) | clone.recorded_instances(main_worktree)
+    if main_worktree.is_dir():
+        found |= clone.host_instances(main_worktree)
+    if not found:
+        return [None]
+    return sorted(found, key=lambda n: (n is not None, n or ""))
 
 
 def move_repo(main_worktree: Path, dest: Path) -> None:
@@ -93,13 +106,15 @@ def relocate(
     containers.down(old, volumes=False, ask=lambda q: True, say=say)
     before = clone.load_repos(old)
     after = placed(before, resolved, new)
-    volumes = docker.project_volumes(old.main_worktree)
+    volumes = docker.project_volumes(old.main_worktree, old.instance)
     pairs = volume_pairs(volumes, old.key, new.key)
     moves = dest_moves(before, after)
     _tag_images(old, new)
     # as up: from the cache when tagged; built when old had none (git and agent's UID)
-    images.ensure_base(new, build=cfg.images_build is True)
-    image = images.build_project(new)
+    images.ensure_base(
+        new, build=cfg.images_build is True, dockerfile=cfg.images_dockerfile
+    )
+    image = images.build_project(new, dockerfile=cfg.images_dockerfile)
     made: list[str] = []
     try:
         for src, dst in pairs:
@@ -222,7 +237,7 @@ def copy_argv(image: str, src: str, dst: str) -> list[str]:
 def _create_volume(new: Project, dst: str) -> None:
     if docker.inspect_volume(dst) is not None:
         raise Error(f"volume {dst} exists: {new.main_worktree} has Pandora volumes")
-    docker.create_volume(dst, new.main_worktree)
+    docker.create_volume(dst, new.main_worktree, new.instance)
 
 
 def _image_pairs(old: Project, new: Project) -> list[tuple[str, str]]:
