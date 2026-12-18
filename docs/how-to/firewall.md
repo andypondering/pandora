@@ -39,29 +39,32 @@ config files' entries, each with the files that list it, then the denylist.
 ## See what the firewall blocked
 
 ```sh
-pandora logs firewall        # the whole log; pandora fw logs is the same
-pandora logs firewall -n 20  # its last 20 lines
-pandora logs firewall -f     # follow it
-pandora logs -f              # follow it and Pandora's activity log, merged
+pandora logs firewall           # the whole log; pandora fw logs is the same
+pandora logs firewall -n 20     # its last 20 lines
+pandora logs firewall -f        # follow it
+pandora logs -f                 # follow it and Pandora's activity log, merged
 ```
 
-Then, by the line:
+Every line starts with a UTC timestamp. By component:
 
-- `pandora dns: blocked example.com (A)`: the agent looked up a domain that isn't
-  allowlisted, and its tools report that the name couldn't be resolved. The line holds the
-  name and the record type asked for. Allowlist the domain if the agent needs it. Reverse
-  lookups (`dig -x`, tools naming a peer) show as `blocked 4.3.2.1.in-addr.arpa (PTR)`.
-- A rejected packet's destination address and port: the agent connected to an address
-  nothing allows. Map it back to a domain with `dig -x` or your tools' error output, then
-  allowlist the domain.
-- `pandora relay: ...`: the hostname relay refused a connection. The line ends with the
-  name the agent asked for, in braces: allowlist that domain if the agent needs it. Empty
-  braces or `{-}` mean the agent sent no name ([Turn the hostname check
-  off](#turn-the-hostname-check-off)).
-- `possible DNS-rebind attack detected: <name>`: an allowlisted domain answered with a
-  private address, and the firewall dropped the answer ([Reach an internal
+- `dns: blocked host=example.com qtype=A`: the agent looked up a domain that isn't
+  allowlisted, and its tools report that the name couldn't be resolved. Allowlist the
+  domain if the agent needs it. Reverse lookups (`dig -x`) show as
+  `dns: blocked host=4.3.2.1.in-addr.arpa qtype=PTR`. `dns: allowed host=...` records
+  allowlisted lookups.
+- `packet: blocked ...` / `packet: denied ...`: the agent connected to an address nothing
+  allows, or an address on `firewall.denylist`. Map the destination address back to a domain
+  with `dig -x` or your tools' error output, then allowlist the domain (or address/port).
+  `packet: allowed ...` records new non-relayed connections accepted by the ruleset.
+- `relay: blocked proto=tls host=example.com ...` / `relay: blocked proto=http host=... status=403 ...`:
+  the hostname relay refused a connection. Allowlist `host` if the agent needs it; `host=-`
+  means the agent sent no name ([Turn the hostname check
+  off](#turn-the-hostname-check-off)). `relay: allowed ...` records accepted TLS/HTTP
+  connections with host, status (HTTP), and byte count.
+- `dns: warn msg="possible DNS-rebind attack detected: <name>"`: an allowlisted domain
+  answered with a private address, and the firewall dropped the answer ([Reach an internal
   domain](#reach-an-internal-domain)).
-- `pandora-firewall: started`, `pandora-firewall: reloaded`: a start, a `pandora fw reload`.
+- `firewall: started`, `firewall: reloaded`: a start, a `pandora fw reload`.
 
 `pandora logs pandora` shows what the agent fetched and pushed
 ([cli.md](../reference/cli.md#the-activity-log)). How the firewall's log is kept:

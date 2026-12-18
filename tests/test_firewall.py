@@ -243,6 +243,19 @@ def output_rules(text: str) -> list[str]:
 
 
 REJECT = "reject with icmpx type admin-prohibited"
+DENIED_RULES = [
+    f"ip daddr @denied_v4 log group {firewall.LOG_GROUPS['denied']} {REJECT}",
+    f"ip6 daddr @denied_v6 log group {firewall.LOG_GROUPS['denied']} {REJECT}",
+]
+
+
+def allow_rules(match: str) -> list[str]:
+    return [
+        f"meta skuid != 0 {match} ct state new log group {firewall.LOG_GROUPS['allowed']}",
+        f"{match} accept",
+    ]
+
+
 DNS_AND_DENIED = [
     "ct state established,related accept",
     # upstream DNS for the firewall's dnsmasq (root) only: the agent resolves through it
@@ -251,15 +264,14 @@ DNS_AND_DENIED = [
     "meta skuid 0 ip6 daddr @dns_v6 udp dport 53 accept",
     "meta skuid 0 ip6 daddr @dns_v6 tcp dport 53 accept",
     # denied before the allowed sets: deny wins, also over dnsmasq's answers
-    f"ip daddr @denied_v4 {REJECT}",
-    f"ip6 daddr @denied_v6 {REJECT}",
+    *DENIED_RULES,
     # listed entries before the resolved sets: a listed address wins over the hostname check
-    "ip daddr @allowed_nets_v4 accept",
-    "ip6 daddr @allowed_nets_v6 accept",
-    "meta l4proto { tcp, udp } ip daddr . th dport @allowed_ports_v4 accept",
-    "meta l4proto { tcp, udp } ip6 daddr . th dport @allowed_ports_v6 accept",
+    *allow_rules("ip daddr @allowed_nets_v4"),
+    *allow_rules("ip6 daddr @allowed_nets_v6"),
+    *allow_rules("meta l4proto { tcp, udp } ip daddr . th dport @allowed_ports_v4"),
+    *allow_rules("meta l4proto { tcp, udp } ip6 daddr . th dport @allowed_ports_v6"),
 ]
-LOG_AND_REJECT = [f'log group {firewall.LOG_GROUP} prefix "pandora blocked: "', REJECT]
+LOG_AND_REJECT = [f"log group {firewall.LOG_GROUPS['blocked']}", REJECT]
 
 
 def test_ruleset_output_chain_order():
@@ -267,17 +279,17 @@ def test_ruleset_output_chain_order():
         "type filter hook output priority filter; policy drop;",
         'oif "lo" accept',
         *DNS_AND_DENIED,
-        "ip daddr @resolved_v4 accept",
-        "ip6 daddr @resolved_v6 accept",
+        *allow_rules("ip daddr @resolved_v4"),
+        *allow_rules("ip6 daddr @resolved_v6"),
         *LOG_AND_REJECT,
     ]
 
 
 HOST_PORTS = [
-    "meta l4proto { tcp, udp } ip daddr @host_v4 th dport @host_ports accept",
-    "meta l4proto { tcp, udp } ip6 daddr @host_v6 th dport @host_ports accept",
+    *allow_rules("meta l4proto { tcp, udp } ip daddr @host_v4 th dport @host_ports"),
+    *allow_rules("meta l4proto { tcp, udp } ip6 daddr @host_v6 th dport @host_ports"),
 ]
-HOST_ALL = ["ip daddr @host_v4 accept", "ip6 daddr @host_v6 accept"]
+HOST_ALL = [*allow_rules("ip daddr @host_v4"), *allow_rules("ip6 daddr @host_v6")]
 
 
 @pytest.mark.parametrize(
@@ -294,8 +306,8 @@ def test_ruleset_host_gateway_after_the_listed_entries(entries, rules):
         'oif "lo" accept',
         *DNS_AND_DENIED,
         *rules,
-        "ip daddr @resolved_v4 accept",
-        "ip6 daddr @resolved_v6 accept",
+        *allow_rules("ip daddr @resolved_v4"),
+        *allow_rules("ip6 daddr @resolved_v6"),
         *LOG_AND_REJECT,
     ]
 
@@ -329,8 +341,8 @@ def test_ruleset_hostname_check_output_chain_order():
         # QUIC: no name to check
         f"ip daddr @resolved_v4 udp dport 443 {REJECT}",
         f"ip6 daddr @resolved_v6 udp dport 443 {REJECT}",
-        "ip daddr @resolved_v4 accept",
-        "ip6 daddr @resolved_v6 accept",
+        *allow_rules("ip daddr @resolved_v4"),
+        *allow_rules("ip6 daddr @resolved_v6"),
         *LOG_AND_REJECT,
     ]
 
@@ -605,19 +617,24 @@ def test_relay_conf_listens_on_v6_loopback_only_when_the_netns_has_one():
         ) in conf
 
 
-def test_relay_conf_logs_only_what_it_refuses_or_fails():
-    assert "  option dontlog-normal\n" in firewall.relay_conf([])
-
-
-def test_relay_conf_logs_the_name_it_refuses():
+def test_relay_conf_logs_allowed_and_blocked_connections():
     conf = firewall.relay_conf(["github.com"])
+    assert "option dontlog-normal" not in conf
+    assert "option tcplog" not in conf and "option httplog" not in conf
     tls = conf.split("frontend tls\n", 1)[1].split("\nbackend", 1)[0]
-    # saved before any refusal, then at the end of tcplog's own format
-    name = "  tcp-request content set-var(sess.name) req.ssl_sni,lower\n"
-    assert tls.index(name) < tls.index("reject unless allowed")
-    assert ' %sq/%bq {%[var(sess.name)]}"\n' in tls and "option tcplog" not in tls
+    assert (
+        '  log-format "%[date,utime(%Y-%m-%d)] %[date,utime(%H:%M:%S)] relay: '
+        '%[var(sess.verdict)] proto=tls host=%[var(sess.name)] bytes=%B state=%ts"\n'
+    ) in tls
+    assert tls.index("set-var(sess.name) str(-)") < tls.index("reject unless allowed")
+    assert tls.index("set-var(sess.verdict) str(blocked)") < tls.index("set-var(sess.verdict) str(allowed)")
     http = conf.split("frontend http\n", 1)[1].split("\nbackend", 1)[0]
-    assert "  capture request header Host len 255\n" in http  # httplog shows it in {}
+    assert (
+        '  log-format "%[date,utime(%Y-%m-%d)] %[date,utime(%H:%M:%S)] relay: '
+        '%[var(txn.verdict)] proto=http host=%[var(txn.name)] status=%ST bytes=%B"\n'
+    ) in http
+    assert http.index("set-var(txn.name) str(-)") < http.index("deny deny_status 403")
+    assert http.index("set-var(txn.verdict) str(blocked)") < http.index("set-var(txn.verdict) str(allowed)")
 
 
 @pytest.mark.parametrize("domain", ["a/b.com", "a.com\n  acl x always_true", "#", ""])
@@ -758,7 +775,11 @@ def test_entrypoint_loads_the_copied_ruleset_then_logs_its_log_group():
     assert firewall.RULES in script
     assert firewall.DNSMASQ_CONF in script and firewall.UPSTREAM in script
     assert firewall.SERVERS in script
-    assert f"nflog:{firewall.LOG_GROUP}" in script
+    groups = ",".join(str(g) for g in firewall.LOG_GROUPS.values())
+    assert f"nflog:{groups}" in script
+    assert "packet-log" in script
+    tcpdump_line = next(ln for ln in script.splitlines() if ln.startswith("tcpdump "))
+    assert " -e " in f" {tcpdump_line} "
     assert "blocked.log" not in script  # the log is the container's output
     assert "haproxy" in (d / "Dockerfile").read_text()
     assert firewall.RELAY_CONF in script and firewall.RELAY_V6_VAR in script
@@ -788,23 +809,33 @@ def test_dns_log_names_each_blocked_lookup_once_with_its_type():
     )
     lines = out.splitlines()
     assert len(lines) == 2, out
-    assert re.fullmatch(_DNS_STAMP + r"pandora dns: blocked example\.com \(A\)", lines[0])
-    assert lines[1].endswith("pandora dns: blocked 4.3.2.1.in-addr.arpa (PTR)")
+    assert re.fullmatch(_DNS_STAMP + r"dns: blocked host=example\.com qtype=A", lines[0])
+    assert re.fullmatch(_DNS_STAMP + r"dns: blocked host=4\.3\.2\.1\.in-addr\.arpa qtype=PTR", lines[1])
 
 
-def test_dns_log_drops_allowed_lookups_and_keeps_dnsmasqs_other_lines():
+def test_dns_log_logs_allowed_lookups_and_warnings_and_drops_noise():
     out = dns_log(
         "dnsmasq[7]: started, version 2.91 cachesize 150\n"
+        "dnsmasq[7]: compile time options: IPv6 GNU-getopt\n"
+        "dnsmasq[7]: reading /etc/pandora/servers.conf\n"
+        "dnsmasq[7]: using nameserver 192.168.65.7#53\n"
         "dnsmasq[7]: query[A] github.com from 127.0.0.1\n"
         "dnsmasq[7]: forwarded github.com to 192.168.65.7\n"
         "dnsmasq[7]: nftset add inet#pandora#resolved_v4 github.com 140.82.121.4\n"
         "dnsmasq[7]: reply github.com is 140.82.121.4\n"
+        "dnsmasq[7]: query[A] github.com from 127.0.0.1\n"
         "dnsmasq[7]: cached github.com is 140.82.121.4\n"
+        "dnsmasq[7]: query[A] api.github.com from 127.0.0.1\n"
+        "dnsmasq[7]: cached api.github.com is 140.82.121.4\n"
         "dnsmasq[7]: possible DNS-rebind attack detected: x.nip.io\n"
     )
-    assert out == (
-        "dnsmasq[7]: started, version 2.91 cachesize 150\n"
-        "dnsmasq[7]: possible DNS-rebind attack detected: x.nip.io\n"
+    lines = out.splitlines()
+    assert len(lines) == 3, out
+    assert re.fullmatch(_DNS_STAMP + r"dns: allowed host=github\.com qtype=A", lines[0])
+    assert re.fullmatch(_DNS_STAMP + r"dns: allowed host=api\.github\.com qtype=A", lines[1])
+    assert re.fullmatch(
+        _DNS_STAMP + r'dns: warn msg="possible DNS-rebind attack detected: x\.nip\.io"',
+        lines[2],
     )
 
 
@@ -817,9 +848,86 @@ def test_dns_log_names_a_blocked_name_again_after_another():
         "dnsmasq[7]: query[A] a.example from 127.0.0.1\n"
         "dnsmasq[7]: config a.example is NXDOMAIN\n"
     )
-    assert [ln.split("blocked ")[1] for ln in out.splitlines()] == [
-        "a.example (A)", "b.example (A)", "a.example (A)",
-    ]  # fmt: skip
+    assert [ln.split("dns: blocked ")[1] for ln in out.splitlines()] == [
+        "host=a.example qtype=A",
+        "host=b.example qtype=A",
+        "host=a.example qtype=A",
+    ]
+
+
+def test_dns_log_separates_blocked_and_allowed_dedup_caches():
+    out = dns_log(
+        "dnsmasq[7]: query[A] a.example from 127.0.0.1\n"
+        "dnsmasq[7]: config a.example is NXDOMAIN\n"
+        "dnsmasq[7]: query[A] a.example from 127.0.0.1\n"
+        "dnsmasq[7]: forwarded a.example to 192.168.65.7\n"
+    )
+    assert [ln[20:] for ln in out.splitlines()] == [
+        "dns: blocked host=a.example qtype=A",
+        "dns: allowed host=a.example qtype=A",
+    ]
+
+
+def packet_log(text: str) -> str:
+    """The entrypoint's packet-log mode on tcpdump's `-e -q -tttt` text, run here."""
+    script = images.data_dir() / "images" / "firewall" / "pandora-firewall"
+    r = subprocess.run(["bash", str(script), "packet-log"], input=text,
+                       capture_output=True, text=True, check=True)  # fmt: skip
+    return r.stdout
+
+
+def test_packet_log_maps_resource_id_to_verdict_and_passes_other_lines():
+    out = packet_log(
+        "tcpdump: verbose output suppressed, use -v[v]... for full protocol decode\n"
+        "listening on nflog:1,2,3, link-type NFLOG (Linux netfilter log messages), snapshot length 262144 bytes\n"
+        "2026-12-18 13:55:30.719798 version 0, resource ID 1, IPv4, length 60: IP 172.17.0.44.54528 > 1.1.1.1.443: tcp 0\n"
+        "2026-12-18 13:55:12.096347 version 0, resource ID 2, IPv6, length 80: IP6 fd00::2.47140 > 2001:db8::1.443: tcp 0\n"
+        "2026-12-18 13:55:01.728343 version 0, resource ID 3, IPv4, length 60: IP 172.17.0.44.35170 > 1.0.0.1.443: tcp 0\n"
+    )
+    lines = out.splitlines()
+    assert lines == [
+        "tcpdump: verbose output suppressed, use -v[v]... for full protocol decode",
+        "listening on nflog:1,2,3, link-type NFLOG (Linux netfilter log messages), snapshot length 262144 bytes",
+        "2026-12-18 13:55:30.719798 packet: blocked IP 172.17.0.44.54528 > 1.1.1.1.443: tcp 0",
+        "2026-12-18 13:55:12.096347 packet: denied IP6 fd00::2.47140 > 2001:db8::1.443: tcp 0",
+        "2026-12-18 13:55:01.728343 packet: allowed IP 172.17.0.44.35170 > 1.0.0.1.443: tcp 0",
+    ]
+    assert activity.parse_record("firewall", lines[2]) == {
+        "timestamp": "2026-12-18 13:55:30.719798",
+        "source": "firewall",
+        "component": "packet",
+        "event": "blocked",
+        "verdict": "blocked",
+        "src": "172.17.0.44",
+        "dst": "1.1.1.1",
+        "port": 443,
+        "target": "1.1.1.1:443",
+        "proto": "tcp",
+    }
+    assert activity.parse_record("firewall", lines[3]) == {
+        "timestamp": "2026-12-18 13:55:12.096347",
+        "source": "firewall",
+        "component": "packet",
+        "event": "denied",
+        "verdict": "denied",
+        "src": "fd00::2",
+        "dst": "2001:db8::1",
+        "port": 443,
+        "target": "[2001:db8::1]:443",
+        "proto": "tcp",
+    }
+    assert activity.parse_record("firewall", lines[4]) == {
+        "timestamp": "2026-12-18 13:55:01.728343",
+        "source": "firewall",
+        "component": "packet",
+        "event": "allowed",
+        "verdict": "allowed",
+        "src": "172.17.0.44",
+        "dst": "1.0.0.1",
+        "port": 443,
+        "target": "1.0.0.1:443",
+        "proto": "tcp",
+    }
 
 
 class FakeDocker:

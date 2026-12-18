@@ -41,16 +41,17 @@ The firewall drops all outbound, inbound and forwarded traffic by default:
 - **DNS (port 53)** is accepted only from the firewall's own resolver to the upstream
   nameservers. Because the agent never runs as root, it can only query the firewall's
   resolver.
-- **Denylist entries** are rejected before any allowlist rule, so a denied address stays
-  rejected even inside an allowed range or in an allowed domain's DNS answer.
+- **Denylist entries** are logged (`packet: denied`) and rejected before any allowlist rule,
+  so a denied address stays rejected even inside an allowed range or in an allowed domain's
+  DNS answer.
 - **Allowlist addresses, ranges and `host-gateway`** are accepted on every port, or on the
-  listed ports only.
+  listed ports only, with new connections logged (`packet: allowed`).
 - **Resolved addresses** from the firewall's resolver are accepted. With the hostname check
   enabled (the default), TCP on ports 80 and 443 to resolved addresses goes through the
-  hostname relay, and UDP port 443 (QUIC) to resolved addresses is rejected so clients fall
-  back to TCP.
-- **Everything else** is logged and rejected immediately (`admin-prohibited`), so tools
-  fail fast instead of timing out.
+  hostname relay (which logs `relay: allowed` and `relay: blocked`), and UDP port 443
+  (QUIC) to resolved addresses is rejected so clients fall back to TCP.
+- **Everything else** is logged (`packet: blocked`) and rejected immediately
+  (`admin-prohibited`), so tools fail fast instead of timing out.
 
 ### The allowlist
 
@@ -104,14 +105,15 @@ Pandora never resolves the allowlist on the host. The firewall's resolver is the
 only nameserver:
 
 - a name under an allowlisted domain goes to the upstream nameservers Docker gave the
-  firewall; the resolver adds each answered address to the allowed set before answering.
-  Whatever address a CDN hands out is the one allowed, so rotation breaks nothing;
+  firewall; the resolver adds each answered address to the allowed set before answering and
+  logs a `dns: allowed` line. Whatever address a CDN hands out is the one allowed, so
+  rotation breaks nothing;
 - an answer holding a private, loopback, link-local or CG-NAT address is dropped whole: the
-  agent gets no address, none is allowed, and the log records a DNS-rebind warning. Domains
-  in [`firewall.private_dns`](../reference/config.md#firewallprivate_dns) are exempt: their
-  DNS opens any private address it answers with;
-- any other name gets NXDOMAIN locally, the log records a `pandora dns: blocked` line, and
-  no DNS query leaves the firewall.
+  agent gets no address, none is allowed, and the log records a DNS-rebind warning
+  (`dns: warn`). Domains in [`firewall.private_dns`](../reference/config.md#firewallprivate_dns)
+  are exempt: their DNS opens any private address it answers with;
+- any other name gets NXDOMAIN locally, the log records a `dns: blocked` line, and no DNS
+  query leaves the firewall.
 
 Added addresses stay for the firewall's lifetime.
 
@@ -178,10 +180,12 @@ looks the name up again, because the resolved sets start empty.
 
 ### The firewall's log
 
-The firewall records rejected packets, blocked DNS lookups, connections the relay refused,
-and each start and reload. Repeated blocked lookups for the same name within 2 seconds are
-collapsed into one line (a single lookup asks for several record types in a row). The log
-rotates according to `log.max_size` and `log.max_file`
+The firewall records UTC-timestamped lines for allowed and blocked DNS lookups (`dns:`),
+allowed and refused relay connections (`relay:`), allowed new non-relayed connections plus
+denied and blocked packets (`packet:`), and each start and reload (`firewall:`). Repeated
+DNS lookups with the same verdict and name within 2 seconds are collapsed into one line (a
+single lookup asks for several record types in a row). The log rotates according to
+`log.max_size` and `log.max_file`
 ([config.md](../reference/config.md#logdir-logmax_size-logmax_file)). Before Pandora
 removes the firewall (`pandora down` or `pandora up --recreate`), it saves the container's
 log to `firewall.log` beside the activity log so `pandora logs firewall` still shows it
@@ -190,7 +194,7 @@ the log: [how-to/firewall.md](../how-to/firewall.md#see-what-the-firewall-blocke
 
 ### Failing closed
 
-If the resolver, relay or blocked-packet log reader exits, or a reload fails after
+If the resolver, relay or packet log reader exits, or a reload fails after
 validation, the firewall container stops and the agent's network namespace keeps only
 loopback: no network, rather than an unfiltered one. A restarted firewall does not
 reconnect a running agent; `pandora start`, `pandora up` or running an agent restarts the

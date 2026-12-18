@@ -154,14 +154,18 @@ def test_blocked_lookups_are_logged_with_the_name(fw):
     lookup(fw.container, "github.com")
     lookup(fw.container, "example.com")  # not allowlisted
     lookup(fw.container, "docs.github.com")  # carved out of github.com
-    want = ["pandora dns: blocked example.com", "pandora dns: blocked docs.github.com"]
+    want = [
+        "dns: allowed host=github.com",
+        "dns: blocked host=example.com",
+        "dns: blocked host=docs.github.com",
+    ]
     for _ in range(50):  # dnsmasq's stderr reaches docker logs a moment later
         log = docker.output(fw.firewall)
         if all(w in log for w in want):
             break
         time.sleep(0.1)
-    assert all(log.count(w + " (") == 1 for w in want), log  # a lookup's queries: one line
-    assert "blocked github.com" not in log and "query[" not in log, log
+    assert all(log.count(w) == 1 for w in want), log  # a lookup's queries: one line
+    assert "blocked host=github.com" not in log and "query[" not in log, log
 
 
 def test_agent_resolves_only_through_the_firewall(fw):
@@ -191,17 +195,29 @@ def test_the_agents_answers_are_allowed(fw):
 
 def test_allowlisted_range_reachable(fw_ranges):
     assert reaches(fw_ranges.container, "1.0.0.1", 443)
+    for _ in range(50):
+        log = docker.output(fw_ranges.firewall)
+        if "packet: allowed " in log and "> 1.0.0.1.443: tcp" in log:
+            break
+        time.sleep(0.1)
+    assert "packet: allowed " in log and "> 1.0.0.1.443: tcp" in log
 
 
 def test_denied_address_blocked_though_an_allowed_domain_resolves_to_it(fw_ranges):
     assert "1.1.1.1" in lookup(fw_ranges.container, "one.one.one.one").stdout.split()
     assert not reaches(fw_ranges.container, "1.1.1.1", 443)
+    for _ in range(50):
+        log = docker.output(fw_ranges.firewall)
+        if "packet: denied " in log and "> 1.1.1.1.443: tcp" in log:
+            break
+        time.sleep(0.1)
+    assert "packet: denied " in log and "> 1.1.1.1.443: tcp" in log
 
 
 def test_private_answer_of_an_allowed_domain_is_dropped(fw_nip):
     assert not lookup(fw_nip.container, PRIVATE_NAME).stdout.strip()
     assert PRIVATE_IP not in resolved_v4(fw_nip)
-    line = f"possible DNS-rebind attack detected: {PRIVATE_NAME}"
+    line = f'dns: warn msg="possible DNS-rebind attack detected: {PRIVATE_NAME}"'
     for _ in range(50):  # dnsmasq's stderr reaches docker logs a moment later
         if line in docker.output(fw_nip.firewall):
             break
@@ -299,10 +315,10 @@ def test_blocked_packets_are_logged(fw):
     reaches(fw.container, OTHER_IP, 443)
     for _ in range(50):  # the log reader writes a moment after the reject
         log = docker.output(fw.firewall)
-        if ".443: Flags [S]" in log:
+        if "packet: blocked " in log and f"> {OTHER_IP}.443: tcp" in log:
             break
         time.sleep(0.1)
-    assert ".443: Flags [S]" in log
+    assert "packet: blocked " in log and f"> {OTHER_IP}.443: tcp" in log
 
 
 def test_agent_cannot_change_the_rules(fw):
@@ -395,6 +411,14 @@ def https_as(container: str, name: str, ip: str) -> subprocess.CompletedProcess:
 )  # fmt: skip
 def test_relay_passes_allowlisted_names(fw_relay, url, want):
     assert curl(fw_relay.container, url).stdout == want
+    for _ in range(50):
+        log = docker.output(fw_relay.firewall)
+        if "relay: allowed " in log:
+            break
+        time.sleep(0.1)
+    assert "relay: allowed " in log
+    # HAProxy's uid-0 upstream socket is not double-logged by packet: allowed
+    assert not any("packet: allowed " in ln and ".443:" in ln for ln in log.splitlines())
 
 
 @pytest.mark.parametrize("name", [PAGES_SITE, "github.com.example.org"])
@@ -435,10 +459,13 @@ def test_relay_refusals_are_logged_with_the_name(fw_relay):
     ip = address(fw_relay.container, "github.com")
     https_as(fw_relay.container, PAGES_SITE, ip)
     curl(fw_relay.container, "-H", "Host: example.github.io", f"http://{ip}/")
-    want = [f"{{{PAGES_SITE}}}", "{example.github.io}"]
+    want = [
+        f"relay: blocked proto=tls host={PAGES_SITE}",
+        "relay: blocked proto=http host=example.github.io status=403",
+    ]
     for _ in range(50):  # HAProxy logs when the connection ends
         log = docker.output(fw_relay.firewall)
-        lines = [ln for ln in log.splitlines() if ln.startswith("pandora relay: ")]
+        lines = [ln for ln in log.splitlines() if " relay: " in ln]
         if all(any(w in ln for ln in lines) for w in want):
             break
         time.sleep(0.1)
@@ -511,7 +538,7 @@ def test_reload_applies_a_new_allowlist_and_keeps_both_containers(fw, fw_image):
     assert not lookup(fw.container, "docs.github.com").stdout.strip()
     assert not reaches(fw.container, OTHER_IP, 443)
     assert (started_at(fw.container), started_at(fw.firewall)) == before
-    assert "pandora-firewall: reloaded" in docker.output(fw.firewall)
+    assert "firewall: reloaded" in docker.output(fw.firewall)
     assert firewall.applied(fw.firewall) == {
         "config_hash": "test",
         "check_hostnames": False,

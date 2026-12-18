@@ -20,7 +20,9 @@ from pandora.agents import Agent, parse_allowlist
 from pandora.project import Project, make_state_dir
 
 TABLE = "pandora"
-LOG_GROUP = 1  # nflog group the firewall's blocked-packet reader listens on
+# nflog groups the firewall's packet logger listens on; tcpdump ignores NFLOG prefix
+# TLVs, so the verdict is encoded in the group id and read from tcpdump -e's resource ID
+LOG_GROUPS = {"blocked": 1, "denied": 2, "allowed": 3}
 # in the firewall container; its entrypoint loads it at every start (a stopped netns
 # loses its rules)
 RULES = "/etc/pandora/firewall.nft"
@@ -179,7 +181,7 @@ def dnsmasq_conf(
         # before they reach the sets, so a domain's DNS can't open the LAN or the host
         "stop-dns-rebind",
         # any other name: NXDOMAIN, which log-queries logs (no server would give REFUSED,
-        # never logged); the entrypoint's dns-log keeps only those of the per-query lines
+        # never logged); dns-log formats blocked and allowed lookups
         # not log-queries=only_failed: Debian 13's dnsmasq (2.91) predates it
         "local=/#/",
         "log-queries",
@@ -241,7 +243,6 @@ def relay_conf(domains: Iterable[str]) -> str:
         "global": ["log stdout format raw local0 info"],
         "defaults": [
             "log global",
-            "option dontlog-normal",  # the log: refused and failed connections only
             "timeout connect 10s",
             "timeout client 1h",  # idle limits: long streams (model APIs, git) stay up
             "timeout server 1h",
@@ -250,29 +251,37 @@ def relay_conf(domains: Iterable[str]) -> str:
         "resolvers dnsmasq": [f"nameserver dnsmasq {RESOLVER}:53", "hold valid 10s"],
         "frontend tls": [
             "mode tcp",
-            # tcplog's format, then the server name: the blocked log names what it refused
-            f'log-format "{_TCPLOG} {{%[var(sess.name)]}}"',
+            # utime parts split without spaces so HAProxy's log-format parser keeps them whole
+            'log-format "%[date,utime(%Y-%m-%d)] %[date,utime(%H:%M:%S)] relay: '
+            '%[var(sess.verdict)] proto=tls host=%[var(sess.name)] bytes=%B state=%ts"',
             *binds(RELAY_TLS_PORT),
+            "tcp-request connection set-var(sess.verdict) str(blocked)",
+            "tcp-request connection set-var(sess.name) str(-)",
             "tcp-request inspect-delay 5s",
             *acls(sni),
             "tcp-request content reject unless { req.ssl_hello_type 1 }",
-            f"tcp-request content set-var(sess.name) {sni}",
+            f"tcp-request content set-var(sess.name) {sni} if {{ req.ssl_sni -m found }}",
             "tcp-request content reject unless allowed",  # also: no server name
             f"tcp-request content do-resolve(txn.dst,dnsmasq,ipv4) {sni}",
             "tcp-request content reject unless { var(txn.dst) -m found }",
+            "tcp-request content set-var(sess.verdict) str(allowed)",
             "tcp-request content set-dst var(txn.dst)",
             "default_backend tls",
         ],
         "backend tls": ["mode tcp", "server out 0.0.0.0:443"],  # 0.0.0.0: set-dst's
         "frontend http": [
             "mode http",
-            "option httplog",
-            "capture request header Host len 255",  # httplog shows it, in {}
+            'log-format "%[date,utime(%Y-%m-%d)] %[date,utime(%H:%M:%S)] relay: '
+            '%[var(txn.verdict)] proto=http host=%[var(txn.name)] status=%ST bytes=%B"',
             *binds(RELAY_HTTP_PORT),
+            "http-request set-var(txn.verdict) str(blocked)",
+            "http-request set-var(txn.name) str(-)",
+            f"http-request set-var(txn.name) {host} if {{ hdr(host),host_only,length gt 0 }}",
             *acls(host),
             "http-request deny deny_status 403 unless allowed",
             f"http-request do-resolve(txn.dst,dnsmasq,ipv4) {host}",
             "http-request deny deny_status 502 unless { var(txn.dst) -m found }",
+            "http-request set-var(txn.verdict) str(allowed)",
             "http-request set-dst var(txn.dst)",
             "default_backend http",
         ],
@@ -288,10 +297,6 @@ def relay_conf(domains: Iterable[str]) -> str:
         lines.append(name)
         lines += [b if b.startswith(".") else f"  {b}" for b in body]
     return "".join(f"{line}\n" for line in lines)
-
-
-# HAProxy's `option tcplog` format (its docs), to extend
-_TCPLOG = "%ci:%cp [%t] %ft %b/%s %Tw/%Tc/%Tt %B %ts %ac/%fc/%bc/%sc/%rc %sq/%bq"
 
 
 def check_resolver(resolv_conf: str) -> None:
@@ -364,15 +369,21 @@ def ruleset(
             for proto in ("udp", "tcp")
         ),
         # denied before the allowed sets: deny wins, also over dnsmasq's answers
-        f"ip daddr @denied_v4 {REJECT}",
-        f"ip6 daddr @denied_v6 {REJECT}",
+        f"ip daddr @denied_v4 log group {LOG_GROUPS['denied']} {REJECT}",
+        f"ip6 daddr @denied_v6 log group {LOG_GROUPS['denied']} {REJECT}",
         # listed entries before the resolved sets: a listed address wins over the hostname check
-        "ip daddr @allowed_nets_v4 accept",
-        "ip6 daddr @allowed_nets_v6 accept",
+        *_allow("ip daddr @allowed_nets_v4"),
+        *_allow("ip6 daddr @allowed_nets_v6"),
         # th: the transport header's port, for either protocol
-        "meta l4proto { tcp, udp } ip daddr . th dport @allowed_ports_v4 accept",
-        "meta l4proto { tcp, udp } ip6 daddr . th dport @allowed_ports_v6 accept",
-        *_host_rules(host_all, bool(host_ports), "meta l4proto { tcp, udp }", "accept"),
+        *_allow("meta l4proto { tcp, udp } ip daddr . th dport @allowed_ports_v4"),
+        *_allow("meta l4proto { tcp, udp } ip6 daddr . th dport @allowed_ports_v6"),
+        *(
+            rule
+            for match in _host_matches(
+                host_all, bool(host_ports), "meta l4proto { tcp, udp }"
+            )
+            for rule in _allow(match)
+        ),
         *(
             [  # QUIC: its server name can't be checked; clients fall back to TCP
                 f"ip daddr @resolved_v4 udp dport 443 {REJECT}",
@@ -381,9 +392,9 @@ def ruleset(
             if check_hostnames
             else []
         ),
-        "ip daddr @resolved_v4 accept",  # dnsmasq adds single addresses: no interval flag
-        "ip6 daddr @resolved_v6 accept",
-        f'log group {LOG_GROUP} prefix "pandora blocked: "',
+        *_allow("ip daddr @resolved_v4"),  # dnsmasq adds single addresses: no interval flag
+        *_allow("ip6 daddr @resolved_v6"),
+        f"log group {LOG_GROUPS['blocked']}",
         REJECT,
     ]
     input_ = [_base("input"), 'iif "lo" accept', replies]
@@ -424,18 +435,25 @@ def ruleset(
     )
 
 
-def _host_rules(every_port: bool, ports: bool, l4: str, verdict: str) -> list[str]:
-    """The host's rules: every port, or the ports in host_ports."""
-    rules = []
+def _allow(match: str) -> list[str]:
+    """Log new non-root connections matching `match`, then accept all matching traffic.
+    meta skuid != 0 avoids double-logging HAProxy's own upstream sockets alongside relay."""
+    return [
+        f"meta skuid != 0 {match} ct state new log group {LOG_GROUPS['allowed']}",
+        f"{match} accept",
+    ]
+
+
+def _host_matches(every_port: bool, ports: bool, l4: str) -> list[str]:
+    """The host's rule matches: every port, or the ports in host_ports."""
+    matches = []
     for family, version in (("ip", "v4"), ("ip6", "v6")):
         if every_port:
-            rules.append(f"{family} daddr @host_{version} {verdict}")
+            matches.append(f"{family} daddr @host_{version}")
     for family, version in (("ip", "v4"), ("ip6", "v6")):
         if ports:
-            rules.append(
-                f"{l4} {family} daddr @host_{version} th dport @host_ports {verdict}"
-            )
-    return rules
+            matches.append(f"{l4} {family} daddr @host_{version} th dport @host_ports")
+    return matches
 
 
 def _nat_output(host_all: bool = False, host_ports: bool = False) -> list[str]:
@@ -453,7 +471,9 @@ def _nat_output(host_all: bool = False, host_ports: bool = False) -> list[str]:
         rules.append(
             f"meta l4proto tcp {family} daddr . th dport @allowed_ports_{version} return"
         )
-    rules += _host_rules(host_all, host_ports, "meta l4proto tcp", "return")
+    rules += [
+        f"{m} return" for m in _host_matches(host_all, host_ports, "meta l4proto tcp")
+    ]
     for family, version in (("ip", "v4"), ("ip6", "v6")):
         rules += [
             f"{family} daddr @resolved_{version} tcp dport 443 redirect to :{RELAY_TLS_PORT}",

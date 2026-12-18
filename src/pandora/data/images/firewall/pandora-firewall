@@ -1,12 +1,13 @@
 #!/bin/bash
 # pandora-firewall: the firewall container's entrypoint, run at every container start; its
-# `reload` and `dns-log` subcommands are below.
+# `reload`, `dns-log` and `packet-log` subcommands are below.
 # WARN: a stopped container's netns loses its rules, so every start, a plain `docker start`
 # too, loads them again; the loaded table tells Pandora the firewall is ready, so it comes
 # after dnsmasq (the agent's resolver) and the relay (HAProxy, the hostname check) listen.
 # If dnsmasq, the relay or the log reader dies, the container stops: the agent loses its
 # network.
 set -euo pipefail
+export TZ=UTC
 # firewall.py's RULES, DNSMASQ_CONF, UPSTREAM, SERVERS, RELAY_CONF; Pandora copies the
 # ruleset and configs in before the first start
 rules=/etc/pandora/firewall.nft conf=/etc/pandora/dnsmasq.conf
@@ -39,24 +40,56 @@ if [ "${1:-}" = reload ]; then
   fail "reload: no result in time"
 fi
 
-# `pandora-firewall dns-log`: dnsmasq's log (log-queries) on stdin, out on stdout less its
-# per-query lines, but for a line per blocked name: a name with no server= line gets
-# local=/#/'s NXDOMAIN (a carved one its local='s); the lookup's queries (A, AAAA) come in a
-# row: the same name within 2s of its line is dropped
+# `pandora-firewall dns-log`: dnsmasq's log (log-queries) on stdin, emitting UTC `dns:`
+# lines for blocked lookups (NXDOMAIN) and allowed lookups (forwarded/cached), collapsed per
+# verdict+name within 2s, plus warnings; startup chatter and per-answer noise are dropped.
 if [ "${1:-}" = dns-log ]; then
   p='^dnsmasq[^:]*: '
-  type='' qname='' last='' last_at=0
+  type='' qname='' b_last='' b_at=0 a_last='' a_at=0
   while IFS= read -r line; do
     if [[ $line =~ ${p}query\[([^]]*)\]\ ([^ ]*)\ from ]]; then
       type=${BASH_REMATCH[1]} qname=${BASH_REMATCH[2]}
     elif [[ $line =~ ${p}config\ ([^ ]*)\ is\ NXDOMAIN$ ]]; then
       name=${BASH_REMATCH[1]}
       [ "$name" = "$qname" ] || type=''
-      if [ "$name" != "$last" ] || ((EPOCHSECONDS - last_at >= 2)); then
-        printf '%(%F %T)T pandora dns: blocked %s%s\n' -1 "$name" "${type:+ ($type)}"
-        last=$name last_at=$EPOCHSECONDS
+      if [ "$name" != "$b_last" ] || ((EPOCHSECONDS - b_at >= 2)); then
+        printf '%(%F %T)T dns: blocked host=%s%s\n' -1 "$name" "${type:+ qtype=$type}"
+        b_last=$name b_at=$EPOCHSECONDS
       fi
-    elif ! [[ $line =~ ${p}(forwarded|reply|cached|cached-stale|nftset\ add|validation|config)\  ]]; then
+    elif [[ $line =~ ${p}(forwarded|cached)\ ([^ ]*)\ (to|is)\  ]]; then
+      name=${BASH_REMATCH[2]}
+      [ "$name" = "$qname" ] || type=''
+      if [ "$name" != "$a_last" ] || ((EPOCHSECONDS - a_at >= 2)); then
+        printf '%(%F %T)T dns: allowed host=%s%s\n' -1 "$name" "${type:+ qtype=$type}"
+        a_last=$name a_at=$EPOCHSECONDS
+      fi
+    elif ! [[ $line =~ ${p}(reply|cached-stale|nftset\ add|validation|config|started,|compile\ time\ options:|reading\ |using\ nameserver\ |using\ only\ locally-known\ addresses|cleared\ cache|read\ ) ]]; then
+      msg=$line
+      if [[ $msg =~ ${p}(.*)$ ]]; then
+        msg=${BASH_REMATCH[1]}
+      fi
+      msg=${msg//\\/\\\\}
+      msg=${msg//\"/\\\"}
+      printf '%(%F %T)T dns: warn msg="%s"\n' -1 "$msg"
+    fi
+  done
+  exit 0
+fi
+
+# `pandora-firewall packet-log`: tcpdump's `-e -q -tttt` output on stdin (`nflog:1,2,3`).
+# tcpdump ignores NFLOG prefix TLVs, so the verdict comes from the nflog group id
+# (resource ID: 1=blocked, 2=denied, 3=allowed).
+if [ "${1:-}" = packet-log ]; then
+  while IFS= read -r line; do
+    if [[ $line =~ ^([0-9-]+\ [0-9:]+(\.[0-9]+)?)\ version\ [0-9]+,\ resource\ ID\ ([0-9]+),\ [^,]+,\ length\ [0-9]+:\ (.*)$ ]]; then
+      case ${BASH_REMATCH[3]} in
+      1) verdict=blocked ;;
+      2) verdict=denied ;;
+      3) verdict=allowed ;;
+      *) verdict=other ;;
+      esac
+      printf '%s packet: %s %s\n' "${BASH_REMATCH[1]}" "$verdict" "${BASH_REMATCH[4]}"
+    else
       printf '%s\n' "$line"
     fi
   done
@@ -149,10 +182,10 @@ start_dnsmasq() {
   await dnsmasq "$dnsmasq_pid" udp 53 07
 }
 
-# HAProxy (its refusals go to the log); given the running one's PID, the new one takes over
-# its ports and lets it finish its open connections (-sf)
+# HAProxy (its log-format writes UTC `relay:` lines directly); given the running one's PID,
+# the new one takes over its ports and lets it finish its open connections (-sf)
 start_relay() { # [OLD_PID]
-  haproxy -f "$relay" ${1:+-sf "$1"} > >(sed -u 's/^/pandora relay: /') &
+  haproxy -f "$relay" ${1:+-sf "$1"} &
   relay_pid=$!
   await haproxy "$relay_pid" tcp 15443 0A # TLS
   await haproxy "$relay_pid" tcp 15080 0A # HTTP
@@ -178,7 +211,7 @@ reload() {
   ruleset "$rules" replace | nft -f - || fail "loading $rules failed"
   start_dnsmasq
   start_relay "$relay_pid"
-  echo "pandora-firewall: reloaded $(date '+%F %T')"
+  echo "$(date -u '+%F %T') firewall: reloaded"
   report ok
 }
 
@@ -203,7 +236,7 @@ want_reload=''
 trap 'want_reload=1' HUP # before the PID file: an untrapped HUP would end the entrypoint
 echo $$ >"$pidfile"
 
-echo "pandora-firewall: started $(date '+%F %T')"
+echo "$(date -u '+%F %T') firewall: started"
 start_dnsmasq
 # HAProxy binds ::1 only where the netns has it (Docker turns IPv6 off unless the network has it)
 if grep -q '^00000000000000000000000000000001 ' /proc/net/if_inet6 2>/dev/null; then
@@ -215,11 +248,12 @@ need_host "$rules"
 # step. Pandora checks the ruleset before and after loading; the docker tests cover behaviour.
 ruleset "$rules" | nft -f - || fail "loading $rules failed"
 
-# Rejected packets (nflog group 1: firewall.py's LOG_GROUP) go to the container's output:
-# Docker's log driver keeps and rotates it, and Pandora saves it to the host before it
-# removes the firewall.
-# -Z root: Debian's tcpdump drops to its own user by default, which needs SETUID/SETGID
-tcpdump -Z root -i nflog:1 -n -l -tttt &
+# Logged packets (nflog groups 1=blocked, 2=denied, 3=allowed: firewall.py's LOG_GROUPS)
+# go to the container's output: Docker's log driver keeps and rotates it, and Pandora
+# saves it to the host before it removes the firewall.
+# -Z root: Debian's tcpdump drops to its own user by default, which needs SETUID/SETGID.
+# -e: tcpdump ignores NFLOG prefix TLVs, so packet-log maps -e's resource ID to the verdict.
+tcpdump -Z root -i nflog:1,2,3 -n -l -q -e -tttt > >(pandora-firewall packet-log) &
 log_pid=$!
 while :; do
   if [ -n "$want_reload" ]; then # also a HUP that came during a reload
@@ -232,7 +266,7 @@ while :; do
   # a relay a reload replaced may end later: only the current processes count
   case ${done_pid:-} in
   "$dnsmasq_pid" | "$relay_pid" | "$log_pid")
-    fail "dnsmasq, the relay or the blocked-packet log reader exited"
+    fail "dnsmasq, the relay or the packet log reader exited"
     ;;
   esac
 done

@@ -385,14 +385,14 @@ def test_the_firewalls_log_has_a_blocked_syn_and_outlives_the_firewall(project):
        check=False)  # fmt: skip
     for _ in range(50):  # the log reader writes a moment after the reject
         log = docker.output(p.firewall)
-        if ".443: Flags [S]" in log:
+        if "packet: blocked " in log and "> 1.1.1.1.443: tcp" in log:
             break
         time.sleep(0.1)
-    assert ".443: Flags [S]" in log
-    assert log.startswith("pandora-firewall: started")
+    assert "packet: blocked " in log and "> 1.1.1.1.443: tcp" in log
+    assert "firewall: started" in log.splitlines()[0]
     down(p)
     saved = passthrough.firewall_lines(p, activity.log_dir(p), exists=False)
-    assert any(".443: Flags [S]" in ln for ln in saved)
+    assert any("packet: blocked " in ln and "> 1.1.1.1.443: tcp" in ln for ln in saved)
 
 
 # post_start: after each start Pandora makes, in the clone, as agent
