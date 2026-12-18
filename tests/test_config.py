@@ -888,13 +888,8 @@ def test_project_template_names_the_default_files():
     )
 
 
-def load_project(tmp_path: Path, text: str) -> Config:
-    """Load `text` as a config file, relative paths from MAIN."""
-    return load_file(write(tmp_path, text), ENV, MAIN)
-
-
 def test_project_template_allows_nothing_as_written(tmp_path):
-    assert load_project(tmp_path, config.project_template()) == Config()
+    assert load_text(tmp_path, config.project_template()) == Config()
 
 
 def test_project_template_github_example(tmp_path):
@@ -905,7 +900,7 @@ def test_project_template_github_example(tmp_path):
         line.removeprefix("# ") for line in lines[start : end + 1]
     ]
     lines.remove("firewall.allowlist = []")  # the example replaces the empty list
-    assert load_project(tmp_path, "\n".join(lines)).allowlist == (
+    assert load_text(tmp_path, "\n".join(lines)).allowlist == (
         "github.com",  # covers api. and codeload.
         "objects.githubusercontent.com",
         "raw.githubusercontent.com",
