@@ -12,10 +12,12 @@ from pandora.project import (
     Repo,
     RepoEntry,
     locate,
+    locate_roots,
     make_state_dir,
     project_key,
     resolve_repos,
     state_home,
+    validate_instance,
 )
 
 
@@ -275,3 +277,25 @@ def test_make_state_dir_is_private_with_its_state_home(tmp_path):
     assert d == home / "key"
     for path in (home, d):
         assert stat.S_IMODE(path.stat().st_mode) == 0o700
+
+
+def test_named_instance_key_remotes_and_validation(tmp_path):
+    main = repo(tmp_path / "proj")
+    back = repo(tmp_path / "backend")
+    default = locate(main)
+    codex = locate(main, instance="codex")
+    assert codex.instance == "codex"
+    assert codex.key.startswith("proj-codex-")
+    assert codex.key != default.key
+    assert codex.primary_remote == "pandora.codex"
+    assert resolve_repos(codex, [entry(back)]) == (
+        Repo(main, "proj", "pandora.codex"),
+        Repo(back, "backend", "pandora-proj.codex"),
+    )
+    assert locate_roots(main) == (main, main, main)
+    assert validate_instance("a-b_1") == "a-b_1"
+    for bad in ("", "Codex", ".dot", "a.b", "-lead", "_lead", "x" * 33):
+        with pytest.raises(Error, match="invalid instance name"):
+            validate_instance(bad)
+        with pytest.raises(Error, match="invalid instance name"):
+            locate(main, instance=bad)

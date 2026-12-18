@@ -194,6 +194,17 @@ def test_project_build_argv_from_config_root(tmp_path):
     assert f"pandora.project={main}" in images.project_build_argv(p)
 
 
+def test_project_build_argv_custom_dockerfile_and_instance_label(tmp_path):
+    p = project_with_dockerfile(tmp_path)
+    inst = Project(p.main_worktree, p.here, "k-codex", p.state_dir, instance="codex")
+    custom = p.main_worktree / ".pandora" / "Dockerfile.codex"
+    custom.write_text(f"FROM {REPO}:0.1\n")
+    argv = images.project_build_argv(inst, dockerfile=custom)
+    assert "pandora.instance=codex" in argv
+    assert argv[-3:] == ["-f", str(custom), str(p.main_worktree / ".pandora")]
+    assert images._from_image(inst, dockerfile=custom) == f"{REPO}:0.1"
+
+
 def test_project_build_refuses_missing_dockerfile(tmp_path):
     p = project(str(tmp_path / "proj"))
     with pytest.raises(Error, match=r"no .*\.pandora/Dockerfile"):

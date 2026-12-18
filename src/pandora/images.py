@@ -136,14 +136,16 @@ def pull_base(variant: str) -> None:
             docker.tag(exact, t)
 
 
-def ensure_base(project: Project, *, build: bool = False) -> None:
+def ensure_base(
+    project: Project, *, build: bool = False, dockerfile: Path | None = None
+) -> None:
     """Get this release's base the project Dockerfile names, when missing or (unless build)
     not at the pinned digest: pulled, or built (no `--pull`) when build. Another release's
     base: pulled when missing, refused unless its contract is supported.
 
     Call it before building the project image: else docker build would use an older
     release's compatible tag, or pull it."""
-    image = _from_image(project)
+    image = _from_image(project, dockerfile=dockerfile)
     variant = _VARIANT_OF.get(image)
     if variant is None:
         _check_other_base(image)
@@ -192,14 +194,16 @@ def _refuse(image: str, *, newer: bool = False) -> NoReturn:
     )
 
 
-def _from_image(project: Project) -> str:
+def _from_image(project: Project, *, dockerfile: Path | None = None) -> str:
     """The first FROM's image in the project Dockerfile (flags such as --platform skipped)."""
-    dockerfile = project.config_root / ".pandora" / "Dockerfile"
-    for line in dockerfile.read_text().splitlines():
+    df = dockerfile or project.config_root / ".pandora" / "Dockerfile"
+    if not df.is_file():
+        raise Error(f"no {df}")
+    for line in df.read_text().splitlines():
         words = line.split()
         if words[:1] and words[0].upper() == "FROM":
             return next((w for w in words[1:] if not w.startswith("--")), "")
-    raise Error(f"{dockerfile}: no FROM line")
+    raise Error(f"{df}: no FROM line")
 
 
 def installed_agents(image: str) -> tuple[agents.Agent, ...]:
@@ -280,24 +284,30 @@ def _agent_block(name: str, enabled: bool) -> str:
     return f"{'' if enabled else '# '}RUN pandora-install {name}:latest\n"
 
 
-def project_build_argv(project: Project, *, no_cache: bool = False) -> list[str]:
+def project_build_argv(
+    project: Project, *, no_cache: bool = False, dockerfile: Path | None = None
+) -> list[str]:
     """`docker build` of the project image from the config root's `.pandora/`."""
-    ctx = project.config_root / ".pandora"
-    dockerfile = ctx / "Dockerfile"
-    if not dockerfile.is_file():
-        raise Error(f"no {dockerfile}")
+    pandora_dir = project.config_root / ".pandora"
+    df = dockerfile or pandora_dir / "Dockerfile"
+    if not df.is_file():
+        raise Error(f"no {df}")
+    ctx = pandora_dir if pandora_dir.is_dir() else df.parent
     return [
         *BUILD, *(["--no-cache"] if no_cache else []), "-t", project.image,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
-        "-f", str(dockerfile), str(ctx),
+        *docker.instance_label(project.instance),
+        "-f", str(df), str(ctx),
     ]  # fmt: skip
 
 
-def build_project(project: Project, *, no_cache: bool = False) -> str:
+def build_project(
+    project: Project, *, no_cache: bool = False, dockerfile: Path | None = None
+) -> str:
     """Build the project image, then the `-uid` image when needed; return the image to run."""
     docker.build(
         f"project image {project.image}",
-        project_build_argv(project, no_cache=no_cache),
+        project_build_argv(project, no_cache=no_cache, dockerfile=dockerfile),
     )
     return build_uid_image(project)
 

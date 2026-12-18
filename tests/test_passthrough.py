@@ -91,7 +91,15 @@ def test_top_and_ps():
         "docker", "top", P.container, "-o", "pid,args",
     ]  # fmt: skip
     assert passthrough.ps_argv(P, ["-a"]) == [
-        "docker", "ps", "--filter", f"label=pandora.project={P.main_worktree}", "-a",
+        "docker", "ps", "--filter", f"label=pandora.project={P.main_worktree}",
+        "--filter", f"name=^/{P.container}$",
+        "--filter", f"name=^/{P.firewall}$", "-a",
+    ]  # fmt: skip
+    named = Project(P.main_worktree, P.here, project_key(P.main_worktree, "codex"),
+                    P.state_dir, instance="codex")  # fmt: skip
+    assert passthrough.ps_argv(named, ["-a"]) == [
+        "docker", "ps", "--filter", f"label=pandora.project={P.main_worktree}",
+        "--filter", "label=pandora.instance=codex", "-a",
     ]  # fmt: skip
 
 

@@ -444,8 +444,8 @@ def test_link_argv_runs_bash():
 
 
 def test_listed_counts_container_states_as_compose():
-    states = [("/r/b", "", "running"), ("/r/a", "", "running"),
-              ("/r/a", "", "exited"), ("/r/b", "", "running")]  # fmt: skip
+    states = [("/r/b", "", "", "running"), ("/r/a", "", "", "running"),
+              ("/r/a", "", "", "exited"), ("/r/b", "", "", "running")]  # fmt: skip
     assert containers.listed(states, []) == [
         containers.Listed("a", "exited(1), running(1)", "/r/a"),
         containers.Listed("b", "running(2)", "/r/b"),
@@ -453,8 +453,8 @@ def test_listed_counts_container_states_as_compose():
 
 
 def test_listed_shows_volumes_only_without_containers():
-    states = [("/r/a", "", "running"), ("/r/a", "", "running")]
-    volumes = ["/r/a", "/s/a", "/s/a"]
+    states = [("/r/a", "", "", "running"), ("/r/a", "", "", "running")]
+    volumes = [("/r/a", ""), ("/s/a", ""), ("/s/a", "")]
     assert containers.listed(states, volumes) == [
         containers.Listed("a", "running(2)", "/r/a"),
         containers.Listed("a", "volumes(2)", "/s/a"),
@@ -462,16 +462,33 @@ def test_listed_shows_volumes_only_without_containers():
 
 
 def test_listed_names_a_worktree_any_container_runs_with():
-    states = [("/r/a", "", "running"), ("/r/a", "/wt", "running")]
+    states = [("/r/a", "", "", "running"), ("/r/a", "", "/wt", "running")]
     assert containers.listed(states, []) == [
         containers.Listed("a", "running(2)", "/r/a", "/wt"),
+    ]
+
+
+def test_listed_separates_named_instances():
+    states = [
+        ("/r/a", "", "", "running"),
+        ("/r/a", "codex", "/wt", "running"),
+        ("/r/a", "codex", "/wt", "exited"),
+    ]
+    volumes = [("/r/a", ""), ("/r/a", "review"), ("/r/a", "review")]
+    assert containers.listed(states, volumes) == [
+        containers.Listed("a", "running(1)", "/r/a"),
+        containers.Listed("a", "exited(1), running(1)", "/r/a", "/wt", "codex"),
+        containers.Listed("a", "volumes(2)", "/r/a", instance="review"),
     ]
 
 
 @pytest.mark.parametrize("all_", [False, True])
 def test_list_projects_queries_docker(monkeypatch, all_):
     argvs: list[list[str]] = []
-    out = {"ps": "/r/a\t\trunning\n/r/b\t/wt\texited\n", "volume": "/r/c\n"}
+    out = {
+        "ps": "/r/a\t\t\trunning\n/r/b\tcodex\t/wt\texited\n",
+        "volume": "/r/c\t\n/r/c\treview\n",
+    }
 
     def run(argv):
         argvs.append(argv)
@@ -481,15 +498,20 @@ def test_list_projects_queries_docker(monkeypatch, all_):
     rows = containers.list_projects(all=all_)
     label = "label=pandora.project"
     owner = '{{.Label "pandora.project"}}'
+    inst = '{{.Label "pandora.instance"}}'
     worktree = '{{.Label "pandora.worktree"}}'
     assert argvs[0] == ["docker", "ps", *(["-a"] if all_ else []), "--filter", label,
-                        "--format", f"{owner}\t{worktree}\t{{{{.State}}}}"]  # fmt: skip
-    assert [r.worktree for r in rows][:2] == ["", "/wt"]
+                        "--format", f"{owner}\t{inst}\t{worktree}\t{{{{.State}}}}"]  # fmt: skip
+    assert [(r.worktree, r.instance) for r in rows][:2] == [("", None), ("/wt", "codex")]
     if not all_:
         assert len(argvs) == 1
         return
-    assert argvs[1] == ["docker", "volume", "ls", "--filter", label, "--format", owner]
-    assert [r.directory for r in rows] == ["/r/a", "/r/b", "/r/c"]
+    assert argvs[1] == [
+        "docker", "volume", "ls", "--filter", label, "--format", f"{owner}\t{inst}"
+    ]
+    assert [(r.directory, r.instance) for r in rows] == [
+        ("/r/a", None), ("/r/b", "codex"), ("/r/c", None), ("/r/c", "review"),
+    ]
 
 
 def test_create_argvs_label_the_worktree_only_with_w():
@@ -502,7 +524,13 @@ def test_create_argvs_label_the_worktree_only_with_w():
     assert label in agent and label in fw
     plain = containers.agent_create_argv(p, "img", "sha256:1", [], Config())
     assert not any(a.startswith(docker.WORKTREE_LABEL) for a in plain)
+    assert not any(a.startswith(docker.INSTANCE_LABEL) for a in plain)
     assert hash_of(plain) != hash_of(agent)
+
+    inst = Project(main_worktree=p.main_worktree, here=p.here, key="k-codex",
+                   state_dir=p.state_dir, instance="codex")  # fmt: skip
+    inst_agent = containers.agent_create_argv(inst, "img", "sha256:1", [], Config())
+    assert f"{docker.INSTANCE_LABEL}=codex" in inst_agent
 
 
 # the nested_containers seccomp profile

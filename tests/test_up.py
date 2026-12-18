@@ -142,23 +142,30 @@ class Fake:
     def run(self, argv):
         self.log(" ".join(argv[:3]) if argv[1] == "create" else " ".join(argv))
         if argv[1:3] == ["volume", "ls"]:
+            fmt = argv[argv.index("--format") + 1] if "--format" in argv else ""
+            rows = self.volumes.items()
             if "--filter" in argv:
                 key, _, val = (
                     argv[argv.index("--filter") + 1]
                     .removeprefix("label=")
                     .partition("=")
                 )
-                return "".join(
-                    f"{v}\n"
-                    for v, owner in self.volumes.items()
+                rows = [
+                    (v, owner)
+                    for v, owner in rows
                     if (
                         owner
                         if isinstance(owner, dict)
                         else {docker.PROJECT_LABEL: owner}
                     ).get(key)
                     == val
+                ]
+            if docker.INSTANCE_LABEL in fmt:
+                return "".join(
+                    f"{v}\t{(owner.get(docker.INSTANCE_LABEL, '') if isinstance(owner, dict) else '')}\n"
+                    for v, owner in rows
                 )
-            return "".join(f"{v}\n" for v in self.volumes)
+            return "".join(f"{v}\n" for v, _ in rows)
         if argv[1] == "create":
             self.has(argv[3], running=False)
         return ""
@@ -653,11 +660,28 @@ def test_down_volumes_asks_then_removes_the_project_volumes(fake, p):
     asked = down(p, volumes=True)
     assert len(asked) == 1 and p.volume in asked[0] and "unfetched" in asked[0]
     assert "clones (/workspaces/proj)" in asked[0]
+    fmt = f'{{{{.Name}}}}\t{{{{.Label "{docker.INSTANCE_LABEL}"}}}}'
     assert fake.events == [
-        f"docker volume ls -q --filter label={docker.PROJECT_LABEL}={p.main_worktree}",
+        f"docker volume ls --filter label={docker.PROJECT_LABEL}={p.main_worktree} --format {fmt}",
         f"remove {p.container}", "save firewall log", f"remove {p.firewall}",
         f"docker volume rm {p.volume} {agent_volume}",
     ]  # fmt: skip
+
+
+def test_down_volumes_leaves_other_instances_volumes(fake, p):
+    named = Project(p.main_worktree, p.here, project_key(p.main_worktree, "codex"),
+                    p.state_dir.parent / "codex", instance="codex")  # fmt: skip
+    fake.has(p.container)
+    fake.volumes = {
+        p.volume: str(p.main_worktree),
+        named.volume: {
+            docker.PROJECT_LABEL: str(p.main_worktree),
+            docker.INSTANCE_LABEL: "codex",
+        },
+    }
+    asked = down(p, volumes=True)
+    assert len(asked) == 1 and p.volume in asked[0] and named.volume not in asked[0]
+    assert f"docker volume rm {p.volume}" in fake.events
 
 
 def test_down_volumes_removes_nothing_on_no(fake, p):

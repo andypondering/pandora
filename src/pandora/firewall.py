@@ -496,6 +496,7 @@ def create_argv(
     argv = [
         "docker", "create", "--name", project.firewall,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
+        *docker.instance_label(project.instance),
         *docker.worktree_label(project.config_root, project.main_worktree),
         "--label", "pandora.role=firewall",
         # no NET_RAW: the firewall works without it (verified)

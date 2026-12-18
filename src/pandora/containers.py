@@ -70,6 +70,7 @@ def agent_create_argv(
     argv = [
         "docker", "create", "--name", project.container,
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
+        *docker.instance_label(project.instance),
         *docker.worktree_label(project.config_root, project.main_worktree),
         "--label", "pandora.role=agent",
         "--network", f"container:{project.firewall}",
@@ -488,7 +489,7 @@ def _find(
 
 
 def _inspect_owned(project: Project, container: str) -> dict | None:
-    return docker.owned_container(container, project.main_worktree)
+    return docker.owned_container(container, project.main_worktree, project.instance)
 
 
 MissingVolumes = tuple[list[str], list[tuple[str, str]]]
@@ -501,7 +502,9 @@ def _missing_volumes(
     proj_vols, auth_vols = _agent_volumes(project, installed, cfg)
     proj_names = [project.volume, *(n for n, _ in proj_vols)]
     missing_proj = [
-        n for n in proj_names if docker.owned_volume(n, project.main_worktree) is None
+        n
+        for n in proj_names
+        if docker.owned_volume(n, project.main_worktree, project.instance) is None
     ]
     missing_auth = [
         (n, agent)
@@ -568,7 +571,7 @@ def _act(
     proj_volumes, auth_volumes = volumes
     try:
         for name in proj_volumes:
-            docker.create_volume(name, project.main_worktree)
+            docker.create_volume(name, project.main_worktree, project.instance)
         for name, agent in auth_volumes:
             docker.create_auth_volume(name, agent)
         for verb, which in actions:
@@ -884,7 +887,7 @@ def down(
     found = _existing(project)
     names = []
     if volumes:
-        names = docker.project_volumes(project.main_worktree)
+        names = docker.project_volumes(project.main_worktree, project.instance)
     clones = ", ".join(f"{WORKSPACES}/{r.dest}" for r in clone.load_repos(project))
     if names and not ask(
         f"Remove these volumes? They hold the unfetched commits of the clones ({clones}), "
@@ -901,55 +904,65 @@ def down(
 
 @dataclass(frozen=True)
 class Listed:
-    """A project in `ls`: its dir name, compose-style status, main worktree path, and
-    the linked worktree whose config (-W) its containers run with ("": the main one)."""
+    """A project instance in `ls`: its dir name, compose-style status, main worktree
+    path, linked worktree whose config (-W) its containers run with, and instance name."""
 
     name: str
     status: str
     directory: str
     worktree: str = ""
+    instance: str | None = None
 
 
 def list_projects(*, all: bool) -> list[Listed]:
-    """The projects with running containers; with all, also stopped ones and those with
-    only volumes left (the clone may hold unfetched work)."""
+    """The project instances with running containers; with all, also stopped ones and
+    those with only volumes left (the clone may hold unfetched work)."""
     label = f"label={docker.PROJECT_LABEL}"
     owner = f'{{{{.Label "{docker.PROJECT_LABEL}"}}}}'
+    inst = f'{{{{.Label "{docker.INSTANCE_LABEL}"}}}}'
     worktree = f'{{{{.Label "{docker.WORKTREE_LABEL}"}}}}'
     state = "{{.State}}"
     out = docker.run(["docker", "ps", *(["-a"] if all else []), "--filter", label,
-                      "--format", f"{owner}\t{worktree}\t{state}"])  # fmt: skip
-    states = [_split3(line) for line in out.splitlines()]
+                      "--format", f"{owner}\t{inst}\t{worktree}\t{state}"])  # fmt: skip
+    states = [_split4(line) for line in out.splitlines()]
     if not all:
         return listed(states, [])
-    out = docker.run(["docker", "volume", "ls", "--filter", label, "--format", owner])
-    return listed(states, out.splitlines())
+    out = docker.run(["docker", "volume", "ls", "--filter", label,
+                      "--format", f"{owner}\t{inst}"])  # fmt: skip
+    return listed(states, [_split2(line) for line in out.splitlines()])
 
 
-def _split3(line: str) -> tuple[str, str, str]:
-    directory, worktree, state = line.rsplit("\t", 2)  # a tab in a dir name stays in it
-    return directory, worktree, state
+def _split4(line: str) -> tuple[str, str, str, str]:
+    directory, instance, worktree, state = line.rsplit("\t", 3)
+    return directory, instance, worktree, state
+
+
+def _split2(line: str) -> tuple[str, str]:
+    directory, instance = line.rsplit("\t", 1)
+    return directory, instance
 
 
 def listed(
-    states: Iterable[tuple[str, str, str]], volumes: Iterable[str]
+    states: Iterable[tuple[str, str, str, str]], volumes: Iterable[tuple[str, str]]
 ) -> list[Listed]:
-    """Projects from (directory, worktree label, container state) triples and volumes'
-    directories, sorted by name, then directory. Status as compose's: each state's
-    count; else `volumes(N)`."""
-    by_dir: dict[str, Counter[str]] = {}
-    worktrees: dict[str, str] = {}
-    for directory, worktree, state in states:
-        by_dir.setdefault(directory, Counter())[state] += 1
+    """Project instances from (directory, instance, worktree, state) tuples and volume
+    (directory, instance) pairs, sorted by name, directory, then instance."""
+    by_key: dict[tuple[str, str | None], Counter[str]] = {}
+    worktrees: dict[tuple[str, str | None], str] = {}
+    for directory, inst_raw, worktree, state in states:
+        key = (directory, inst_raw or None)
+        by_key.setdefault(key, Counter())[state] += 1
         if worktree:
-            worktrees[directory] = worktree
-    volume_counts = Counter(volumes)
+            worktrees[key] = worktree
+    volume_counts = Counter((d, i or None) for d, i in volumes)
     rows = [
-        Listed(Path(d).name, _status(by_dir.get(d), volume_counts[d]), d,
-               worktrees.get(d, ""))
-        for d in by_dir.keys() | volume_counts.keys()
+        Listed(
+            Path(d).name, _status(by_key.get((d, i)), volume_counts[(d, i)]), d,
+            worktrees.get((d, i), ""), i,
+        )
+        for d, i in by_key.keys() | volume_counts.keys()
     ]  # fmt: skip
-    return sorted(rows, key=lambda r: (r.name, r.directory))
+    return sorted(rows, key=lambda r: (r.name, r.directory, r.instance or ""))
 
 
 def _status(states: Counter[str] | None, volumes: int) -> str:

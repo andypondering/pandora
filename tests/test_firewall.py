@@ -713,6 +713,11 @@ def test_create_argv():
     assert got == [
         *argv, "--label", f"pandora.config-hash={hashed}", "pandora-fw:1",
     ]  # fmt: skip
+    inst = Project(p.main_worktree, p.here, "k-codex", p.state_dir, instance="codex")
+    inst_argv = firewall.create_argv(
+        inst, "pandora-fw:1", "sha256:1", ["github.com"], check_hostnames=True
+    )
+    assert "pandora.instance=codex" in inst_argv
 
 
 def test_create_argv_log_opts_come_before_the_image_outside_the_hash():

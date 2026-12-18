@@ -88,12 +88,44 @@ def test_exec_in_escapes_the_containers_stderr(tmp_path, monkeypatch):
 
 def test_check_owner():
     docker.check_owner("volume", "v", {"pandora.project": "/a"}, Path("/a"))
+    docker.check_owner(
+        "volume",
+        "v",
+        {"pandora.project": "/a", "pandora.instance": "codex"},
+        Path("/a"),
+        "codex",
+    )
+    with pytest.raises(Error, match="belongs to instance default of /a, not codex"):
+        docker.check_owner("volume", "v", {"pandora.project": "/a"}, Path("/a"), "codex")
+    with pytest.raises(Error, match="belongs to instance codex of /a, not default"):
+        docker.check_owner(
+            "volume",
+            "v",
+            {"pandora.project": "/a", "pandora.instance": "codex"},
+            Path("/a"),
+        )
     with pytest.raises(Error, match="volume v belongs to /b, not /a"):
         docker.check_owner("volume", "v", {"pandora.project": "/b"}, Path("/a"))
     with pytest.raises(
         Error, match="container c belongs to no Pandora project, not /a"
     ):
         docker.check_owner("container", "c", None, Path("/a"))
+
+
+def test_project_volumes_and_instances_filter_by_instance(monkeypatch):
+    def fake_run(argv):
+        if argv[1:3] == ["volume", "ls"] and "{{.Name}}" in argv[-1]:
+            return "v-def\t\nv-codex\tcodex\n"
+        if argv[1:3] == ["ps", "-a"]:
+            return "\ncodex\n"
+        if argv[1:3] == ["volume", "ls"]:
+            return "review\n"
+        return ""
+
+    monkeypatch.setattr(docker, "run", fake_run)
+    assert docker.project_volumes(Path("/a")) == ["v-def"]
+    assert docker.project_volumes(Path("/a"), "codex") == ["v-codex"]
+    assert docker.project_instances(Path("/a")) == {None, "codex", "review"}
 
 
 def test_check_auth_owner():

@@ -20,6 +20,7 @@ USER = "agent"  # the agent's user in the images, at the host's UID in the -uid 
 LOG_LINES = 10  # of an exited container's output, in its error
 # the main worktree's path; decides which project owns the object
 PROJECT_LABEL = "pandora.project"
+INSTANCE_LABEL = "pandora.instance"  # absent on the default instance
 CONFIG_HASH_LABEL = "pandora.config-hash"  # see config_hash
 # the linked worktree whose config (-W) created a container; absent: the main worktree's
 WORKTREE_LABEL = "pandora.worktree"
@@ -42,46 +43,91 @@ def worktree_label(config_root: Path, main_worktree: Path) -> list[str]:
     return ["--label", f"{WORKTREE_LABEL}={config_root}"]
 
 
+def instance_label(instance: str | None) -> list[str]:
+    """The instance label options for a named instance's object; empty for default."""
+    return ["--label", f"{INSTANCE_LABEL}={instance}"] if instance is not None else []
+
+
 def hash_label(argv: list[str], *inputs: str) -> list[str]:
     """The config-hash label options for argv and inputs (see config_hash)."""
     return ["--label", f"{CONFIG_HASH_LABEL}={config_hash(argv, *inputs)}"]
 
 
-def check_owner(kind: str, name: str, labels: dict | None, main_worktree: Path) -> None:
-    """Refuse an object (found by name) whose project label is not main_worktree."""
+def check_owner(
+    kind: str,
+    name: str,
+    labels: dict | None,
+    main_worktree: Path,
+    instance: str | None = None,
+) -> None:
+    """Refuse an object (found by name) whose project or instance label differs."""
     owner = (labels or {}).get(PROJECT_LABEL)
     if owner != str(main_worktree):
         raise Error(
             f"{kind} {name} belongs to {owner or 'no Pandora project'}, not {main_worktree}"
         )
+    owner_inst = (labels or {}).get(INSTANCE_LABEL) or None
+    if owner_inst != instance:
+        raise Error(
+            f"{kind} {name} belongs to instance {owner_inst or 'default'} of "
+            f"{main_worktree}, not {instance or 'default'}"
+        )
 
 
-def owned_container(name: str, main_worktree: Path) -> dict | None:
-    """inspect_container, refusing a container of another project."""
+def owned_container(
+    name: str, main_worktree: Path, instance: str | None = None
+) -> dict | None:
+    """inspect_container, refusing a container of another project or instance."""
     data = inspect_container(name)
     if data is not None:
-        check_owner("container", name, data["Config"].get("Labels"), main_worktree)
+        check_owner(
+            "container", name, data["Config"].get("Labels"), main_worktree, instance
+        )
     return data
 
 
-def owned_volume(name: str, main_worktree: Path) -> dict | None:
-    """inspect_volume, refusing a volume of another project."""
+def owned_volume(
+    name: str, main_worktree: Path, instance: str | None = None
+) -> dict | None:
+    """inspect_volume, refusing a volume of another project or instance."""
     data = inspect_volume(name)
     if data is not None:
-        check_owner("volume", name, data.get("Labels"), main_worktree)
+        check_owner("volume", name, data.get("Labels"), main_worktree, instance)
     return data
 
 
-def project_volumes(main_worktree: Path) -> list[str]:
-    """The volumes labelled as the project's, including those of agents since removed."""
+def project_volumes(main_worktree: Path, instance: str | None = None) -> list[str]:
+    """The volumes labelled as the project instance's, including those of removed agents."""
     label = f"{PROJECT_LABEL}={main_worktree}"
-    return run(["docker", "volume", "ls", "-q", "--filter", f"label={label}"]).split()
+    fmt = f'{{{{.Name}}}}\t{{{{.Label "{INSTANCE_LABEL}"}}}}'
+    out = run(["docker", "volume", "ls", "--filter", f"label={label}", "--format", fmt])
+    volumes: list[str] = []
+    for line in out.splitlines():
+        name, _, inst = line.partition("\t")
+        if name and (inst or None) == instance:
+            volumes.append(name)
+    return volumes
 
 
-def create_volume(name: str, main_worktree: Path) -> None:
-    """Create the volume, labelled as the project's (--mount would leave it unlabelled)."""
+def project_instances(main_worktree: Path) -> set[str | None]:
+    """Instance names (None for default) with any container or volume for main_worktree."""
+    label = f"label={PROJECT_LABEL}={main_worktree}"
+    fmt = f'{{{{.Label "{INSTANCE_LABEL}"}}}}'
+    found: set[str | None] = set()
+    for argv in (
+        ["docker", "ps", "-a", "--filter", label, "--format", fmt],
+        ["docker", "volume", "ls", "--filter", label, "--format", fmt],
+    ):
+        out = run(argv)
+        if out:
+            found.update((line or None) for line in out.splitlines())
+    return found
+
+
+def create_volume(name: str, main_worktree: Path, instance: str | None = None) -> None:
+    """Create the volume, labelled as the project instance's."""
     label = f"{PROJECT_LABEL}={main_worktree}"
-    run(["docker", "volume", "create", "--label", label, name])
+    run(["docker", "volume", "create", "--label", label, *instance_label(instance), name])
 
 
 def check_auth_owner(name: str, labels: dict | None, agent: str) -> None:

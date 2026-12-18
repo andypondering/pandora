@@ -66,9 +66,17 @@ def top_argv(project: Project, args: Iterable[str]) -> list[str]:
 
 
 def ps_argv(project: Project, args: Iterable[str]) -> list[str]:
-    """`docker ps` of the project's containers (by label), with the user's args."""
+    """`docker ps` of the project instance's containers (by label), with the user's args."""
     label = f"label={docker.PROJECT_LABEL}={project.main_worktree}"
-    return ["docker", "ps", "--filter", label, *args]
+    if project.instance is not None:
+        inst = f"label={docker.INSTANCE_LABEL}={project.instance}"
+        return ["docker", "ps", "--filter", label, "--filter", inst, *args]
+    return [
+        "docker", "ps", "--filter", label,
+        "--filter", f"name=^/{project.container}$",
+        "--filter", f"name=^/{project.firewall}$",
+        *args,
+    ]  # fmt: skip
 
 
 def show(

@@ -18,6 +18,23 @@ from pathlib import Path
 from pandora import HOST_GIT, Error
 
 REMOTE = "pandora"  # the primary's remote in its host repo, and the helper's URL scheme
+INSTANCE_MAX_LEN = 32
+_INSTANCE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+
+def validate_instance(name: str) -> str:
+    """Refuse an invalid instance name; return name."""
+    if (
+        not isinstance(name, str)
+        or not name
+        or len(name) > INSTANCE_MAX_LEN
+        or _INSTANCE.fullmatch(name) is None
+    ):
+        raise Error(
+            f"invalid instance name {name!r}: expected 1-{INSTANCE_MAX_LEN} "
+            "lowercase letters, digits, '-' or '_', starting with a letter or digit"
+        )
+    return name
 
 
 @dataclass(frozen=True)
@@ -30,6 +47,12 @@ class Project:
     key: str
     state_dir: Path
     worktree: bool = False  # -W: config from here
+    instance: str | None = None
+
+    @property
+    def primary_remote(self) -> str:
+        """The host repo's remote name for the primary clone."""
+        return f"{REMOTE}.{self.instance}" if self.instance else REMOTE
 
     @property
     def config_root(self) -> Path:
@@ -96,7 +119,7 @@ def resolve_repos(
     """The primary at dest (config's; None: its dir name), then each entry: its main
     worktree, placed; refuses what can't be cloned (missing, not git, the primary, listed
     twice, a DEST taken)."""
-    repos = [Repo(project.main_worktree, dest or project.dest, REMOTE)]
+    repos = [Repo(project.main_worktree, dest or project.dest, project.primary_remote)]
     remote = repos_remote(project)
     for e in entries:
         host = _entry_main_worktree(e)
@@ -116,7 +139,8 @@ def resolve_repos(
 
 def repos_remote(project: Project) -> str:
     """The remote that reaches the project's clone of another repo, named for the primary."""
-    return f"{REMOTE}-{_key_name(project.main_worktree)}"
+    base = f"{REMOTE}-{_key_name(project.main_worktree)}"
+    return f"{base}.{project.instance}" if project.instance else base
 
 
 def _entry_main_worktree(e: RepoEntry) -> Path:
@@ -135,26 +159,43 @@ def _placement(host: Path, project: Project, primary: str) -> str:
     return host.name
 
 
-def locate(cwd: Path, *, worktree: bool = False) -> Project:
+def locate_roots(cwd: Path, *, worktree: bool = False) -> tuple[Path, Path, Path]:
+    """(main_worktree, here, config_root) for cwd, without selecting an instance."""
+    main_worktree, here = _worktrees(cwd)
+    use_here = worktree and here != main_worktree
+    return main_worktree, here, here if use_here else main_worktree
+
+
+def locate(
+    cwd: Path, *, worktree: bool = False, instance: str | None = None
+) -> Project:
     """The project for cwd, from any of its worktrees; refuses a dir outside any repo.
     worktree: config from cwd's worktree, not the main one."""
+    if instance is not None:
+        validate_instance(instance)
     main_worktree, here = _worktrees(cwd)
-    key = project_key(main_worktree)
+    key = project_key(main_worktree, instance)
     return Project(
         main_worktree=main_worktree, here=here, key=key, state_dir=state_home() / key,
-        worktree=worktree and here != main_worktree,
+        worktree=worktree and here != main_worktree, instance=instance,
     )  # fmt: skip
 
 
-def project_key(main_worktree: Path) -> str:
-    """`<dir>-<12 hex>`: the dir name sanitized to a valid Docker image name, plus a hash of
-    the path (the dir is only a hint for humans; the hash identifies the project)."""
+def project_key(main_worktree: Path, instance: str | None = None) -> str:
+    """`<dir>-<12 hex>` (or `<dir>-<instance>-<12 hex>`): the dir name sanitized to a
+    valid Docker image name, plus a hash of the path (and instance)."""
     # After dev containers' vsc-<basename dir>-<hash>. Names are for convenience: the
     # project label decides, so a collision (48 bits) is refused (clone.check_owner,
     # docker.check_owner). Not 8 hex: needlessly short. Not Claude Code's path encoding:
     # lossy, keeps case, invalid for image names. Not parent+basename.
-    digest = hashlib.sha256(str(main_worktree).encode()).hexdigest()[:12]
-    return f"{_key_name(main_worktree)}-{digest}"
+    if instance is None:
+        raw = str(main_worktree)
+        digest = hashlib.sha256(raw.encode()).hexdigest()[:12]
+        return f"{_key_name(main_worktree)}-{digest}"
+    validate_instance(instance)
+    raw = f"{main_worktree}\0{instance}"
+    digest = hashlib.sha256(raw.encode()).hexdigest()[:12]
+    return f"{_key_name(main_worktree)}-{instance}-{digest}"
 
 
 def _key_name(main_worktree: Path) -> str:
