@@ -55,6 +55,18 @@ You sign in once **per project**: opencode keeps sign-ins and sessions in
 `~/.local/share/opencode/opencode.db` inside a project volume, which survives `stop`,
 `down` and recreates, but not `down -v`.
 
+To sign in once across projects via [`env`](../config.md#env) in your user config
+(`~/.config/pandora/config.toml`), pass `COPILOT_GITHUB_TOKEN` for GitHub Copilot
+([copilot.md](copilot.md#signing-in)) or `CLAUDE_CODE_OAUTH_TOKEN` via Claude Code for the
+Claude Agent provider ([claude.md](claude.md#signing-in)). A saved `/connect` sign-in
+overrides env; after changing env, stop [the background service](#the-background-service).
+
+`[opencode] auth = "shared"` is not supported: opencode stores sign-ins and every project's
+sessions together in `~/.local/share/opencode/opencode.db` (with its refresh lock in
+`~/.local/state/opencode/locks`), so credentials cannot be shared without sharing sessions
+across projects
+([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
+
 The firewall always allows `models.opencode.ai`, where opencode refreshes its model list
 (it ships one, used when the refresh fails). opencode sends no telemetry unless you
 configure an endpoint.

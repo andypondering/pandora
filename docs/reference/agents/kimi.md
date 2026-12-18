@@ -38,6 +38,14 @@ The firewall allows the Kimi account sign-in automatically, for both of its regi
 Kimi's telemetry stays blocked, and Pandora sets `KIMI_DISABLE_TELEMETRY=1`; its update
 check is blocked by the firewall alone.
 
+`[kimi] auth = "shared"` is not supported: kimi keeps its OAuth credentials in
+`~/.kimi-code/credentials/`, keeps its refresh lock separately in `~/.kimi-code/oauth/`,
+and writes `[providers."managed:kimi-code"]` into `~/.kimi-code/config.toml`; Pandora does
+not share whole config directories across projects
+([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
+To authenticate across projects without signing in per project, pass an API key via
+`KIMI_MODEL_*` in [`env`](../config.md#env) ([below](#an-api-key-or-another-endpoint)).
+
 ### An API key or another endpoint
 
 With an API key instead, allow its host in the `[kimi]` table of your user config or the

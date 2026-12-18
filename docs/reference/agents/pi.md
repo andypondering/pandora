@@ -65,6 +65,33 @@ You sign in once **per project**: pi keeps sign-ins (`auth.json`), settings and 
 a project volume at `~/.pi/agent`, which survives `stop`, `down` and recreates, but not
 `down -v`.
 
+### Sign in once across projects
+
+- **Subscription tokens in [`env`](../config.md#env)** (in `~/.config/pandora/config.toml`
+  or `.pandora/config.local.toml`): `ANTHROPIC_OAUTH_TOKEN` (from `claude setup-token` on
+  your host; 1-year lifetime, [claude.md](claude.md#signing-in)) or
+  `COPILOT_GITHUB_TOKEN` (a fine-grained PAT with "Copilot Requests",
+  [copilot.md](copilot.md#signing-in)). An entry in `auth.json` takes precedence over env
+  tokens, so skip `/login` in projects using env tokens. The agent can read the token and
+  use it from anywhere the firewall allows until it expires or you revoke it.
+- **Shared sign-in across projects** (for any provider signed in with `/login`): in
+  `~/.config/pandora/config.toml` (or `.pandora/config.local.toml`):
+
+  ```toml
+  [pi]
+  auth = "shared"
+  ```
+
+  Then `pandora up` (recreates the agent container when changed). Pandora mounts the shared
+  volume `pandora-auth-pi` and links `~/.pi/agent/auth.json` into it while keeping each
+  project's settings, trusted folders and sessions in its own volume. `pandora down -v`
+  and `pandora move` leave `pandora-auth-pi` intact; manage it with plain Docker volume
+  commands. Switching back to `auth = "project"` unlinks `~/.pi/agent/auth.json` without
+  migrating credentials. Because `auth.json` is writable, any project with
+  `[pi] auth = "shared"` (and any other agent in that container) can overwrite or delete it;
+  concurrent containers sharing one `auth.json` rely on pi's own lock and can still race
+  on token refresh ([config.md](../config.md#agent-settings)).
+
 The firewall always allows `pi.dev`, where pi refreshes its model list (it ships one, used
 when the refresh fails). pi sends no telemetry.
 
@@ -120,7 +147,9 @@ top-level keys while pi is installed in the project's image.
 - **pi saves its settings through the link.** `/settings`, `/model` and `pi config` write
   `settings.json`. With the mount above, they rewrite your host file. With a `readonly`
   mount, they fail.
-- **`auth.json`** beside it holds your sign-ins and keys: don't link one in.
+- **`auth.json`** beside it holds your sign-ins and keys: don't link your host's file in
+  (use `[pi] auth = "shared"` [above](#sign-in-once-across-projects) to share sign-ins
+  across projects).
 - `args` in `[pi]` adds flags before your own on every `pandora pi`. pi takes a subcommand
   only as its first word: with any `args`, `pandora pi install ...` sends "install ..." to
   the model as a prompt. Run subcommands as `pandora exec pi install ...` then.

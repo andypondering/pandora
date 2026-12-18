@@ -44,9 +44,15 @@ not `down -v`.
 Other ways in take a token:
 
 - **In [`env`](../config.md#env)**, in your user config or the project's local file:
-  `COPILOT_GITHUB_TOKEN` (or `GH_TOKEN`, `GITHUB_TOKEN`; the first set wins). It overrides a
-  stored sign-in.
+  `COPILOT_GITHUB_TOKEN` (or `GH_TOKEN`, `GITHUB_TOKEN`; the first set wins). Put
+  `env = ["COPILOT_GITHUB_TOKEN"]` in your user config (`~/.config/pandora/config.toml`)
+  to sign in once across every project. It overrides a stored sign-in.
 - **`pandora copilot login --with-token`**, which reads the token from stdin.
+
+`[copilot] auth = "shared"` is not supported: copilot stores its plain-text sign-in in
+`~/.copilot/config.json` alongside trusted folders and plugins, so credentials cannot be
+separated from settings without sharing `~/.copilot`
+([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
 
 The agent can read the token and use it from anywhere the firewall allows, until it expires
 or you revoke it. Beyond the sign-in above, each token hands the agent more than the one

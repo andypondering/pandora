@@ -44,9 +44,29 @@ Other ways in, each handing the agent more than the one before:
   your user config or the project's local file; or `pandora codex login --with-api-key`,
   which reads the key from stdin. The agent can use the key from anywhere the firewall
   allows until you revoke it: use a key made for this project.
-- **Copy a sign-in from your host**: `pandora cp ~/.codex/auth.json :/home/agent/.codex/auth.json`.
-  It holds your host session's tokens, refresh token included: the agent can use your
-  account as your host does, and revoking them signs your host out too.
+- **A ChatGPT access token (Business and Enterprise)**: `CODEX_ACCESS_TOKEN` in
+  [`env`](../config.md#env) (created in your ChatGPT admin settings with a finite lifetime).
+  Not available for personal Plus/Pro subscriptions.
+- **Shared sign-in across projects (ChatGPT Plus/Pro)**: in `~/.config/pandora/config.toml`
+  (or `.pandora/config.local.toml`):
+
+  ```toml
+  [codex]
+  auth = "shared"
+  ```
+
+  Then `pandora up` (recreates the agent container when changed). Pandora mounts the shared
+  volume `pandora-auth-codex` and links `~/.codex/auth.json` into it while keeping each
+  project's settings and sessions in its own volume. `pandora down -v` and `pandora move`
+  leave `pandora-auth-codex` intact; manage it with plain Docker volume commands. Switching
+  back to `auth = "project"` unlinks `~/.codex/auth.json` without migrating credentials.
+  Because `auth.json` is writable, any project with `[codex] auth = "shared"` (and any
+  other agent in that container) can overwrite or delete it; concurrent containers sharing
+  one `auth.json` rely on Codex's own lock and can still race on token refresh
+  ([config.md](../config.md#agent-settings)).
+
+Avoid copying `~/.codex/auth.json` across projects or from your host: OpenAI rotates refresh
+tokens, so a refresh in one copy invalidates the other copies.
 
 The firewall allows codex's runtime domains automatically: `chatgpt.com` (models, with a
 ChatGPT sign-in), `auth.openai.com` (sign-in and token refresh) and `api.openai.com` (an API

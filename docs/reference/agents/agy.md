@@ -29,10 +29,17 @@ pandora agy
 ```
 
 The first run in a project asks you to sign in, as on your host. You sign in once **per
-project**: agy's settings and sessions live in a project volume at `~/.gemini`, and its
-sign-in in a project volume at `~/.config/antigravity` (where agy stores it when no keyring
-is available, as in the container). Both survive `stop`, `down` and recreates, but not
+project**: agy's settings, sessions, and file-fallback Google OAuth token
+(`antigravity-oauth-token-unified`) live in a project volume at `~/.gemini` (under
+`~/.gemini/antigravity-cli/`), and its credential scope and plugin secrets in a project
+volume at `~/.config/antigravity`. Both survive `stop`, `down` and recreates, but not
 `down -v`.
+
+`[agy] auth = "shared"` is not supported: without a keyring, agy writes its Google OAuth
+token to `~/.gemini/antigravity-cli/` (next to settings and sessions) via temp-file rename
+(replacing symlinks) and offers no option to relocate only the token file; Pandora does
+not share whole config directories across projects
+([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
 
 The firewall allows agy's runtime domains automatically: `cloudcode-pa.googleapis.com` and
 `daily-cloudcode-pa.googleapis.com` (its service and its telemetry; telemetry can't be
@@ -86,9 +93,10 @@ stops agy with an error. Running `agy` by hand inside the container skips your s
 
 - **A folder of its own, never your host's `~/.gemini`.** That holds settings that name
   commands your host's agy runs, such as MCP servers: through a writable mount, the agent
-  could plant its own ([`mounts`](../config.md#mounts)). Your host's sign-in is in its
-  keyring, or in `~/.config/antigravity` without one: a mount of that dir hands the agent
-  your sign-in, even read-only.
+  could plant its own ([`mounts`](../config.md#mounts)). Without a keyring,
+  `~/.gemini/antigravity-cli/` also holds your host's Google OAuth token, and
+  `~/.config/antigravity` holds plugin secrets: a mount hands them to the agent even
+  read-only.
 - **Mount the folder, not each file**
   ([why](../../how-to/agents.md#use-your-own-agent-settings)).
 - **Link files into `~/.gemini`, not over it.** agy writes sessions and logs in

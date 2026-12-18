@@ -38,6 +38,30 @@ serves token refresh, and `platform.claude.com`, the sign-in's token exchange. C
 telemetry hosts stay blocked and show up in `pandora logs`. If a sign-in ever fails, look
 in `pandora logs` first.
 
+### Sign in once across projects
+
+Pass a subscription OAuth token via [`env`](../config.md#env): run `claude setup-token` on
+your host to create a 1-year token, export it as `CLAUDE_CODE_OAUTH_TOKEN`, and list the
+name in `~/.config/pandora/config.toml` (or `.pandora/config.local.toml`):
+
+```toml
+env = ["CLAUDE_CODE_OAUTH_TOKEN"]
+```
+
+A bare name takes your shell's value. The token lasts one year and overrides a stored
+`/login` sign-in; it does not support Remote Control or `claude.ai` connectors, and
+`claude --bare` ignores it. Non-interactive runs (`pandora claude -p "..."`) work on an
+empty `~/.claude` without prompting; interactive `pandora claude` skips login while still
+showing the one-time theme picker, security notes, and folder-trust prompt per project.
+The agent can read the token and use it from anywhere the firewall allows until it expires
+or you revoke it ([`env`](../config.md#env)).
+
+`[claude] auth = "shared"` is not supported: claude stores `.credentials.json` at the root
+of `~/.claude` and replaces the file on token refresh (breaking a symlink), while
+`CLAUDE_CONFIG_DIR` moves settings, hooks, plugins and sessions together, and Pandora does
+not share whole config directories across projects
+([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
+
 ### An API key or another endpoint
 
 Instead of signing in, claude can use an API key, or any Anthropic-compatible API: pass its

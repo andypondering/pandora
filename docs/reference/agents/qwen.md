@@ -30,6 +30,14 @@ The first run in a project asks how to sign in (`/auth` changes it later). You s
 **per project**: qwen's sign-in, sessions and settings live in a project volume at
 `~/.qwen`, which survives `stop`, `down` and recreates, but not `down -v`.
 
+Neither an env subscription token nor `[qwen] auth = "shared"` is supported: qwen opens
+`~/.qwen/subscription_credentials.json` without following symlinks (`O_NOFOLLOW`) at the
+root of `~/.qwen` and writes provider state into `~/.qwen/settings.json`, and Pandora does
+not share whole config directories across projects
+([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
+For multi-project or unattended container use, pass an API key in
+[`env`](../config.md#env) ([below](#an-api-key-or-another-endpoint)).
+
 The firewall allows the Qwen account sign-in automatically: `auth.qwen.ai` and
 `chat.qwen.ai`, and the account's API, `api.qwen.ai`. Qwen's usage statistics stay blocked,
 and Pandora sets `QWEN_USAGE_STATISTICS_ENABLED=0`; its update check is blocked by the
