@@ -2,105 +2,49 @@
 
 Your app runs in Docker, and the agent needs to see it run. By default the agent container
 can't run containers itself: Pandora drops all its capabilities and keeps Docker's default
-seccomp profile, which blocks the namespaces a container runtime needs. There are four ways,
-safest first.
+seccomp profile, which blocks the namespaces a container runtime needs. There are four ways
+around that. This page covers what each opens and, for containers inside the agent
+container, what still holds. Setting each one up:
+[how-to/docker-in-docker.md](../how-to/docker-in-docker.md).
 
-## Quick ref
+## Four ways to give the agent Docker, compared
 
-| Way | The agent can | What it hands over |
-|---|---|---|
-| [Run the app on your Docker](#run-the-app-on-your-docker) | reach the app's published ports | nothing more: the sandbox stays whole |
-| [Containers inside the agent container](#containers-inside-the-agent-container) | run, build and compose containers with rootless Podman, behind the firewall | more of the host's kernel: user namespaces, mounts |
-| [A separate daemon's socket](#a-separate-daemons-socket) | run containers on that daemon | that daemon and its user; its containers' traffic skips the firewall |
-| [The host's Docker socket](#the-hosts-docker-socket) | run containers on your host | root on your host: the sandbox is gone |
+From the smallest blast radius to the largest; convenience runs the other way:
+
+| Way | The agent can | Starts and rebuilds the app itself | What it hands over |
+|---|---|---|---|
+| [Run the app on your Docker](#run-the-app-on-your-docker) | reach the app's published ports | no | nothing more: the sandbox stays whole |
+| [Containers inside the agent container](#containers-inside-the-agent-container) | run, build and compose containers with rootless Podman, behind the firewall | yes | more of the host's kernel: user namespaces, mounts |
+| [A separate daemon's socket](#a-separate-daemons-socket) | run containers on that daemon | yes | that daemon and its user; its containers' traffic skips the firewall |
+| [The host's Docker socket](#the-hosts-docker-socket) | run containers on your host | yes | root on your host: the sandbox is gone |
 
 ## Run the app on your Docker
 
-You run the app, from the agent's commits; the agent reaches it over the network.
+You run the app from the agent's commits; the agent reaches its published ports through the
+firewall, as [a server on your host](../how-to/firewall.md#reach-a-server-on-your-host).
+Published on Docker's bridge address, a port is reachable from containers on Docker's
+bridge, the agent's included, and not from your LAN.
 
-1. **Publish the ports** the agent needs, in your Compose file or `docker run -p`. Bound to
-   `127.0.0.1` they are out of the agent's reach; bound to all addresses they are on your
-   network too. Docker's bridge address (`172.17.0.1` on a default install) is reachable from
-   the agent and from nowhere else:
-
-   ```yaml
-   ports: ["172.17.0.1:8000:8000"]
-   ```
-
-2. **Allowlist the port** on Docker's name for your host ([firewall.md](firewall.md)):
-
-   ```toml
-   firewall.allowlist = ["host-gateway:8000"]
-   ```
-
-   The agent then connects to `http://host.docker.internal:8000`.
-
-3. **Run the agent's commits** from a worktree beside your checkout:
-
-   ```sh
-   git fetch pandora
-   git worktree add --detach ../myproject-agent pandora/feature
-   cd ../myproject-agent && docker compose up --build -d
-   ```
-
-   After the agent commits again: `git fetch pandora`, `git checkout --detach
-   pandora/feature`, and `docker compose up --build -d` once more.
-
-The agent can't start, rebuild or restart the app. Say so in its instructions (`CLAUDE.md`,
-`AGENTS.md`), for example: "The app runs outside your sandbox at
-`http://host.docker.internal:8000`. To see a change, commit it and ask the user to restart
-the app." What you run from the agent's commits runs with your rights: review them first, as
-for any code you run ([security.md](security.md)).
+The agent can't start, rebuild or restart the app: each change waits for you. In return the
+container keeps its full wall, and what runs on your host is code you reviewed first, as
+for any of the agent's commits ([security.md](security.md#review-the-agents-commits)).
 
 ## Containers inside the agent container
 
-The agent runs its own containers with rootless Podman, in its own container. Turn it on in
-two places, then run `pandora up`:
+The agent runs its own containers with rootless Podman, inside the agent container
+([`nested_containers`](../reference/config.md#nested_containers)). Its containers share the
+agent's network, so the firewall's allowlist applies to them, and their lookups go through
+the firewall's resolver as the agent's do. Podman also lists Google's DNS servers in its
+containers, since the agent's resolver is a local address: the firewall blocks those
+queries. Paths are the agent's: a bind mount names a path in the agent's clone. Podman's
+storage lives in a volume, since its overlay can't stack on the container's own.
 
-```toml
-# .pandora/config.toml, or your user or local file
-nested_containers = true
-```
+### What nested containers hand over
 
-```dockerfile
-# .pandora/Dockerfile: uncomment the extension's line
-RUN pandora-install podman
-```
-
-The agent then has `podman`, a `docker` command that runs Podman, and Compose:
-
-```sh
-podman run --rm docker.io/library/alpine echo hi
-podman build -t app .
-podman system service -t 0 &   # Compose talks to this API; once per container start
-podman compose up              # or: docker compose up
-```
-
-- **Its containers are behind the firewall**: they share the agent's network, so they reach
-  what the agent reaches. Pulling an image needs the registry's domains in the allowlist, for
-  Docker Hub: `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com`.
-  Podman also lists Google's DNS servers in its containers, since the agent's resolver is a
-  local address: the firewall blocks those queries, and `pandora logs firewall` shows them.
-  Lookups go through the firewall's resolver as the agent's do.
-- **Paths are the agent's**: `-v ./src:/app` mounts the agent's clone.
-- **Images and containers live in a volume**, `pandora-<key>-containers`: they survive a
-  recreate of the agent container; `down -v` removes them with the project's other volumes.
-- `up` refuses the key when the project image lacks the extension, or holds a setuid or
-  setgid program (below).
-
-Know what it hands over. The agent container gets `SETUID` and `SETGID` (for `newuidmap`,
-which maps the agent's 65536 sub-IDs), loses `no-new-privileges`, and runs with a seccomp
-profile that adds namespace and mount calls to Docker's default. The base images keep no
-setuid program, so nothing in the container uses the lost `no-new-privileges`, and `up`
-keeps it so: it refuses an image with a setuid or setgid program, or a file with the
-`cap_setuid` or `cap_setgid` capability other than `/usr/bin/newuidmap` and
-`/usr/bin/newgidmap`, and names them. Such a program, `sudo` for one, would run as user ID 0, which is the host's root, and
-the unmasked `/proc/sys` (below) lets that user take over the host. Remove them in `.pandora/Dockerfile`:
-`RUN chmod ug-s <path>`, or `setcap -r <path>`. The check covers the image only: `mounts`
-and volumes come without `nosuid`, so mount no host dir that holds such a program, even
-`readonly`. The firewall's
-rules stay out of reach: what the agent gains, it gains inside namespaces it creates. The
-cost is the kernel:
+The agent container gets `SETUID` and `SETGID` (for `newuidmap`, which maps the agent's
+65536 sub-IDs), loses `no-new-privileges`, and runs with a seccomp profile that adds
+namespace and mount calls to Docker's default. It also gets `/dev/net/tun`, which Podman's
+network (pasta) needs. The cost is the kernel:
 
 - **User namespaces open kernel code to the agent.** Inside one, the agent has every
   capability over that namespace's objects, and reaches kernel code that unprivileged users
@@ -111,69 +55,69 @@ cost is the kernel:
   profile blocks it, this key's profile does not. Ubuntu restricts unprivileged user
   namespaces for this reason
   ([Ubuntu's post](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces)).
-  Keep your host's kernel up to date.
-- **Docker's masks on `/proc` and `/sys` are off** (`systempaths=unconfined`, which nested
-  container networks need): the files Docker hides keep only the kernel's own permissions.
+- **Docker's masks on `/proc` and `/sys` are off** so nested container networks can run:
+  the files Docker hides keep only the kernel's own permissions.
   The agent can read `/proc/interrupts`, `/proc/keys` (the keys it may view), `/proc/asound`,
   `/proc/scsi`, and parts of `/sys/firmware` and `/sys/devices/virtual/powercap`: they
   describe the host's hardware and firmware. `/proc/kcore` and `/proc/timer_list` stay root's,
   and writing any of them needs root on the host.
-- **The seccomp profile is narrower than none**: `io_uring`, `keyctl`, `bpf` and
-  `perf_event_open` stay blocked, as in Docker's default.
+- **Nested containers' users are host UIDs.** Docker doesn't remap the agent container's
+  users, so the agent's sub-IDs, 100000 to 165535, are the same numbers on the host. Most
+  distributions give that range to the first user they create (`/etc/subuid`), often you.
+  Files a nested container writes to a read-write bind mount (`mounts`) get those owners:
+  your own rootless containers see them as theirs, and removing them may take
+  `podman unshare` or root.
 
-Nested containers' users are host UIDs. Docker doesn't remap the agent container's users, so
-the agent's sub-IDs, 100000 to 165535, are the same numbers on the host. Most distributions
-give that range to the first user they create (`/etc/subuid`), often you. Files a nested
-container writes to an `rw` bind mount (`mounts`) get those owners: your own rootless
-containers see them as theirs, and removing them may take `podman unshare` or root.
+The warning, and what to keep patched: [`nested_containers`](../reference/config.md#nested_containers).
 
-Turn it on for projects whose work needs containers, on hosts you keep patched.
+### What still holds with nested containers
+
+What the agent gains, it gains inside namespaces it creates:
+
+- **The firewall's rules stay out of reach.** The firewall's network namespace belongs to
+  the host's user namespace, so capabilities in a namespace the agent creates give it no
+  `NET_ADMIN` there. Every nested process runs as the agent's user or one of its sub-IDs,
+  never as root on the host, and meets the same rules as the agent.
+- **No program raises the agent to root.** Its sub-IDs are fixed at 100000 to 165535, never
+  0, in a root-owned `/etc/subuid`. Only `newuidmap` and `newgidmap` carry file
+  capabilities, and the container's bounding set (`SETUID`, `SETGID`) clips any other. The
+  base images keep no setuid program, and `up` refuses a project image that has one, or a
+  file with `cap_setuid` or `cap_setgid` other than the two mappers: such a program, `sudo`
+  for one, would run as user ID 0, which is the host's root, and the unmasked `/proc/sys`
+  lets that user take over the host. The check covers the image only: `mounts` and volumes
+  come without `nosuid` ([`mounts`](../reference/config.md#mounts)).
+- **Read-only mounts stay read-only**: mounts the agent container inherits stay locked
+  inside its namespaces.
+- **The seccomp profile is narrower than none**: `io_uring`, `keyctl`, `bpf`,
+  `perf_event_open` and `userfaultfd` stay blocked, as in Docker's default.
 
 ## A separate daemon's socket
 
 The agent drives a Docker daemon of its own: a rootless daemon under a dedicated user, or a
-daemon in a VM or on another machine. Mount its socket in your machine config or local file:
-
-```toml
-mounts = ["type=bind,src=/run/docker-agent/docker.sock,dst=/var/run/docker.sock"]
-```
-
-The agent container also needs a `docker` client (install it in `.pandora/Dockerfile`) and
-permission on the socket. Know what it gives the agent:
+daemon in a VM or on another machine. It gets:
 
 - **Whatever that daemon can do**: a rootless daemon has the rights of the user it runs as,
-  so run it as a dedicated user, never as yours; a daemon in a VM has that VM.
-- **Containers it starts bypass Pandora's firewall**: their traffic leaves from that daemon,
-  not through the agent's network.
-- **Paths are that daemon's**: `docker run -v ./src:/app` names a path on its host, where the
-  agent's clone is not. `docker build` works, since the client sends the build context;
-  bind mounts of the agent's code don't.
+  so a dedicated user, never yours; a daemon in a VM has that VM.
+- **Containers outside the firewall**: their traffic leaves from that daemon, not through
+  the agent's network.
+- **That daemon's paths**: `docker run -v ./src:/app` names a path on the daemon's host,
+  where the agent's clone is not. `docker build` works, since the client sends the build
+  context; bind mounts of the agent's code don't.
+
+The warning: [`mounts`](../reference/config.md#mounts).
 
 ## The host's Docker socket
-
-```toml
-mounts = ["type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock"]
-```
 
 - **Access to the socket is root on the Docker host**: the agent can start a privileged
   container or mount any host path, escaping the container and clone mode's protection.
 - **Containers started through it run beside Pandora's, not inside it**: they bypass the
   firewall.
-- **`docker run -v` paths resolve on the Docker host**, not in the Pandora container.
-- The agent container needs a `docker` client and permission on the socket, as above.
+- **`docker run -v` paths resolve on the Docker host**, not in the agent container.
 
-Use it only when the agent's work needs Docker and you accept that the sandbox is gone.
+The warning: [`mounts`](../reference/config.md#mounts).
 
 ## A rootful daemon inside the agent container
 
 Pandora has no option for it: a rootful Docker daemon needs `--privileged`, which is root on
 the host and, since the agent shares the firewall's network namespace, the power to remove
-the firewall's rules. Rootless Podman above does the agent's work without it.
-
-## How other tools do it
-
-- **Docker Sandboxes** (`sbx`): each sandbox is a microVM with its own Docker daemon.
-- **Dev containers**: the `docker-in-docker` feature runs the container `--privileged`;
-  `docker-outside-of-docker` mounts the host's socket.
-- **Sysbox** and Coder's **envbox**: a container runtime that runs Docker inside an
-  unprivileged container, installed on the host as root.
+the firewall's rules. Rootless Podman does the agent's work without it.
