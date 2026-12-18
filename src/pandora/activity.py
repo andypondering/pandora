@@ -161,14 +161,16 @@ def save_firewall(project: Project, output: str) -> None:
 
 
 def _append_by_config(project: Project, text: str, name: str) -> None:
-    cfg = config.load(project.config_root, os.environ)
+    cfg = config.load(project.config_root, os.environ, instance=project.instance)
     d = cfg.log_dir_for(project.key)
     append(d, text, max_size=cfg.log_size(), max_file=cfg.log_files(), name=name)
 
 
 def log_dir(project: Project) -> Path:
     """The dir of project's log, by its config's log.dir."""
-    return config.load(project.config_root, os.environ).log_dir_for(project.key)
+    return config.load(project.config_root, os.environ, instance=project.instance).log_dir_for(
+        project.key
+    )
 
 
 def line(source: str, message: str, when: time.struct_time) -> str:

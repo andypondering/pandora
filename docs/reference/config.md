@@ -25,12 +25,14 @@ Four TOML files, read in this order ([Merging](#merging)):
 | `symlinks` | string[] | `[]` | appended; a link path's last entry wins |
 | `repos` | string[] | `[]` | appended |
 | `dest` | string | the repo's dir name | last file wins |
+| `instance` | string | none (default instance) | last file wins |
 | `env` | string[] | `[]` | appended; a name's last value wins |
 | `env_file` | path[] | `[]` | appended |
 | `nested_containers` | bool | `false` | last file wins |
 | `ports` | string[] | `[]` | appended; a host address and port's last entry wins |
 | `post_start` | string[] | `[]` | appended |
 | `images.build` | bool | `false` | last file wins |
+| `images.dockerfile` | path | `.pandora/Dockerfile` | last file wins |
 | `git.name` | string | host git's `user.name` | last file wins |
 | `git.email` | string | host git's `user.email` | last file wins |
 | `log.dir` | path | Pandora's state dir | last file wins |
@@ -46,6 +48,7 @@ Four TOML files, read in this order ([Merging](#merging)):
 | `<agent>.mounts` | string[] | `[]` | appended, after the same file's `mounts` |
 | `<agent>.symlinks` | string[] | `[]` | appended, after the same file's `symlinks` |
 | `<agent>.firewall.allowlist` | string[] | `[]` | unioned with `firewall.allowlist` |
+| `instances.<name>.<key>` | table | `{}` | merged after base layers for instance `<name>` |
 
 Types:
 
@@ -120,11 +123,14 @@ A later file's setting wins; lists from every file are combined:
   given twice is Docker's error.
 - **`symlinks`** are made in file order: for a link path given twice, the last one wins.
 - **`repos`** from every file apply, in file order; two entries for one clone are refused.
-- **`git.*`, `log.*`, `session.*`, `images.build`, `firewall.check_hostnames`,
+- **`git.*`, `log.*`, `session.*`, `images.build`, `images.dockerfile`, `instance`, `firewall.check_hostnames`,
   `nested_containers` and `<agent>.skip_permissions`**: the last file that sets one wins.
 - **`<agent>.args`, `<agent>.mounts`, `<agent>.symlinks`** from every file apply, in file
   order. Within a file, an installed agent's `mounts` and `symlinks` come after the file's
   top-level ones: a later file's link wins over an earlier file's, table or not.
+- **`[instances.<name>]`** overrides for the selected instance merge in file order after all
+  base layers (`system`, `user`, `project`, `local`, then each file's `[instances.<name>]`).
+  `firewall.denylist` remains final across every layer, base and instance alike.
 
 ## Keys
 
@@ -455,6 +461,33 @@ local build: it lacks the release's digest ([images.md](images.md#pinned-digests
 images.build = true
 ```
 
+### `images.dockerfile`
+
+`path`, default `.pandora/Dockerfile` (in the main worktree, or the current worktree with
+`-W`); the last file that sets it wins.
+
+Dockerfile built for the project image (`pandora build` and `pandora up`). Relative paths
+resolve from each file's base directory, as for [`env_file`](#env_file), while the Docker
+build context stays `.pandora/` when that directory exists. Useful inside
+`[instances.<name>]` when each named instance installs its own agent or tools.
+
+```toml
+[instances.codex]
+images.dockerfile = ".pandora/Dockerfile.codex"
+```
+
+### `instance`
+
+`string`, default unset (the default instance); the last file that sets it wins.
+
+Selects a named instance when neither `--instance` nor `PANDORA_INSTANCE` is set, such as in
+a linked worktree's `.pandora/config.local.toml` used with `-W`. Names must be 1–32
+characters matching `[a-z0-9][a-z0-9_-]*` (no `.`). Not allowed inside `[instances.<name>]`.
+
+```toml
+instance = "codex"
+```
+
 ### `git.name`, `git.email`
 
 `string`, non-empty, default your `user.name` and `user.email` as host git resolves them in
@@ -581,6 +614,32 @@ project's sign-in in its own volume. Only agents with a separable sign-in store 
   manage or remove it with plain Docker volume commands. Switching between `"project"` and
   `"shared"` does not migrate credentials: sign in once in the new mode.
 
+### Instance overrides (`[instances.<name>]`)
+
+Overrides applied only when instance `<name>` is selected (`--instance <name>`,
+`PANDORA_INSTANCE=<name>`, or `instance = "<name>"`). `<name>` follows the same rule as
+[`instance`](#instance).
+
+An `[instances.<name>]` table accepts any top-level key, subtable (`firewall.*`, `images.*`,
+`git.*`, `log.*`, `session.*`) or agent table (`[instances.<name>.claude]`) except `instance`
+and `instances`. Pandora validates every `[instances.<name>]` table whenever it reads a
+config file, even when another instance is active.
+
+```toml
+[instances.codex]
+images.dockerfile = ".pandora/Dockerfile.codex"
+firewall.allowlist = ["api.openai.com"]
+env = ["OPENAI_API_KEY"]
+
+[instances.codex.codex]
+args = ["--model", "o3"]
+```
+
+For an active instance, Pandora merges the four base layers first (`system`, `user`,
+`project`, `local`), then each file's `[instances.<name>]` table in the same file order.
+Scalar settings win over base layers regardless of which file set the base layer; lists
+append and allowlists union, while `firewall.denylist` across all layers remains final.
+
 ## When a change takes effect
 
 Config is read at `up`. The agent command and `start` use the containers as they are:
@@ -595,7 +654,7 @@ Config is read at `up`. The agent command and `start` use the containers as they
 | `post_start` | the next start Pandora makes: `up --recreate` or `restart` to run it now |
 | `repos` | `up` clones a new entry; no recreate. A removed entry's clone stays until `down -v` |
 | `dest` | `up` refuses until `pandora repair` moves the clone ([how-to/git.md](../how-to/git.md#move-or-rename-the-repo)) |
-| `.pandora/Dockerfile` | `up`: rebuilds, then asks to recreate the agent |
+| `.pandora/Dockerfile` (or `images.dockerfile`) | `up`: rebuilds, then asks to recreate the agent |
 | `git.*`, or your host git identity | `up` rewrites the gitconfig; a running agent container sees it at once |
 | `skip_permissions`, `args`, `session.*`, `ports` | the next agent run (`pandora AGENT`, `pandora exec`) |
 | `images.build` | the next `up` or `build` that finds this release's base or firewall image missing |

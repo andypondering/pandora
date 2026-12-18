@@ -1074,3 +1074,118 @@ def test_post_start_refuses_a_non_list(tmp_path):
 def test_merge_post_start_appended_in_file_order():
     files = [Config(post_start=("a",)), Config(), Config(post_start=("b", "c"))]
     assert merge(files).post_start == ("a", "b", "c")
+
+
+def test_instance_and_images_dockerfile_parse_and_merge(tmp_path):
+    cfg = load_text(
+        tmp_path, 'instance = "codex"\nimages.dockerfile = ".pandora/Dockerfile.codex"\n'
+    )
+    assert cfg.instance == "codex"
+    assert cfg.images_dockerfile == MAIN / ".pandora" / "Dockerfile.codex"
+    assert merge([cfg, Config(instance="other")]).instance == "other"
+    assert (
+        merge([cfg, Config(images_dockerfile=MAIN / "Df")]).images_dockerfile
+        == MAIN / "Df"
+    )
+
+
+def test_instance_and_images_dockerfile_validation(tmp_path):
+    assert "instance must be a string" in refused(tmp_path, "instance = 1")
+    assert "invalid instance name" in refused(tmp_path, 'instance = "a.b"')
+    assert "images.dockerfile must be a non-empty string" in refused(
+        tmp_path, 'images.dockerfile = ""'
+    )
+    assert "images.dockerfile must be a non-empty string" in refused(
+        tmp_path, "images.dockerfile = 1"
+    )
+
+
+def test_instances_tables_parse_and_validate_eagerly(tmp_path):
+    cfg = load_text(
+        tmp_path,
+        """
+        [instances.codex]
+        dest = "codex-ws"
+        env = ["A=1"]
+        images.build = true
+        images.dockerfile = ".pandora/Dockerfile.codex"
+        firewall.allowlist = ["api.openai.com"]
+        git.name = "Codex"
+        log.max_file = 9
+        session.request_timeout = 20
+
+        [instances.codex.fake]
+        args = ["--model", "o3"]
+        skip_permissions = false
+
+        [instances.empty]
+        """,
+    )
+    assert set(cfg.instances) == {"codex"}  # empty table sets nothing
+    codex = cfg.instances["codex"]
+    assert codex.dest == "codex-ws"
+    assert codex.env == ("A=1",)
+    assert codex.images_build is True
+    assert codex.images_dockerfile == MAIN / ".pandora/Dockerfile.codex"
+    assert codex.allowlist == ("api.openai.com",)
+    assert codex.git_name == "Codex"
+    assert codex.log_max_file == 9
+    assert codex.session_request_timeout == 20
+    assert codex.agents_settings["fake"].args == ("--model", "o3")
+    assert codex.agents_settings["fake"].skip_permissions is False
+
+    assert "invalid instance name" in refused(tmp_path, '[instances."Bad.Name"]\nenv = ["A=1"]')
+    assert "instances.codex must be a table" in refused(tmp_path, "instances.codex = 1")
+    assert "cannot be set inside an instance table" in refused(
+        tmp_path, '[instances.codex]\ninstance = "other"'
+    )
+    assert "cannot be set inside an instance table" in refused(
+        tmp_path, '[instances.codex.instances.sub]\nenv = ["A=1"]'
+    )
+    assert "unknown key instances.codex.bogus" in refused(
+        tmp_path, "[instances.codex]\nbogus = 1"
+    )
+
+
+def test_load_layers_merges_instance_overrides_after_all_base_layers(project):
+    main, env = project
+    user = Path(env["PANDORA_CONFIG_DIR"])
+    (user / "config.toml").write_text(
+        'firewall.allowlist = ["user.example"]\n'
+        '[instances.codex]\n'
+        'git.name = "User Codex"\n'
+        'firewall.allowlist = ["api.openai.com"]\n'
+        'env = ["FROM=user-inst"]\n'
+    )
+    (main / PROJECT_FILE).write_text(
+        'git.name = "Project Base"\n'
+        'firewall.denylist = ["blocked.example"]\n'
+        'env = ["FROM=proj-base"]\n'
+        '[instances.codex]\n'
+        'firewall.allowlist = ["blocked.example", "extra.example"]\n'
+    )
+    (main / LOCAL_FILE).write_text(
+        '[instances.codex]\n'
+        'env = ["FROM=local-inst"]\n'
+    )
+
+    layers = load_layers(main, env, instance="codex")
+    assert [name for name, _, _ in layers] == [
+        "system",
+        "user",
+        "project",
+        "local",
+        "user [instances.codex]",
+        "project [instances.codex]",
+        "local [instances.codex]",
+    ]
+    merged = load(main, env, instance="codex")
+    assert merged.git_name == "User Codex"  # user instance override beats project base
+    assert merged.env == ("FROM=proj-base", "FROM=user-inst", "FROM=local-inst")
+    assert merged.allowlist == ("user.example", "api.openai.com", "blocked.example", "extra.example")
+    assert merged.denylist == ("blocked.example",)
+    # Base load without instance ignores [instances.codex]
+    base = load(main, env)
+    assert base.git_name == "Project Base"
+    assert base.env == ("FROM=proj-base",)
+    assert base.allowlist == ("user.example",)

@@ -652,7 +652,7 @@ def _note_worktree(p: project.Project) -> None:
         _say(note)
 
 
-Layers = Sequence[tuple[config.Layer, Path, config.Config]]
+Layers = Sequence[tuple[str, Path, config.Config]]
 
 
 def config_text(

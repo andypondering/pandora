@@ -414,3 +414,17 @@ def test_read_with_tail_has_no_gap_across_writes_and_rotation(tmp_path):
     activity.append(tmp_path, "line2\nline3\n", max_size=12, max_file=3)
     assert tail.read_new() == ["line2", "line3"]
     assert tail.read_new() == []
+
+
+def test_activity_respects_per_instance_log_dir_override(tmp_path):
+    (tmp_path / ".pandora").mkdir()
+    (tmp_path / ".pandora" / "config.toml").write_text(
+        '[instances.codex]\nlog.dir = "codex-logs"\n'
+    )
+    inst = Project(
+        main_worktree=tmp_path, here=tmp_path, key="k-codex",
+        state_dir=tmp_path / "state", instance="codex",
+    )  # fmt: skip
+    assert activity.log_dir(inst) == tmp_path / "codex-logs" / "k-codex"
+    activity.write(inst, "up", "created")
+    assert (tmp_path / "codex-logs" / "k-codex" / "activity.log").is_file()

@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal, NamedTuple, TypeVar
 
 from pandora import HOST_GIT, Error, agents, firewall
-from pandora.project import RepoEntry, state_home
+from pandora.project import RepoEntry, state_home, validate_instance
 
 KNOWN_AGENTS = agents.names()
 
@@ -35,7 +35,7 @@ Layer = Literal["system", "user", "project", "local"]
 _TABLES = {
     "firewall": {"allowlist", "denylist", "check_hostnames", "private_dns"},
     "git": {"name", "email"},
-    "images": {"build"},
+    "images": {"build", "dockerfile"},
     "log": {"dir", "max_size", "max_file"},
     "session": {
         "request_timeout",
@@ -46,6 +46,7 @@ _TABLES = {
 }
 _PLAIN = {
     "dest",
+    "instance",
     "mounts",
     "symlinks",
     "repos",
@@ -67,6 +68,7 @@ def key_names() -> set[str]:
         _PLAIN
         | {f"{t}.{k}" for t, keys in _TABLES.items() for k in keys}
         | {f"<agent>.{k}" for k in agent}
+        | {"instances.<name>.<key>"}
     )
 
 
@@ -115,16 +117,19 @@ class Config:
     private_dns: tuple[str, ...] = ()  # domains whose answers may hold private addresses
     nested_containers: bool | None = None  # None: not set in this file, which means false
     images_build: bool | None = None  # None: not set in this file, which means pull
+    images_dockerfile: Path | None = None
     mounts: tuple[str, ...] = ()  # `docker --mount` values, bind sources made absolute
     # (target, link), absolute in the container
     symlinks: tuple[tuple[str, str], ...] = ()
     repos: tuple[RepoEntry, ...] = ()
     dest: str | None = None  # the primary's clone under /workspaces; None: its dir name
+    instance: str | None = None
     env: tuple[str, ...] = ()  # `docker -e` values: KEY=VAL, or KEY for the host's
     env_file: tuple[Path, ...] = ()
     ports: tuple[Port, ...] = ()
     post_start: tuple[str, ...] = ()  # shell lines, after each start Pandora makes
     agents_settings: Mapping[str, AgentSettings] = field(default_factory=dict)
+    instances: Mapping[str, "Config"] = field(default_factory=dict)
     git_name: str | None = None
     git_email: str | None = None
     log_max_size: str | None = None  # None: not set in this file; "-1": unlimited
@@ -247,15 +252,24 @@ def config_files(root: Path, env: Mapping[str, str]) -> list[tuple[Layer, Path, 
 
 
 def load_layers(
-    root: Path, env: Mapping[str, str]
-) -> list[tuple[Layer, Path, Config]]:
-    """Each layer's file and its config, in merge order; a missing file's is empty."""
-    return [(name, f, load_file(f, env, base)) for name, f, base in config_files(root, env)]
+    root: Path, env: Mapping[str, str], *, instance: str | None = None
+) -> list[tuple[str, Path, Config]]:
+    """Each layer's file and its config, in merge order (base layers, then
+    `[instances.<instance>]` overrides); a missing file's is empty."""
+    raw = [(name, f, load_file(f, env, base)) for name, f, base in config_files(root, env)]
+    layers: list[tuple[str, Path, Config]] = [
+        (name, f, replace(c, instances={})) for name, f, c in raw
+    ]
+    if instance is not None:
+        for name, f, c in raw:
+            if instance in c.instances:
+                layers.append((f"{name} [instances.{instance}]", f, c.instances[instance]))
+    return layers
 
 
-def load(root: Path, env: Mapping[str, str]) -> Config:
-    """The merged config for the worktree root; env expands paths."""
-    return merge(c for _, _, c in load_layers(root, env))
+def load(root: Path, env: Mapping[str, str], *, instance: str | None = None) -> Config:
+    """The merged config for the worktree root (and instance, if given); env expands paths."""
+    return merge(c for _, _, c in load_layers(root, env, instance=instance))
 
 
 def load_file(path: Path, env: Mapping[str, str], base: Path) -> Config:
@@ -283,11 +297,13 @@ def merge(configs: Iterable[Config]) -> Config:
         private_dns=tuple(dict.fromkeys(e for c in files for e in c.private_dns)),
         nested_containers=_last(c.nested_containers for c in files),
         images_build=_last(c.images_build for c in files),
+        images_dockerfile=_last(c.images_dockerfile for c in files),
         mounts=tuple(m for c in files for m in c.mounts),
         # in order: the last one wins
         symlinks=tuple(lk for c in files for lk in c.symlinks),
         repos=tuple(r for c in files for r in c.repos),
         dest=_last(c.dest for c in files),
+        instance=_last(c.instance for c in files),
         env=tuple(e for c in files for e in c.env),  # Docker keeps a name's last value
         env_file=tuple(f for c in files for f in c.env_file),
         ports=_merge_ports(p for c in files for p in c.ports),
@@ -376,81 +392,140 @@ def _host_git_config(main_worktree: Path, key: str, override: str) -> str:
 def _parse(
     data: dict[str, Any], env: Mapping[str, str], base: Path, file: Path
 ) -> Config:
-    _check_top_keys(data)
-    git = _git(_table(data, "git"))
-    log = _table(data, "log")
-    _check_keys(log, _TABLES["log"], "log.")
-    sess = _table(data, "session")
-    _check_keys(sess, _TABLES["session"], "session.")
-    imgs = _table(data, "images")
-    _check_keys(imgs, _TABLES["images"], "images.")
+    cfg = _parse_body(data, env, base, file, allow_instance=True)
+    raw_instances = _table(data, "instances")
+    instances: dict[str, Config] = {}
+    for name, table in raw_instances.items():
+        validate_instance(name)
+        if not isinstance(table, dict):
+            raise Error(f"instances.{name} must be a table")
+        if table:
+            instances[name] = _parse_body(
+                table, env, base, file, allow_instance=False, prefix=f"instances.{name}."
+            )
+    return replace(cfg, instances=instances)
+
+
+def _parse_body(
+    data: dict[str, Any],
+    env: Mapping[str, str],
+    base: Path,
+    file: Path,
+    *,
+    allow_instance: bool,
+    prefix: str = "",
+) -> Config:
+    _check_top_keys(data, allow_instance=allow_instance, prefix=prefix)
+    git = _git(_table(data, "git", prefix), prefix)
+    log = _table(data, "log", prefix)
+    _check_keys(log, _TABLES["log"], f"{prefix}log.")
+    sess = _table(data, "session", prefix)
+    _check_keys(sess, _TABLES["session"], f"{prefix}session.")
+    imgs = _table(data, "images", prefix)
+    _check_keys(imgs, _TABLES["images"], f"{prefix}images.")
+    fw = _table(data, "firewall", prefix)
+    _check_keys(fw, _TABLES["firewall"], f"{prefix}firewall.")
 
     def path(value: str, what: str) -> Path:
         return base / _expand(value, env, what)  # an absolute path wins
 
     return Config(
-        allowlist=_firewall_list(data, "allowlist"),
-        denylist=_firewall_list(data, "denylist"),
-        check_hostnames=_bool(_table(data, "firewall"), "check_hostnames", "firewall."),
-        private_dns=_private_dns(_table(data, "firewall")),
-        nested_containers=_bool(data, "nested_containers"),
-        images_build=_bool(imgs, "build", "images."),
+        allowlist=_firewall_list(fw, "allowlist", prefix),
+        denylist=_firewall_list(fw, "denylist", prefix),
+        check_hostnames=_bool(fw, "check_hostnames", f"{prefix}firewall."),
+        private_dns=_private_dns(fw, prefix),
+        nested_containers=_bool(data, "nested_containers", prefix),
+        images_build=_bool(imgs, "build", f"{prefix}images."),
+        images_dockerfile=(
+            None
+            if "dockerfile" not in imgs
+            else path(_nonempty_str(imgs["dockerfile"], f"{prefix}images.dockerfile"),
+                      f"{prefix}images.dockerfile")
+        ),
         mounts=tuple(
-            _mount(m, path) for m in _str_list(data.get("mounts", []), "mounts")
+            _mount(m, path, prefix)
+            for m in _str_list(data.get("mounts", []), f"{prefix}mounts")
         ),
         symlinks=tuple(
-            _link(e) for e in _str_list(data.get("symlinks", []), "symlinks")
+            _link(e, prefix)
+            for e in _str_list(data.get("symlinks", []), f"{prefix}symlinks")
         ),
         repos=tuple(
-            _repo(e, path, file) for e in _str_list(data.get("repos", []), "repos")
+            _repo(e, path, file, prefix)
+            for e in _str_list(data.get("repos", []), f"{prefix}repos")
         ),
-        dest=None if "dest" not in data else _primary_dest(data["dest"]),
-        env=tuple(_env_entry(e) for e in _str_list(data.get("env", []), "env")),
+        dest=None if "dest" not in data else _primary_dest(data["dest"], prefix),
+        instance=None if "instance" not in data else _instance_value(data["instance"]),
+        env=tuple(_env_entry(e, prefix) for e in _str_list(data.get("env", []), f"{prefix}env")),
         env_file=tuple(
-            path(f, f"env_file {f!r}")
-            for f in _str_list(data.get("env_file", []), "env_file")
+            path(f, f"{prefix}env_file {f!r}")
+            for f in _str_list(data.get("env_file", []), f"{prefix}env_file")
         ),
-        ports=tuple(_port(e) for e in _str_list(data.get("ports", []), "ports")),
-        post_start=tuple(_str_list(data.get("post_start", []), "post_start")),
+        ports=tuple(
+            _port(e, prefix) for e in _str_list(data.get("ports", []), f"{prefix}ports")
+        ),
+        post_start=tuple(_str_list(data.get("post_start", []), f"{prefix}post_start")),
         git_name=git.get("name"),
         git_email=git.get("email"),
-        log_max_size=_max_size(log.get("max_size")),
-        log_max_file=_positive(log.get("max_file"), "log.max_file"),
+        log_max_size=_max_size(log.get("max_size"), prefix),
+        log_max_file=_positive(log.get("max_file"), f"{prefix}log.max_file"),
         session_request_timeout=_positive(
-            sess.get("request_timeout"), "session.request_timeout"
+            sess.get("request_timeout"), f"{prefix}session.request_timeout"
         ),
         session_max_connections=_positive(
-            sess.get("max_connections"), "session.max_connections"
+            sess.get("max_connections"), f"{prefix}session.max_connections"
         ),
         session_push_fetch_timeout=_positive(
-            sess.get("git_push_fetch_timeout"), "session.git_push_fetch_timeout"
+            sess.get("git_push_fetch_timeout"), f"{prefix}session.git_push_fetch_timeout"
         ),
         session_stop_grace_period=_positive(
-            sess.get("stop_grace_period"), "session.stop_grace_period"
+            sess.get("stop_grace_period"), f"{prefix}session.stop_grace_period"
         ),
-        log_dir=None if "dir" not in log else path(_log_dir(log["dir"]), "log.dir"),
+        log_dir=(
+            None
+            if "dir" not in log
+            else path(_log_dir(log["dir"], prefix), f"{prefix}log.dir")
+        ),
         agents_settings={
-            a: _agent_settings(data, a, path) for a in KNOWN_AGENTS if data.get(a)
+            a: _agent_settings(data, a, path, prefix) for a in KNOWN_AGENTS if data.get(a)
         },  # an empty table (the templates' bare headers) sets nothing
     )
 
 
-def _check_top_keys(data: dict[str, Any]) -> None:
+def _check_top_keys(data: dict[str, Any], *, allow_instance: bool, prefix: str = "") -> None:
     allowed = set(_TABLES) | _PLAIN | set(KNOWN_AGENTS)
+    if allow_instance:
+        allowed |= {"instances"}
+    else:
+        allowed -= {"instance"}
     for key in data:
         if key not in allowed:
-            raise Error(f"unknown key {key}")
+            if not allow_instance and key in ("instance", "instances"):
+                raise Error(f"{prefix}{key} cannot be set inside an instance table")
+            raise Error(f"unknown key {prefix}{key}")
 
 
-def _firewall_list(data: dict[str, Any], key: str) -> tuple[str, ...]:
-    firewall = _table(data, "firewall")
-    _check_keys(firewall, _TABLES["firewall"], "firewall.")
-    entries = _str_list(firewall.get(key, []), key)
+def _instance_value(value: Any) -> str:
+    if not isinstance(value, str):
+        raise Error("instance must be a string")
+    return validate_instance(value)
+
+
+def _nonempty_str(value: Any, key: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise Error(f"{key} must be a non-empty string")
+    return value
+
+
+def _firewall_list(
+    firewall: dict[str, Any], key: str, prefix: str = ""
+) -> tuple[str, ...]:
+    entries = _str_list(firewall.get(key, []), f"{prefix}{key}")
     return tuple(_firewall_entry(e, key) for e in entries)
 
 
-def _private_dns(firewall: dict[str, Any]) -> tuple[str, ...]:
-    entries = _str_list(firewall.get("private_dns", []), "private_dns")
+def _private_dns(firewall: dict[str, Any], prefix: str = "") -> tuple[str, ...]:
+    entries = _str_list(firewall.get("private_dns", []), f"{prefix}private_dns")
     return tuple(_private_dns_entry(e) for e in entries)
 
 
@@ -469,11 +544,11 @@ def _bool(table: dict[str, Any], key: str, prefix: str = "") -> bool | None:
     return value
 
 
-def _git(table: dict[str, Any]) -> dict[str, str]:
-    _check_keys(table, _TABLES["git"], "git.")
+def _git(table: dict[str, Any], prefix: str = "") -> dict[str, str]:
+    _check_keys(table, _TABLES["git"], f"{prefix}git.")
     for key, value in table.items():
         if not isinstance(value, str) or not value:
-            raise Error(f"git.{key} must be a non-empty string")
+            raise Error(f"{prefix}git.{key} must be a non-empty string")
     return table
 
 
@@ -483,10 +558,10 @@ def _check_keys(table: dict[str, Any], allowed: set[str], prefix: str) -> None:
             raise Error(f"unknown key {prefix}{key}")
 
 
-def _table(data: dict[str, Any], key: str) -> dict[str, Any]:
+def _table(data: dict[str, Any], key: str, prefix: str = "") -> dict[str, Any]:
     value = data.get(key, {})
     if not isinstance(value, dict):
-        raise Error(f"{key} must be a table")
+        raise Error(f"{prefix}{key} must be a table")
     return value
 
 
@@ -507,19 +582,19 @@ def size_bytes(value: str) -> int | None:
     return int(float(m[1]) * 1024**power)
 
 
-def _max_size(value: Any) -> str | None:
+def _max_size(value: Any, prefix: str = "") -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        raise Error('log.max_size must be a string such as "20m"')
+        raise Error(f'{prefix}log.max_size must be a string such as "20m"')
     if size_bytes(value) == 0:
-        raise Error('log.max_size must be more than 0 ("-1": unlimited)')
+        raise Error(f'{prefix}log.max_size must be more than 0 ("-1": unlimited)')
     return value
 
 
-def _log_dir(value: Any) -> str:
+def _log_dir(value: Any, prefix: str = "") -> str:
     if not isinstance(value, str) or not value:
-        raise Error("log.dir must be a non-empty string")
+        raise Error(f"{prefix}log.dir must be a non-empty string")
     return value
 
 
@@ -596,26 +671,26 @@ def _firewall_range(value: str, key: str) -> str:
     return str(net)
 
 
-def _port(entry: str) -> Port:
+def _port(entry: str, prefix: str = "") -> Port:
     """A `ports` entry: Docker's `-p` syntax, TCP only, no ranges; bare: 127.0.0.1."""
     spec, _, proto = entry.partition("/")
     if proto not in ("", "tcp"):
-        raise Error(f"ports entry {entry!r}: TCP only")
+        raise Error(f"{prefix}ports entry {entry!r}: TCP only")
     m = _PORT.fullmatch(spec)
     if not m:
-        raise Error(f"ports entry {entry!r} is not [IP:]HOST:CONTAINER or PORT")
+        raise Error(f"{prefix}ports entry {entry!r} is not [IP:]HOST:CONTAINER or PORT")
     address = m["v6"] or m["v4"] or LOOPBACK
     try:
         ip = ipaddress.ip_address(address)
     except ValueError:
-        raise Error(f"ports entry {entry!r}: the host side takes an IP address") from None
+        raise Error(f"{prefix}ports entry {entry!r}: the host side takes an IP address") from None
     if bool(m["v6"]) != (ip.version == 6):  # brackets for IPv6 only
-        raise Error(f"ports entry {entry!r} is not [IP:]HOST:CONTAINER or PORT")
+        raise Error(f"{prefix}ports entry {entry!r} is not [IP:]HOST:CONTAINER or PORT")
     host = int(m["host"])
     container = int(m["container"] or host)
     for port in (host, container):
         if not 1 <= port <= 65535:
-            raise Error(f"ports entry {entry!r}: port {port} is not 1-65535")
+            raise Error(f"{prefix}ports entry {entry!r}: port {port} is not 1-65535")
     return Port(str(ip), host, container)
 
 
@@ -626,30 +701,32 @@ _PORT = re.compile(
 )
 
 
-def _env_entry(entry: str) -> str:
+def _env_entry(entry: str, prefix: str = "") -> str:
     """A `docker -e` value: KEY=VAL, or a bare KEY (the host's value)."""
     name = entry.partition("=")[0]
     if not _ENV_NAME.fullmatch(name):
-        raise Error(f"env entry {entry!r}: {name!r} is not a valid variable name")
+        raise Error(f"{prefix}env entry {entry!r}: {name!r} is not a valid variable name")
     return entry
 
 
-def _link(entry: str) -> tuple[str, str]:
+def _link(entry: str, prefix: str = "") -> tuple[str, str]:
     """A symlinks entry "target:link" as (target, link), `~/` made the agent's home."""
     parts = entry.split(":")
     if len(parts) != 2:
-        raise Error(f"symlinks entry {entry!r} is not target:link")
-    target, link = (_container_path(p, entry) for p in parts)
+        raise Error(f"{prefix}symlinks entry {entry!r} is not target:link")
+    target, link = (_container_path(p, entry, prefix) for p in parts)
     return target, link
 
 
-def _repo(entry: str, path: Callable[[str, str], Path], file: Path) -> RepoEntry:
+def _repo(
+    entry: str, path: Callable[[str, str], Path], file: Path, prefix: str = ""
+) -> RepoEntry:
     """A repos entry "HOST_PATH[:DEST]", as Docker's -v: another git repo, cloned at
     /workspaces/DEST; the host path from the file's base dir."""
     parts = entry.split(":")
     if len(parts) > 2 or not all(parts):
-        raise Error(f"repos entry {entry!r} is not HOST_PATH or HOST_PATH:DEST")
-    host = path(parts[0], f"repos entry {entry!r}")
+        raise Error(f"{prefix}repos entry {entry!r} is not HOST_PATH or HOST_PATH:DEST")
+    host = path(parts[0], f"{prefix}repos entry {entry!r}")
     dest = _dest(parts[1], entry) if len(parts) == 2 else None
     return RepoEntry(host, dest, file)
 
@@ -659,10 +736,10 @@ def _dest(dest: str, entry: str) -> str:
     return _workspaces_path(dest, f"repos entry {entry!r}: DEST", name)
 
 
-def _primary_dest(value: Any) -> str:
+def _primary_dest(value: Any, prefix: str = "") -> str:
     if not isinstance(value, str) or not value:
-        raise Error(f"dest must be a path inside /workspaces, not {value!r}")
-    return _workspaces_path(value, "dest", "<dir>")
+        raise Error(f"{prefix}dest must be a path inside /workspaces, not {value!r}")
+    return _workspaces_path(value, f"{prefix}dest", "<dir>")
 
 
 def _workspaces_path(dest: str, what: str, name: str) -> str:
@@ -678,56 +755,57 @@ def _workspaces_path(dest: str, what: str, name: str) -> str:
     return str(norm)
 
 
-def _container_path(path: str, entry: str) -> str:
+def _container_path(path: str, entry: str, prefix: str = "") -> str:
     if path == "~" or path.startswith("~/"):
         return AGENT_HOME + path[1:]
     if not path.startswith("/"):
-        raise Error(f"symlinks entry {entry!r}: {path!r} is not absolute or ~/...")
+        raise Error(f"{prefix}symlinks entry {entry!r}: {path!r} is not absolute or ~/...")
     return path
 
 
 def _agent_settings(
-    data: dict[str, Any], agent: str, path: Callable[[str, str], Path]
+    data: dict[str, Any], agent: str, path: Callable[[str, str], Path], prefix: str = ""
 ) -> AgentSettings:
-    table = _table(data, agent)
-    _check_keys(table, _AGENT_KEYS, f"{agent}.")
-    fw = _table(table, "firewall")
-    _check_keys(fw, _AGENT_FIREWALL, f"{agent}.firewall.")
+    table = _table(data, agent, prefix)
+    _check_keys(table, _AGENT_KEYS, f"{prefix}{agent}.")
+    fw = _table(table, "firewall", f"{prefix}{agent}.")
+    _check_keys(fw, _AGENT_FIREWALL, f"{prefix}{agent}.firewall.")
     return AgentSettings(
-        skip_permissions=_bool(table, "skip_permissions", f"{agent}."),
-        args=tuple(_str_list(table.get("args", []), f"{agent}.args")),
+        skip_permissions=_bool(table, "skip_permissions", f"{prefix}{agent}."),
+        args=tuple(_str_list(table.get("args", []), f"{prefix}{agent}.args")),
         mounts=tuple(
-            _mount(m, path)
-            for m in _str_list(table.get("mounts", []), f"{agent}.mounts")
+            _mount(m, path, f"{prefix}{agent}.")
+            for m in _str_list(table.get("mounts", []), f"{prefix}{agent}.mounts")
         ),
         symlinks=tuple(
-            _link(e) for e in _str_list(table.get("symlinks", []), f"{agent}.symlinks")
+            _link(e, f"{prefix}{agent}.")
+            for e in _str_list(table.get("symlinks", []), f"{prefix}{agent}.symlinks")
         ),
         # not `<agent>.allowlist`: shorter, but a second name to learn
         allowlist=tuple(
             _firewall_entry(e, "allowlist")
-            for e in _str_list(fw.get("allowlist", []), f"{agent}.firewall.allowlist")
+            for e in _str_list(fw.get("allowlist", []), f"{prefix}{agent}.firewall.allowlist")
         ),
-        auth=_auth_mode(table.get("auth"), agent),
+        auth=_auth_mode(table.get("auth"), f"{prefix}{agent}", agent),
     )
 
 
-def _auth_mode(value: Any, agent: str) -> AuthMode | None:
+def _auth_mode(value: Any, label: str, agent: str) -> AuthMode | None:
     if value is None:
         return None
     if value == "project":
         return "project"
     if value != "shared":
-        raise Error(f'{agent}.auth must be "project" or "shared"')
+        raise Error(f'{label}.auth must be "project" or "shared"')
     if agents.load(agent).auth is None:
         raise Error(
-            f'{agent}.auth = "shared" is not supported for {agent} '
+            f'{label}.auth = "shared" is not supported for {agent} '
             f"(see docs/reference/agents/{agent}.md)"
         )
     return "shared"
 
 
-def _mount(spec: str, path: Callable[[str, str], Path]) -> str:
+def _mount(spec: str, path: Callable[[str, str], Path], prefix: str = "") -> str:
     """spec with a bind's source made a path; the rest is Docker's to check."""
     # Docker's --mount is CSV, as encoding/csv reads it
     fields = next(csv.reader([spec]))
@@ -735,7 +813,7 @@ def _mount(spec: str, path: Callable[[str, str], Path]) -> str:
     if not any(k.lower() == "type" and v.lower() == "bind" for k, _, v in pairs):
         return spec
     out = [
-        f"{k}={path(v, f'mount {spec!r}')}" if k.lower() in ("src", "source") else f
+        f"{k}={path(v, f'{prefix}mount {spec!r}')}" if k.lower() in ("src", "source") else f
         for f, (k, _, v) in zip(fields, pairs, strict=True)
     ]
     buf = io.StringIO()

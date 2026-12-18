@@ -74,7 +74,7 @@ class Fake:
         monkeypatch.setattr(config, "write_gitconfig", lambda *a: self.log("gitconfig"))
         self.gets: list[tuple[str, bool]] = []  # (image, build) ensured
 
-        def ensure_base(p, *, build):
+        def ensure_base(p, *, build, dockerfile=None):
             self.gets.append(("base", build))
             self.log("ensure_base")
 
@@ -83,7 +83,7 @@ class Fake:
             return images.FIREWALL_TAG
 
         monkeypatch.setattr(images, "ensure_base", ensure_base)
-        monkeypatch.setattr(images, "build_project", lambda p: RUN_IMAGE)
+        monkeypatch.setattr(images, "build_project", lambda p, dockerfile=None: RUN_IMAGE)
         monkeypatch.setattr(images, "ensure_firewall", ensure_firewall)
         monkeypatch.setattr(images, "installed_agents", lambda i: (AGENT,))
         monkeypatch.setattr(firewall, "start", self.firewall_start)

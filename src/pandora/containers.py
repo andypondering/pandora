@@ -368,8 +368,8 @@ def up(
     session.make_socket_dir(project)  # makes the private state dir, before its files
     config.write_gitconfig(project.state_dir / "gitconfig", project.main_worktree, cfg)
     build = cfg.images_build is True
-    images.ensure_base(project, build=build)
-    run_image = images.build_project(project)
+    images.ensure_base(project, build=build, dockerfile=cfg.images_dockerfile)
+    run_image = images.build_project(project, dockerfile=cfg.images_dockerfile)
     fw_image = images.ensure_firewall(build=build)
     installed = images.installed_agents(run_image)
     _check_nested(cfg, run_image)
