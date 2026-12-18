@@ -33,6 +33,7 @@ secrets and ignored files are passed in, and how running dev servers are exposed
 | Resource limits | none | `--cpus`, `--memory` | - | - | `hostRequirements` (minimums), `runArgs` |
 | Detach and reattach a session | no | `-d`, `sbx attach` | - | the agent runs on the host | n/a |
 | Throwaway run | `pandora down -v` afterwards | `sbx run --rm` | inherent | `delete` | `--remove-existing-container` |
+| Several sandboxes per repo | `--instance NAME` | `sbx run --name` | inherent | multiple environments | named volumes/configs per repo |
 | Image refresh | `pandora build --no-cache` | `--pull`, templates | n/a | base image | `--build-no-cache`, `upgrade` |
 | Shell completion | no | yes | no | yes | no |
 | Reviewing the agent's work | plain git (`git fetch pandora`) | git remote `sandbox-<name>` | n/a | `diff`, `log`, `merge`, `apply`, `checkout` | n/a |

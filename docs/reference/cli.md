@@ -1,9 +1,9 @@
 # Commands
 
 ```
-pandora [-W] [--force] AGENT [ARGS...]
-pandora [-W] exec [DOCKER EXEC OPTIONS] COMMAND [ARGS...]
-pandora [-W] [--force] COMMAND [OPTIONS]
+pandora [--instance NAME] [-W] [--force] AGENT [ARGS...]
+pandora [--instance NAME] [-W] exec [DOCKER EXEC OPTIONS] COMMAND [ARGS...]
+pandora [--instance NAME] [-W] [--force] COMMAND [OPTIONS]
 ```
 
 Every command works on the project of the current directory: the git repo it is in, from
@@ -11,6 +11,11 @@ any of its worktrees.
 
 Global options, before the command:
 
+- `--instance NAME`: target a named instance instead of the default one. Overrides
+  `PANDORA_INSTANCE` and the config's [`instance`](config.md#instance) key. Each named
+  instance gets its own clone, containers, firewall, volumes, state dir, log dir, and
+  host remote (`pandora.<name>`, or `pandora-<primary>.<name>` in secondary `repos`).
+  Names must be 1–32 characters matching `[a-z0-9][a-z0-9_-]*` (no `.`).
 - `-W`, `--worktree`: read `.pandora/` from the current worktree instead of the main one.
   It applies config not yet merged: review that `.pandora/` first, as before a merge
   ([how-to/config.md](../how-to/config.md#try-a-config-change-in-a-worktree)). Commands
@@ -128,6 +133,8 @@ lists them and asks first: they hold the clone's unfetched commits and the agent
 ### Moving or renaming the repo
 
 `pandora move NEW`, or `mv` then `pandora repair`: [how-to/git.md](../how-to/git.md#move-or-rename-the-repo).
+`move` relocates every instance of the repository (and refuses `--instance`). `repair`
+repairs every instance unless `--instance NAME` selects one.
 
 ### `firewall reload`
 
@@ -197,32 +204,34 @@ allowlist (base, agents', config's):
 ```
 
 `--format json` prints one indented object, without the file names: `project`,
-`config_root`, `containers` (`agent`, `firewall`), `image`, `volume`, `clones` (`path`,
-`host`), `installed_agents` (`null` before the first build), `allowlist` (the firewall's),
-`files` (the four files in merge order, `layer` and `path`; a missing one counts as
-empty), and `config`: every key as the files spell it, defaults filled in, values as
-Pandora read them (paths absolute, `ports` as `IP:HOST:CONTAINER`). `git.name` and
-`git.email` are `null` when host git supplies them.
+`instance` (`null` for the default instance), `config_root`, `containers` (`agent`,
+`firewall`), `image`, `volume`, `clones` (`path`, `host`), `installed_agents` (`null`
+before the first build), `allowlist` (the firewall's), `files` (the four files in merge
+order, `layer` and `path`; a missing one counts as empty), and `config`: every key as the
+files spell it, defaults filled in, values as Pandora read them (paths absolute, `ports`
+as `IP:HOST:CONTAINER`). `git.name` and `git.email` are `null` when host git supplies them.
 
-`ls` lists projects as `docker compose ls` does, by the labels on their containers:
+`ls` lists project instances as `docker compose ls` does, by the labels on their containers:
 
 ```
-NAME                 STATUS              DIRECTORY
-myproject            running(2)          /home/me/code/myproject
-old                  volumes(3)          /home/me/code/old
+NAME                 INSTANCE             STATUS              DIRECTORY
+myproject            -                    running(2)          /home/me/code/myproject
+myproject            codex                running(2)          /home/me/code/myproject
+old                  -                    volumes(3)          /home/me/code/old
 ```
 
 - NAME is the main worktree's directory name. DIRECTORY, the main worktree's path, tells
   projects with the same name apart; `-q` prints only it.
+- INSTANCE is the instance name, or `-` for the default instance.
 - STATUS counts the containers in each state; a running project has two (firewall and
   agent).
 - `-a` adds stopped projects, and projects taken `down` without `-v`: their volumes, the
   clone's included, are still there (`volumes(N)`). Remove those from the project's dir
-  with `pandora down -v`.
+  with `pandora down -v` (passing `--instance NAME` for a named instance).
 - A project whose containers were created with `-W` shows `(config from <worktree>)` after
   its DIRECTORY.
-- `--format json` prints one JSON array of `Name`, `Status`, `Directory`, `Worktree` (the
-  `-W` worktree, or empty).
+- `--format json` prints one JSON array of `Name`, `Instance` (`null` for default),
+  `Status`, `Directory`, `Worktree` (the `-W` worktree, or empty).
 - A moved repo shows its old path until `pandora repair` ([Moving or renaming the
   repo](../how-to/git.md#move-or-rename-the-repo)). A deleted repo's leftover Docker objects
   carry the label `pandora.project=<path>`.
@@ -327,9 +336,9 @@ missing, and refusing an agent the project image lacks.
 
 ### `cp`, `top`, `ps`
 
-- `cp`: `:PATH` names a path in the agent container; a relative one is in the clone, where
-  `exec` starts (Docker's own starts from `/`). Files copied in keep ownership as `agent`
-  so the agent can edit them ([images.md](images.md#the--uid-image)).
+- `cp`: `:PATH` names a path in the selected instance's agent container; a relative one is
+  in the clone, where `exec` starts (Docker's own starts from `/`). Files copied in keep
+  ownership as `agent` so the agent can edit them ([images.md](images.md#the--uid-image)).
 - `ps` filters by the project's label; Docker's flags (`-a`, `--format`) work as usual.
 - For anything else (`docker logs`, `inspect`, `stats`, ...), use `docker` with the container name
   `pandora ps` shows.

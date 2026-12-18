@@ -119,8 +119,8 @@ STANDIN = config.Config(post_start=("make dev",))  # the loaded config
 def calls(monkeypatch, logged) -> list[tuple]:
     """Each up/down call with its arguments; the config is a stand-in."""
     recorded: list[tuple] = []
-    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
-    monkeypatch.setattr(config, "load", lambda main_worktree, env: STANDIN)
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False, instance=None: PROJECT)
+    monkeypatch.setattr(config, "load", lambda main_worktree, env, instance=None: STANDIN)
 
     def up(p, cfg, *, recreate, ask, say):
         recorded.append(("up", p, cfg, recreate, ask("Recreate?")))
@@ -294,7 +294,7 @@ def agent_run(calls, monkeypatch) -> AgentRun:
     run = AgentRun()
     monkeypatch.setattr(agents, "names", lambda: ("fake",))
     monkeypatch.setattr(agents, "load", lambda name: AGENT)
-    monkeypatch.setattr(config, "load", lambda main_worktree, env: CONFIG)
+    monkeypatch.setattr(config, "load", lambda main_worktree, env, instance=None: CONFIG)
 
     def ensure_running(p, cfg, *, say):
         calls.append(("ensure_running", p))
@@ -335,7 +335,7 @@ CONFIG = config.Config(agents_settings={"fake": AgentSettings(skip_permissions=T
 def test_agent_command_serves_with_the_configs_session_limits(agent_run, monkeypatch):
     monkeypatch.setattr("sys.stdin", Tty("y\n"))
     cfg = config.Config(session_request_timeout=3)
-    monkeypatch.setattr(config, "load", lambda main_worktree, env: cfg)
+    monkeypatch.setattr(config, "load", lambda main_worktree, env, instance=None: cfg)
     assert main(["fake"]) == 0
     assert agent_run.limits.pop("say") is cli._say  # the exit's wait is told
     assert agent_run.limits == {
@@ -348,7 +348,7 @@ def test_agent_command_forwards_the_configs_ports(agent_run, monkeypatch):
     monkeypatch.setattr("sys.stdin", Tty("y\n"))
     ports = (config.Port("127.0.0.1", 3000, 3000),)
     cfg = config.Config(ports=ports, session_max_connections=4)
-    monkeypatch.setattr(config, "load", lambda main_worktree, env: cfg)
+    monkeypatch.setattr(config, "load", lambda main_worktree, env, instance=None: cfg)
     assert main(["fake"]) == 0
     assert agent_run.forwarded == [
         (PROJECT.firewall, ports, ["log", "max_connections", "stop_grace_period"])
@@ -508,8 +508,8 @@ def test_cp_runs_as_child_and_logs_outcome(monkeypatch, logged, no_tty):
 
 
 def test_mutating_command_failure_is_logged(monkeypatch, logged, no_tty):
-    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
-    monkeypatch.setattr(config, "load", lambda root, env: STANDIN)
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False, instance=None: PROJECT)
+    monkeypatch.setattr(config, "load", lambda root, env, instance=None: STANDIN)
 
     def boom(p, *, say, post_start=()):
         raise Error("containers missing")
@@ -526,18 +526,22 @@ def test_build(replaced, logged, monkeypatch, argv, no_cache):
     from pandora import images
 
     built: list[tuple] = []
-    monkeypatch.setattr(config, "load", lambda root, env: Config(images_build=True))
     monkeypatch.setattr(
-        images, "ensure_base", lambda p, *, build: built.append(("base", p, build))
+        config, "load", lambda root, env, instance=None: Config(images_build=True)
+    )
+    monkeypatch.setattr(
+        images,
+        "ensure_base",
+        lambda p, *, build, dockerfile=None: built.append(("base", p, build, dockerfile)),
     )
 
-    def build_project(p, *, no_cache):
-        built.append(("project", no_cache))
+    def build_project(p, *, no_cache, dockerfile=None):
+        built.append(("project", no_cache, dockerfile))
         return "img-uid"
 
     monkeypatch.setattr(images, "build_project", build_project)
     assert main(argv) == 0
-    assert built == [("base", PROJECT, True), ("project", no_cache)]
+    assert built == [("base", PROJECT, True, None), ("project", no_cache, None)]
     started = "started no_cache=true" if no_cache else "started"
     assert logged == [("build", started), ("build", "built image=img-uid")]
 
@@ -545,9 +549,9 @@ def test_build(replaced, logged, monkeypatch, argv, no_cache):
 def test_a_failed_build_is_logged(replaced, logged, monkeypatch):
     from pandora import images
 
-    monkeypatch.setattr(images, "ensure_base", lambda p, *, build: None)
+    monkeypatch.setattr(images, "ensure_base", lambda p, *, build, dockerfile=None: None)
 
-    def build_project(p, *, no_cache):
+    def build_project(p, *, no_cache, dockerfile=None):
         raise Error("docker build failed")
 
     monkeypatch.setattr(images, "build_project", build_project)
@@ -716,6 +720,7 @@ def test_config_json():
     out = cli.config_json(PROJECT, layers, cfg, (AGENT,), composed, repos)
     assert out == {
         "project": str(PROJECT.main_worktree),
+        "instance": None,
         "config_root": str(PROJECT.config_root),
         "containers": {"agent": PROJECT.container, "firewall": PROJECT.firewall},
         "image": PROJECT.image,
@@ -742,12 +747,16 @@ def test_config_json():
             "symlinks": ["/a/rc:/home/agent/.rc"],
             "repos": ["/home/u/backend"],
             "dest": PROJECT.dest,
+            "instance": None,
             "env": ["A=1", "HOST"],
             "env_file": [],
             "nested_containers": False,
             "ports": ["[::1]:8080:80", "127.0.0.1:5173:5173"],
             "post_start": [],
-            "images": {"build": False},
+            "images": {
+                "build": False,
+                "dockerfile": "/p/.pandora/Dockerfile",
+            },
             "git": {"name": "Me", "email": None},
             "log": {
                 "dir": str(project.state_home()),
@@ -786,10 +795,10 @@ def test_config_json_repos_entry_keeps_its_dest():
 
 
 def test_config_format_json_prints_indented_json(monkeypatch, capsys):
-    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False, instance=None: PROJECT)
     monkeypatch.setattr(clone, "check_owner", lambda p: None)
     monkeypatch.setattr(containers, "worktree_note", lambda p: None)
-    monkeypatch.setattr(config, "load_layers", lambda root, env: [])
+    monkeypatch.setattr(config, "load_layers", lambda root, env, instance=None: [])
     monkeypatch.setattr(docker, "inspect_image", lambda image: None)
     monkeypatch.setattr(project, "resolve_repos", lambda p, repos, dest: ())
     assert main(["config", "--format", "json"]) == 0
@@ -874,23 +883,24 @@ def test_init_command(monkeypatch, capsys):
 
 ROWS = [
     containers.Listed("a", "running(2)", "/r/a", "/r/wt"),
-    containers.Listed("project-with-a-long-name", "volumes(1)", "/s/x"),
+    containers.Listed("project-with-a-long-name", "volumes(1)", "/s/x", instance="codex"),
 ]
 
 
 def test_ls_table_aligns_as_compose():
     # compose's tabwriter: columns at least 20 wide, 3 spaces after the widest cell
     assert cli.ls_text(ROWS, quiet=False, fmt="table") == (
-        "NAME                       STATUS              DIRECTORY\n"
-        "a                          running(2)          /r/a (config from /r/wt)\n"
-        "project-with-a-long-name   volumes(1)          /s/x\n"
+        "NAME                       INSTANCE            STATUS              DIRECTORY\n"
+        "a                          -                   running(2)          /r/a (config from /r/wt)\n"
+        "project-with-a-long-name   codex               volumes(1)          /s/x\n"
     )
 
 
 def test_ls_json_and_quiet():
     assert cli.ls_text(ROWS[:1], quiet=False, fmt="json") == (
-        '[{"Name":"a","Status":"running(2)","Directory":"/r/a","Worktree":"/r/wt"}]\n'
+        '[{"Name":"a","Instance":null,"Status":"running(2)","Directory":"/r/a","Worktree":"/r/wt"}]\n'
     )
+    assert '"Instance":"codex"' in cli.ls_text(ROWS[1:], quiet=False, fmt="json")
     assert '"Worktree":""' in cli.ls_text(ROWS[1:], quiet=False, fmt="json")
     assert cli.ls_text([], quiet=False, fmt="json") == "[]\n"
     assert cli.ls_text(ROWS, quiet=True, fmt="json") == "/r/a\n/s/x\n"
@@ -925,7 +935,7 @@ def shown(monkeypatch, no_tty) -> list[tuple]:
         ),
     )  # fmt: skip
     monkeypatch.setattr(
-        config, "load", lambda main_worktree, env: config.Config(log_dir=Path("/logs"))
+        config, "load", lambda main_worktree, env, instance=None: config.Config(log_dir=Path("/logs"))
     )
     monkeypatch.setattr(
         docker, "inspect_container", lambda name: {"State": {"Running": True}}
@@ -1095,8 +1105,8 @@ def test_build_notes_the_containers_worktree(
 ):
     from pandora import images
 
-    monkeypatch.setattr(images, "ensure_base", lambda p, *, build: None)
-    monkeypatch.setattr(images, "build_project", lambda p, *, no_cache: "img")
+    monkeypatch.setattr(images, "ensure_base", lambda p, *, build, dockerfile=None: None)
+    monkeypatch.setattr(images, "build_project", lambda p, *, no_cache, dockerfile=None: "img")
     worktree.note = "The containers run with the config of worktree /wt, not ..."
     assert main(["build"]) == 0
     assert worktree.note in capsys.readouterr().err
@@ -1119,9 +1129,11 @@ def relocations(monkeypatch, logged) -> list[tuple]:
     """repair's checks and relocations, recorded; a move is pending until one ran or while
     old and new differ."""
     done: list[tuple] = []
-    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
-    monkeypatch.setattr(config, "load", lambda root, env: "CONFIG")
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False, instance=None: PROJECT)
+    monkeypatch.setattr(config, "load", lambda root, env, instance=None: config.Config())
     monkeypatch.setattr(clone, "moved_from", lambda p: None)
+    monkeypatch.setattr(clone, "moved_instances", lambda mw: [])
+    monkeypatch.setattr(move, "instances_of", lambda mw: [None])
     monkeypatch.setattr(move, "pending", lambda old, new, cfg: old != new or done == [])
     monkeypatch.setattr(
         move, "check", lambda old, new, *, force: done.append(("check", old, force))
@@ -1139,14 +1151,14 @@ def test_repair_from_the_old_path_given(relocations, logged):
     assert main(["repair", "/old/p", "--force"]) == 0
     old = move.project_at(Path("/old/p"))
     assert relocations == [
-        ("check", old, True), ("relocate", Path("/old/p"), PROJECT, "CONFIG")
+        ("check", old, True), ("relocate", Path("/old/p"), PROJECT, config.Config())
     ]
     assert logged == [("repair", "moved")]  # after the move: the log dir moved with it
 
 
 def test_repair_from_the_pandora_remote(relocations, monkeypatch):
     old = move.project_at(Path("/old/p"))
-    monkeypatch.setattr(clone, "moved_from", lambda p: old)
+    monkeypatch.setattr(clone, "moved_instances", lambda mw: [old])
     assert main(["repair"]) == 0
     assert relocations[0] == ("check", old, False)
 
@@ -1163,7 +1175,7 @@ def test_move_checks_moves_the_repo_then_relocates(relocations, monkeypatch, log
     assert main(["mv", "/new/p"]) == 0
     new = move.project_at(Path("/new/p"))
     assert relocations[:2] == [("check", PROJECT, False), ("mv", Path("/p"), Path("/new/p"))]
-    assert relocations[-1] == ("relocate", Path("/p"), new, "CONFIG")
+    assert relocations[-1] == ("relocate", Path("/p"), new, config.Config())
     assert logged == [("move", "moved")]
 
 
@@ -1176,3 +1188,143 @@ def test_move_failing_after_the_mv_names_repair(relocations, monkeypatch, capsys
     monkeypatch.setattr(move, "relocate", fail)
     assert main(["move", "/new/p", "--force"]) == 1
     assert "pandora repair" in capsys.readouterr().err
+
+
+# named instances
+
+
+def test_instance_selection_precedence(monkeypatch, capsys):
+    got: list[str | None] = []
+
+    def locate(cwd, worktree=False, instance=None):
+        got.append(instance)
+        return project.Project(
+            Path("/p"), Path("/p"), project.project_key(Path("/p"), instance),
+            Path("/s"), instance=instance,
+        )
+
+    monkeypatch.setattr(project, "locate", locate)
+    monkeypatch.setattr(clone, "check_owner", lambda p: None)
+    monkeypatch.setattr(containers, "stop", lambda p, *, say: None)
+    monkeypatch.setattr(
+        config,
+        "load",
+        lambda root, env, instance=None: Config(instance="from-cfg"),
+    )
+
+    # Config sets instance when CLI and env are unset
+    assert main(["stop"]) == 0
+    assert got == [None, "from-cfg"]
+    got.clear()
+
+    # Env overrides config
+    monkeypatch.setenv("PANDORA_INSTANCE", "from-env")
+    assert main(["stop"]) == 0
+    assert got == ["from-env"]
+    got.clear()
+
+    # CLI --instance overrides env and config
+    assert main(["--instance", "from-cli", "stop"]) == 0
+    assert got == ["from-cli"]
+
+    assert main(["--instance", "Bad.Name", "stop"]) == 1
+    assert "invalid instance name" in capsys.readouterr().err
+
+
+def test_config_text_and_json_with_instance_override():
+    inst = project.Project(
+        Path("/p"), Path("/p"), "p-codex-1", Path("/s"), instance="codex"
+    )
+    df = Path("/p/.pandora/Dockerfile.codex")
+    base_repo = RepoEntry(Path("/home/u/lib"), None, Path("/p/.pandora/config.toml"))
+    inst_repo = RepoEntry(Path("/home/u/extra"), None, Path("/p/.pandora/config.toml"))
+    base_cfg = Config(allowlist=("github.com",), repos=(base_repo,))
+    inst_cfg = Config(
+        images_dockerfile=df, allowlist=("api.openai.com",), repos=(inst_repo,)
+    )
+    layers = [
+        ("project", Path("/p/.pandora/config.toml"), base_cfg),
+        ("project [instances.codex]", Path("/p/.pandora/config.toml"), inst_cfg),
+    ]
+    cfg = config.merge(c for _, _, c in layers)
+    repos = (
+        project.Repo(inst.main_worktree, inst.dest, inst.primary_remote),
+        project.Repo(Path("/home/u/lib"), "lib", "pandora-p.codex"),
+        project.Repo(Path("/home/u/extra"), "extra", "pandora-p.codex"),
+    )
+    text = cli.config_text(inst, layers, cfg, (AGENT,), ("github.com", "api.openai.com"), repos)
+    lines = text.splitlines()
+    assert lines[:2] == ["project: /p", "instance: codex"]
+    assert f"images.dockerfile: {df} (project [instances.codex])" in lines
+    assert "  /workspaces/lib: /home/u/lib (project)" in lines
+    assert "  /workspaces/extra: /home/u/extra (project [instances.codex])" in lines
+
+    out = cli.config_json(inst, layers, cfg, (AGENT,), ("github.com", "api.openai.com"), repos)
+    assert out["instance"] == "codex"
+    assert out["files"] == [{"layer": "project", "path": "/p/.pandora/config.toml"}]
+    assert out["config"]["images"]["dockerfile"] == str(df)
+
+
+def test_build_passes_custom_dockerfile_from_instance_override(replaced, logged, monkeypatch):
+    from pandora import images
+
+    df = Path("/p/.pandora/Dockerfile.codex")
+    seen: list[tuple[str, Path | None]] = []
+    monkeypatch.setattr(config, "load", lambda root, env, instance=None: Config(images_dockerfile=df))
+    monkeypatch.setattr(
+        images, "ensure_base", lambda p, *, build, dockerfile=None: seen.append(("base", dockerfile))
+    )
+    monkeypatch.setattr(
+        images, "build_project", lambda p, *, no_cache, dockerfile=None: seen.append(("proj", dockerfile)) or "img"
+    )
+    assert main(["build"]) == 0
+    assert seen == [("base", df), ("proj", df)]
+
+
+def test_move_and_repair_across_multiple_instances(monkeypatch, capsys, logged):
+    old_def = PROJECT
+    old_codex = project.Project(Path("/p"), Path("/p"), "p-codex", Path("/s-c"), instance="codex")
+    new_def = move.project_at(Path("/new/p"))
+    new_codex = move.project_at(Path("/new/p"), "codex")
+    events: list[tuple] = []
+
+    def locate(cwd, worktree=False, instance=None):
+        return old_codex if instance == "codex" else old_def
+
+    monkeypatch.setattr(project, "locate", locate)
+    monkeypatch.setattr(config, "load", lambda root, env, instance=None: Config())
+    monkeypatch.setattr(move, "instances_of", lambda mw: [None, "codex"])
+    monkeypatch.setattr(move, "pending", lambda o, n, cfg: True)
+    monkeypatch.setattr(move, "check", lambda o, n, *, force: events.append(("check", o.instance, force)))
+    monkeypatch.setattr(move, "move_repo", lambda a, b: events.append(("mv", a, b)))
+    monkeypatch.setattr(move, "relocate", lambda o, n, cfg, *, say: events.append(("relocate", o.instance, n.key)))
+
+    # move refuses explicit --instance
+    assert main(["--instance", "codex", "move", "/new/p"]) == 1
+    assert "without --instance" in capsys.readouterr().err
+
+    assert main(["move", "/new/p", "--force"]) == 0
+    assert events == [
+        ("check", None, True),
+        ("check", "codex", True),
+        ("mv", Path("/p"), Path("/new/p")),
+        ("relocate", None, new_def.key),
+        ("relocate", "codex", new_codex.key),
+    ]
+
+    # repair without --instance repairs all moved instances
+    events.clear()
+    monkeypatch.setattr(clone, "moved_instances", lambda mw: [old_def, old_codex])
+    assert main(["repair"]) == 0
+    assert events == [
+        ("check", None, False),
+        ("check", "codex", False),
+        ("relocate", None, old_def.key),
+        ("relocate", "codex", old_codex.key),
+    ]
+
+    # repair with --instance targets only that instance
+    events.clear()
+    monkeypatch.setattr(clone, "moved_from", lambda p: old_codex)
+    assert main(["--instance", "codex", "repair", "--force"]) == 0
+    assert events == [("check", "codex", True), ("relocate", "codex", old_codex.key)]

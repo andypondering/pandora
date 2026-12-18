@@ -61,6 +61,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="use this worktree's .pandora/ instead of the main worktree's",
     )  # fmt: skip
     parser.add_argument(
+        "--instance", metavar="NAME", default=None,
+        help="target named instance (env: PANDORA_INSTANCE; config: instance)",
+    )  # fmt: skip
+    parser.add_argument(
         *GLOBAL_FORCE, action="store_true",
         help="go on when the containers run another worktree's config (AGENT, "
         "firewall reload); up, down, move, repair: as their --force",
@@ -301,14 +305,30 @@ def _ask(args: argparse.Namespace) -> Callable[[str], bool]:
     return asker(force=args.force, stdin=sys.stdin, stderr=sys.stderr)
 
 
+def _requested_instance(args: argparse.Namespace) -> str | None:
+    if args.instance is not None:
+        return project.validate_instance(args.instance)
+    if env_inst := os.environ.get("PANDORA_INSTANCE"):
+        return project.validate_instance(env_inst)
+    return None
+
+
 def _locate(args: argparse.Namespace) -> project.Project:
+    instance = _requested_instance(args)
+    if instance is not None:
+        p = project.locate(Path.cwd(), worktree=args.worktree, instance=instance)
+        clone.check_owner(p)
+        return p
     p = project.locate(Path.cwd(), worktree=args.worktree)
+    cfg_inst = config.load(p.config_root, os.environ).instance
+    if cfg_inst is not None:
+        p = project.locate(Path.cwd(), worktree=args.worktree, instance=cfg_inst)
     clone.check_owner(p)
     return p
 
 
 def _init(args: argparse.Namespace) -> None:
-    init_files(_locate(args).config_root, os.environ, _say)
+    init_files(project.locate(Path.cwd(), worktree=args.worktree).config_root, os.environ, _say)
 
 
 _INIT_HINTS = {"Dockerfile": " (uncomment an agent's line, then pandora up)"}
@@ -352,7 +372,7 @@ def _log_errors(p: project.Project, source: str) -> Generator[None]:
 def _up(args: argparse.Namespace) -> None:
     p = _locate(args)
     with _log_errors(p, "up"):
-        cfg = config.load(p.config_root, os.environ)
+        cfg = config.load(p.config_root, os.environ, instance=p.instance)
         say = _logged_say(p, "up")
         containers.up(p, cfg, recreate=args.recreate, ask=_ask(args), say=say)
 
@@ -363,36 +383,119 @@ def _down(args: argparse.Namespace) -> None:
         containers.down(p, volumes=args.volumes, ask=_ask(args), say=_logged_say(p, "down"))
 
 
+def _ordered_instances(instances: Iterable[str | None]) -> list[str | None]:
+    return sorted(set(instances), key=lambda n: (n is not None, n or ""))
+
+
+def _instance_project(
+    base: project.Project, worktree: bool, inst: str | None
+) -> project.Project:
+    if inst is None:
+        return base
+    return project.locate(Path.cwd(), worktree=worktree, instance=inst)
+
+
 def _move(args: argparse.Namespace) -> None:
-    p = _locate(args)
-    new = move.project_at(Path(os.path.abspath(args.new)))
-    with _log_errors(p, "move"):
-        move.check(p, new, force=args.force)
-        move.move_repo(p.main_worktree, new.main_worktree)
+    if args.instance is not None:
+        raise Error("move relocates every instance of the repo; run it without --instance")
+    base = project.locate(Path.cwd(), worktree=args.worktree)
+    new_path = Path(os.path.abspath(args.new))
+    pairs = [
+        (
+            base if inst is None else move.project_at(base.main_worktree, inst),
+            move.project_at(new_path, inst),
+        )
+        for inst in move.instances_of(base.main_worktree)
+    ]
+    for old_i, new_i in pairs:
+        clone.check_owner(old_i)
+        with _log_errors(old_i, "move"):
+            move.check(old_i, new_i, force=args.force)
+    with _log_errors(pairs[0][0], "move"):
+        move.move_repo(base.main_worktree, new_path)
     try:
-        _relocate(p, new, "move", force=True)  # checked above; the containers go now
+        for old_i, new_i in pairs:
+            cfg = config.load(new_i.config_root, os.environ, instance=new_i.instance)
+            _relocate_loaded(old_i, new_i, cfg, "move")
     except Error as e:
         raise Error(
-            f"{e}\nthe repo is at {new.main_worktree}: `pandora repair` there finishes"
+            f"{e}\nthe repo is at {new_path}: `pandora repair` there finishes"
         ) from e
 
 
 def _repair(args: argparse.Namespace) -> None:
-    p = _locate(args)
+    if args.instance is not None:
+        p = _locate(args)
+        if args.old:
+            old = move.project_at(Path(os.path.abspath(args.old)), p.instance)
+        else:
+            old = clone.moved_from(p) or p
+        _relocate(old, p, "repair", force=args.force)
+        return
+
+    base = project.locate(Path.cwd(), worktree=args.worktree)
     if args.old:
-        old = move.project_at(Path(os.path.abspath(args.old)))
+        old_path = Path(os.path.abspath(args.old))
+        names = _ordered_instances(
+            [*move.instances_of(old_path), *move.instances_of(base.main_worktree)]
+        )
+        pairs = [
+            (move.project_at(old_path, inst), _instance_project(base, args.worktree, inst))
+            for inst in names
+        ]
     else:
-        old = clone.moved_from(p) or p
-    _relocate(old, p, "repair", force=args.force)
+        moved = clone.moved_instances(base.main_worktree)
+        if moved:
+            by_inst: dict[str | None, project.Project] = {m.instance: m for m in moved}
+            old_paths = {m.main_worktree for m in moved}
+            if len(old_paths) == 1:
+                only_old = next(iter(old_paths))
+                for inst in move.instances_of(only_old):
+                    by_inst.setdefault(inst, move.project_at(only_old, inst))
+            names = _ordered_instances(by_inst)
+            pairs = [
+                (by_inst[inst], _instance_project(base, args.worktree, inst))
+                for inst in names
+            ]
+        else:
+            pairs = [
+                (p, p)
+                for inst in move.instances_of(base.main_worktree)
+                for p in (_instance_project(base, args.worktree, inst),)
+            ]
+
+    pending: list[tuple[project.Project, project.Project, config.Config]] = []
+    for old_i, new_i in pairs:
+        clone.check_owner(new_i)
+        cfg = config.load(new_i.config_root, os.environ, instance=new_i.instance)
+        if move.pending(old_i, new_i, cfg):
+            pending.append((old_i, new_i, cfg))
+    if not pending:
+        _say("nothing to repair")
+        return
+    for old_i, new_i, _ in pending:
+        with _log_errors(new_i, "repair"):
+            move.check(old_i, new_i, force=args.force)
+    for old_i, new_i, cfg in pending:
+        _relocate_loaded(old_i, new_i, cfg, "repair")
 
 
-def _relocate(old: project.Project, new: project.Project, source: str, *, force: bool) -> None:
+def _relocate(
+    old: project.Project, new: project.Project, source: str, *, force: bool
+) -> None:
     with _log_errors(new, source):
-        cfg = config.load(new.config_root, os.environ)
+        cfg = config.load(new.config_root, os.environ, instance=new.instance)
         if not move.pending(old, new, cfg):
             _say(f"nothing to {source}")
             return
         move.check(old, new, force=force)
+        _relocate_loaded(old, new, cfg, source)
+
+
+def _relocate_loaded(
+    old: project.Project, new: project.Project, cfg: config.Config, source: str
+) -> None:
+    with _log_errors(new, source):
         said: list[str] = []
 
         def say(message: str) -> None:
@@ -410,7 +513,7 @@ def _relocate(old: project.Project, new: project.Project, source: str, *, force:
 def _start(args: argparse.Namespace) -> None:
     p = _locate(args)
     with _log_errors(p, "start"):
-        cfg = config.load(p.config_root, os.environ)
+        cfg = config.load(p.config_root, os.environ, instance=p.instance)
         containers.start(p, say=_logged_say(p, "start"), post_start=cfg.post_start)
 
 
@@ -430,7 +533,7 @@ def _agent(args: argparse.Namespace) -> int:
     ARGS reach the agent untouched."""
     p = _locate(args)
     with _log_errors(p, args.agent):
-        cfg = config.load(p.config_root, os.environ)
+        cfg = config.load(p.config_root, os.environ, instance=p.instance)
         # a question, not a notice: nothing may print before the fullscreen agent
         if not containers.check_worktree(p, args.agent, _ask(args), _say):
             return OWN_FAILURE
@@ -447,7 +550,7 @@ def _exec(args: argparse.Namespace) -> int:
     """docker exec, overloaded: Pandora serves origin while it runs, and an installed
     agent's command gets its flags and config args, as `pandora AGENT`."""
     p = _locate(args)
-    cfg = config.load(p.config_root, os.environ)
+    cfg = config.load(p.config_root, os.environ, instance=p.instance)
     options, command = passthrough.split_exec(args.args)
     agent = _installed_agent(p, command[0]) if command else None
     if agent is None:
@@ -538,11 +641,21 @@ def ls_text(rows: list[containers.Listed], *, quiet: bool, fmt: str) -> str:
     if quiet:
         return "".join(f"{r.directory}\n" for r in rows)
     if fmt == "json":
-        items = [{"Name": r.name, "Status": r.status, "Directory": r.directory,
-                  "Worktree": r.worktree} for r in rows]  # fmt: skip
+        items = [
+            {
+                "Name": r.name,
+                "Instance": r.instance,
+                "Status": r.status,
+                "Directory": r.directory,
+                "Worktree": r.worktree,
+            }
+            for r in rows
+        ]
         return json.dumps(items, separators=(",", ":"), ensure_ascii=False) + "\n"
-    return _table([("NAME", "STATUS", "DIRECTORY"),
-                   *((r.name, r.status, _directory(r)) for r in rows)])  # fmt: skip
+    return _table([
+        ("NAME", "INSTANCE", "STATUS", "DIRECTORY"),
+        *((r.name, r.instance or "-", r.status, _directory(r)) for r in rows),
+    ])
 
 
 def _directory(r: containers.Listed) -> str:
@@ -563,7 +676,7 @@ def _table(lines: list[tuple[str, ...]]) -> str:
 def _fw_reload(args: argparse.Namespace) -> int | None:
     p = _locate(args)
     with _log_errors(p, "fw reload"):
-        cfg = config.load(p.config_root, os.environ)
+        cfg = config.load(p.config_root, os.environ, instance=p.instance)
         if not containers.check_worktree(p, "fw reload", _ask(args), _say):
             return 1
         containers.reload_firewall(p, cfg, say=_logged_say(p, "fw reload"))
@@ -591,7 +704,7 @@ def _logs(args: argparse.Namespace) -> None:
     if since is not None and until is not None and since > until:
         raise Error("--since must not be after --until")
     p = _locate(args)
-    log_dir = config.load(p.config_root, os.environ).log_dir_for(p.key)
+    log_dir = config.load(p.config_root, os.environ, instance=p.instance).log_dir_for(p.key)
     if args.source != "pandora" and not _running(p.firewall):
         _say("the firewall is not running: its log so far is shown")
     passthrough.show(
@@ -619,9 +732,12 @@ def _build(args: argparse.Namespace) -> None:
     _note_worktree(p)
     activity.write_event(p, "build", "started", no_cache="true" if args.no_cache else None)
     try:
-        build = config.load(p.config_root, os.environ).images_build is True
-        images.ensure_base(p, build=build)
-        image = images.build_project(p, no_cache=args.no_cache)
+        cfg = config.load(p.config_root, os.environ, instance=p.instance)
+        build = cfg.images_build is True
+        images.ensure_base(p, build=build, dockerfile=cfg.images_dockerfile)
+        image = images.build_project(
+            p, no_cache=args.no_cache, dockerfile=cfg.images_dockerfile
+        )
     except Error as e:
         activity.write_event(p, "build", "failed", error=str(e))
         raise
@@ -630,7 +746,7 @@ def _build(args: argparse.Namespace) -> None:
 
 def _config(args: argparse.Namespace) -> None:
     p = _locate(args)
-    layers = config.load_layers(p.config_root, os.environ)
+    layers = config.load_layers(p.config_root, os.environ, instance=p.instance)
     cfg = config.merge(c for _, _, c in layers)
     _note_worktree(p)
     image = images.run_image(p)
@@ -668,6 +784,7 @@ def config_text(
     names = [a.name for a in installed] if installed is not None else agents.names()
     lines = [
         f"project: {p.main_worktree}",
+        *([f"instance: {p.instance}"] if p.instance is not None else []),
         f"config from: {p.config_root}",
         f"agent container: {p.container}",
         f"firewall container: {p.firewall}",
@@ -683,6 +800,8 @@ def config_text(
         + _set_in(layers, lambda c: c.nested_containers),
         "images.build: " + str(cfg.images_build is True).lower()
         + _set_in(layers, lambda c: c.images_build),
+        f"images.dockerfile: {cfg.images_dockerfile or p.config_root / '.pandora' / 'Dockerfile'}"
+        + _set_in(layers, lambda c: c.images_dockerfile),
         _git_line("name", cfg.git_name, layers),
         _git_line("email", cfg.git_email, layers),
         f"log.max_size: {cfg.log_max_size or config.LOG_MAX_SIZE}"
@@ -739,6 +858,7 @@ def config_json(
     names = [a.name for a in installed] if installed is not None else agents.names()
     return {
         "project": str(p.main_worktree),
+        "instance": p.instance,
         "config_root": str(p.config_root),
         "containers": {"agent": p.container, "firewall": p.firewall},
         "image": p.image,
@@ -746,7 +866,11 @@ def config_json(
         "clones": [{"path": f"/workspaces/{r.dest}", "host": str(r.host)} for r in repos],
         "installed_agents": names if installed is not None else None,
         "allowlist": [e for e in allowlist if not e.startswith(firewall.MARKS)],
-        "files": [{"layer": name, "path": str(path)} for name, path, _ in layers],
+        "files": [
+            {"layer": name, "path": str(path)}
+            for name, path, _ in layers
+            if " [" not in name
+        ],
         "config": _config_keys(p, cfg, names),
     }
 
@@ -763,12 +887,18 @@ def _config_keys(p: project.Project, cfg: config.Config, names: Iterable[str]) -
         "symlinks": [_link_entry(lk) for lk in cfg.symlinks],
         "repos": [_repo_entry(e) for e in cfg.repos],
         "dest": cfg.dest or p.dest,
+        "instance": cfg.instance,
         "env": list(cfg.env),
         "env_file": [str(f) for f in cfg.env_file],
         "nested_containers": cfg.nested_containers is True,
         "ports": [_port_entry(pt) for pt in cfg.ports],
         "post_start": list(cfg.post_start),
-        "images": {"build": cfg.images_build is True},
+        "images": {
+            "build": cfg.images_build is True,
+            "dockerfile": str(
+                cfg.images_dockerfile or p.config_root / ".pandora" / "Dockerfile"
+            ),
+        },
         "git": {"name": cfg.git_name, "email": cfg.git_email},
         "log": {
             "dir": str(cfg.log_dir or project.state_home()),
@@ -839,10 +969,11 @@ def _clone_lines(
     repos: Iterable[project.Repo], cfg: config.Config, layers: Layers
 ) -> list[str]:
     """The primary clone, then each repos entry's with the file that lists it."""
-    files = {path: name for name, path, _ in layers}
     lines = [f"/workspaces/{r.dest}: {r.host}" for r in repos]
-    entries = [files.get(e.file, str(e.file)) for e in cfg.repos]  # same order
-    tagged = [f"{ln} ({f})" for ln, f in zip(lines[1:], entries, strict=True)]
+    tagged = [
+        f"{ln}{_from(layers, e, lambda c: c.repos) or f' ({e.file})'}"
+        for ln, e in zip(lines[1:], cfg.repos, strict=True)
+    ]
     dest = _set_in(layers, lambda c: c.dest) if cfg.dest else ""  # the primary's
     return [ln + dest for ln in lines[:1]] + tagged
 

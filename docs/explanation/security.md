@@ -115,6 +115,10 @@ Agents don't update themselves: an update would need a binary the agent can writ
 `PATH` that root or Pandora's own calls use. Agents are updated by rebuilding the image
 ([agents.md](agents.md#why-agents-update-only-by-a-rebuild)).
 
+Agents installed in the same instance share its container, firewall, clone, and sign-in
+volumes. To isolate agents or runs from one another, run them in separate named instances
+(`--instance NAME`, `[instances.<name>]`, `images.dockerfile`).
+
 ## How Pandora treats you
 
 - **Secure by default.** The baseline is narrow; every way to loosen it exists as a config
