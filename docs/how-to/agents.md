@@ -1,8 +1,8 @@
 # Agents
 
-Pandora ships agent definitions; each installed one becomes a command (`pandora claude`).
-This page covers what is the same for every agent. Each agent's own page covers it from
-start to finish, with its own examples:
+Pandora ships coding agent definitions; each installed one becomes a command
+(`pandora claude`). This page covers the tasks that are the same for every agent. Each
+agent's own page covers it from start to finish, with its own examples:
 
 - **[claude](../reference/agents/claude.md)**: Anthropic's Claude Code
 - **[codex](../reference/agents/codex.md)**: OpenAI's Codex CLI
@@ -13,7 +13,12 @@ start to finish, with its own examples:
 - **[pi](../reference/agents/pi.md)**: Earendil's minimal coding agent, for any model provider
 - **[qwen](../reference/agents/qwen.md)**: Alibaba's Qwen Code
 
-## Enabling an agent
+Agents installed in one project share its container: each can read the others' sign-ins
+and env, and reach the others' allowed domains
+([security.md](../explanation/security.md#choose-what-you-hand-the-agent),
+[config.md](../reference/config.md#agent-settings)).
+
+## Enable an agent
 
 Agents are installed at build time, in the project's committed `.pandora/Dockerfile`.
 `pandora init` writes one line per known agent, each commented. **The line is the switch**:
@@ -54,22 +59,35 @@ Which versions each agent takes: its page. An unknown name, or a `:` with no ver
 after it (`claude:`), fails the build. The same command installs extensions
 ([images.md](../reference/images.md#extensions)).
 
-`pandora-install` records each installed agent in the image; Pandora reads that list
-to know which agent commands to allow, which volumes to mount and which domains to allow.
-
-## Signing in
+## Sign in to an agent
 
 The first run of an agent in a project asks you to sign in, as it would on your host. Its
 sign-in and sessions are stored in per-project volumes, so they survive `stop`, `down` and
-recreates, but not `down -v`. The agent's sign-in domains are allowed automatically.
+recreates, but not `down -v`. The domains of an agent's own sign-in are allowed
+automatically; a provider or API-key endpoint you pick is yours to allow, as its page lists
+([opencode](../reference/agents/opencode.md#choosing-a-provider),
+[pi](../reference/agents/pi.md#choosing-a-provider), and API keys for
+[claude](../reference/agents/claude.md#an-api-key-or-another-endpoint),
+[kimi](../reference/agents/kimi.md#an-api-key-or-another-endpoint) and
+[qwen](../reference/agents/qwen.md#an-api-key-or-another-endpoint)). You
+sign in once **per project** ([why](../explanation/agents.md#why-you-sign-in-once-per-project)).
 
-You sign in once **per project**: agents keep session data by directory, and per-project
-volumes keep one project's sessions out of another's container.
+Where an agent offers several ways in, they hand the agent more, in this order:
 
-## Permission prompts
+| Way in | What the agent holds |
+|---|---|
+| a sign-in in the project (the default) | a sign-in of its own, in the project's volume |
+| an API key or token in [`env`](../reference/config.md#env), scoped to the agent's use | a key it can use from anywhere the firewall allows, until it expires or you revoke it |
+| a copy of your host's sign-in (codex's `auth.json`, copilot's `gh auth token`) | your host's session or your whole GitHub access; revoking it signs your host out too |
 
-Pandora runs agents with their skip-permissions args (each agent's page lists them): that
-is its point. To get the prompts back, in your user config or the project's local file:
+Keep keys out of git: put them in your user config or the project's local file, not in the
+project's `.pandora/config.toml`.
+
+## Turn the permission prompts back on
+
+Pandora runs agents with their skip-permissions args (each agent's page lists them;
+[why](../explanation/agents.md#why-agents-run-without-permission-prompts)). To get the
+prompts back, in your user config or the project's local file:
 
 ```toml
 [claude]
@@ -78,7 +96,7 @@ skip_permissions = false
 
 It applies from the next agent run.
 
-## Your agent settings
+## Use your own agent settings
 
 Bring your own agent files: mount the folder that holds them, then link each file where the
 agent looks for it, or pass it with an agent flag, in the agent's own table. Each agent's
@@ -90,27 +108,58 @@ mounts = ["type=bind,src=/path/to/claude,dst=/mnt/claude,readonly"]
 symlinks = ["/mnt/claude/CLAUDE.md:~/.claude/CLAUDE.md"]
 ```
 
-An agent's `mounts`, `symlinks` and `firewall.allowlist` are merged into the top-level keys
-while the agent is installed in the project's image, so one config can hold every agent's.
-`symlinks` is shorthand for a short `ln -s` script `up` runs;
-[config.md](../reference/config.md#symlinks) shows it. An agent's `args` go before your own on every run.
+Then `pandora up`. An agent's `mounts`, [symlinks](../reference/config.md#symlinks) and
+`firewall.allowlist` are merged into the top-level keys while the agent is installed in the
+project's image, so one config can hold every agent's
+([config.md](../reference/config.md#agent-settings)). An agent's `args` go before your own
+on every run.
 
+- **A folder of its own, never your host agent's dir** (`~/.claude`, `~/.copilot`,
+  `~/.pi/agent`). That dir may hold your host's sign-in (each agent's page says where its
+  sign-in lives), which a mount hands the agent even read-only. Agent settings also hold
+  hooks, MCP servers and extensions: through a writable mount of it, the agent could plant
+  code your host's agent runs
+  ([`mounts`](../reference/config.md#mounts)).
 - **Mount the folder, not each file.** A single-file mount keeps the file it saw at start: an
   editor that saves by writing a new file and renaming it leaves the container on the old
   content. Through a folder mount, edits on your host show up at once.
 - **Link files into the agent's own dir, not over it.** The agent writes sessions and logs
   there, so link single files. A link path that is a real directory is refused. A whole
-  folder can be linked where nothing is yet: `"/mnt/tool:~/.config/tool"`.
+  folder can be linked where nothing exists: `"/mnt/tool:~/.config/tool"`.
 - **A file the agent rewrites goes through a flag, not a link.** An agent that saves a file
   by writing a new one over it replaces your link with a copy
   ([agy's `settings.json`](../reference/agents/agy.md#your-agy-settings)).
-- **`readonly`**: the agent can't change your host files; edit them on your host. Drop
-  `readonly` and the agent can write those host files.
+- **`readonly`**: the agent can't change your host files; edit them on your host. Without
+  it, the agent can write the files in that folder.
 - The mount point is yours to pick; `/mnt/<name>` keeps clear of the image's own paths.
-- A link added later only needs `pandora up`; a new mount needs `up` to recreate the agent
-  container (it asks).
+- When a new link or mount takes effect: [config.md](../reference/config.md#when-a-change-takes-effect).
 
-## Other repos in the project
+## Tell your agent about its clone
+
+Used to working in your checkout, an agent may read "behind `origin/main`" as yours to fix
+and ask you to pull, although the clone that is behind is its own
+([why](../explanation/git.md#how-agents-see-their-clone)). Add this to the agent's instruction file
+(`AGENTS.md`, `CLAUDE.md`, ...), kept on your host and linked in as
+[above](#use-your-own-agent-settings):
+
+```markdown
+## Session start (do this first, before any skill or task)
+1. `git fetch origin`
+2. For each local branch with an `origin/<name>` counterpart:
+   - Skip it if another worktree has it checked out.
+   - If it has uncommitted tracked changes or commits not on origin, stop and ask.
+   - Otherwise move it to `origin/<name>` (`reset --hard` if checked out here, else `branch -f`).
+   Untracked files don't count as changes.
+```
+
+- The agent updates its own branches and asks only when that would drop work: its own
+  commits or uncommitted changes.
+- The agent's `git fetch origin` reaches your repo only during a session
+  ([explanation/git.md](../explanation/git.md#the-agents-origin)), which is when the agent
+  reads its instructions.
+- "Another worktree" means a worktree in the agent's clone, not one of yours.
+
+## Work with other repos in the project
 
 With `repos` ([multi-repo.md](multi-repo.md)), the agent starts in the primary's clone.
 What each agent loads from the other clones is its own behaviour; Pandora passes nothing
@@ -127,33 +176,23 @@ the session and loads that repo's settings, hooks and MCP servers; Codex takes
 `pandora codex --cd /workspaces/<dest>`. What every agent loads is the start dir's:
 shared instructions belong in the primary, a thin parent's `CLAUDE.md` or `AGENTS.md`.
 
-## Updates
+## Update an agent
 
-Agents in Pandora are updated by rebuilding the project image, never by updating
-themselves: an agent that can replace its own binary can also plant commands that you and
-Pandora run, and the container drifts from the image you built. Each agent definition turns
-the agent's self-update off where the agent has an env switch for it; codex has only a
-config key, which its page recommends. Why, with the tests behind it:
-[self-update.md](../explanation/self-update.md).
+Agents update only by rebuilding the project image
+([why](../explanation/agents.md#why-agents-update-only-by-a-rebuild)):
 
 ```sh
 pandora build --no-cache    # reinstalls every layer, the agent at its latest release
 pandora up                  # sees the new image and asks to recreate the agent container
 ```
 
-`--no-cache` is needed because Docker caches the install line as written: the same line
-never reinstalls. To pin a version instead, write it on the line (`claude:2.1.332`), if the
-agent supports it. A changed line rebuilds from that line on, as any Dockerfile change.
-Recreating keeps the volumes: sign-in and sessions stay.
+An unchanged install line needs `--no-cache` to reinstall. To pin a version instead, write
+it on the line (`claude:2.1.332`), if the agent supports it; a changed line rebuilds without
+`--no-cache`. Recreating keeps the volumes: sign-in and sessions stay.
 
-## How a definition is built
+codex, copilot, kimi, opencode, pi and qwen install from GitHub: the build asks GitHub's API
+for the release, which allows 60 unauthenticated requests an hour per address; past that,
+the build fails with `GitHub's API refused (HTTP 403)`: build again later.
 
-Definitions are data, in `src/pandora/data/agents/<name>/`:
-
-| File | Holds |
-|---|---|
-| `agent.toml` | `command`, `skip_permissions` (the args that skip its prompts), `[skip_permissions_after]` (subcommand -> its own skip args, for an agent that refuses them before a subcommand; empty: the bare command only), `skip_permissions_unless` (flags the agent refuses beside its skip args, such as kimi's `-p`: a run that passes one, in its args or `<agent>.args`, gets no skip args), `[env]`, `[volumes]` (name -> path in the container) |
-| `install.sh` | run as root at image build with the version: `install.sh <version\|latest>`; installs any distro packages it needs itself, and removes the ones needed only at build |
-| `allowlist` | runtime domains, one per line; read on the host, never in the image |
-
-Adding an agent to Pandora means adding such a directory; the CLI needs no change.
+For codex, kimi and qwen, also use the update setting their pages recommend: they have no
+env switch Pandora could set.

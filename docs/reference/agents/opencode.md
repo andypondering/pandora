@@ -1,8 +1,9 @@
 # opencode
 
 opencode, the open source coding agent, run by Pandora as `pandora opencode`. It works with
-many model providers, local and hosted: you choose yours and allow its domains. What is the
-same for every agent: [agents.md](../../how-to/agents.md).
+many model providers, local and hosted: you choose yours and allow its domains. Tasks the
+same for every agent (other repos, an instruction for working in a clone):
+[how-to/agents.md](../../how-to/agents.md).
 
 ## Enabling opencode
 
@@ -17,13 +18,6 @@ RUN pandora-install opencode:latest
 | `pandora-install opencode:latest` | the latest release |
 | `pandora-install opencode:2.5.1` | that release |
 | `pandora-install opencode` | the latest release |
-
-The install takes the release's tarball from GitHub and checks the tarball's sha256 against
-the release's `SHA256SUMS`, and that list's sha256 against the digest GitHub's release API
-gives. opencode publishes no signature, so there is none to check. opencode's own installer
-fetches the same build from npm, unchecked. The binary goes to `/usr/local/bin/opencode`,
-root-owned and outside `$HOME`, so neither the agent nor a home volume can replace it. The
-install picks the glibc or musl build to match the image.
 
 ## Choosing a provider
 
@@ -47,18 +41,19 @@ allowlist while opencode is installed in the project's image:
 firewall.allowlist = ["openrouter.ai"]
 ```
 
-The firewall serves the whole agent container: an entry here is open to every agent in it,
-not only to opencode.
+For GitHub Copilot, `github.com` opens all of GitHub ([copilot.md](copilot.md#signing-in)).
 
-Then `pandora firewall reload`, and sign in: `/connect` in opencode, or
+Then `pandora fw reload`, and sign in: `/connect` in opencode, or
 `pandora opencode auth login`. GitHub Copilot and ChatGPT sign in with a device code: open
-the link on your host and enter the code. An API key can also come from the project's env
-(`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, ...): see
+the link on your host and enter the code. An API key can also come from
+[`env`](../config.md#env), in your user config or the project's local file
+(`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, ...): the agent can use it from anywhere the
+firewall allows until you revoke it. After a change, restart
 [the background service](#the-background-service).
 
-You sign in once **per project**: opencode keeps sign-ins and sessions in its database,
-`~/.local/share/opencode/opencode.db`, in the project's volume
-`pandora-<key>-opencode-data`, which survives `stop`, `down` and recreates, but not `down -v`.
+You sign in once **per project**: opencode keeps sign-ins and sessions in
+`~/.local/share/opencode/opencode.db` inside a project volume, which survives `stop`,
+`down` and recreates, but not `down -v`.
 
 The firewall always allows `models.opencode.ai`, where opencode refreshes its model list
 (it ships one, used when the refresh fails). opencode sends no telemetry unless you
@@ -70,10 +65,10 @@ opencode looks for Ollama at `127.0.0.1:11434`: in Pandora, that is the agent's 
 container. Point it at your host instead:
 
 1. On the host, have Ollama listen on the address `host-gateway` stands for, by default
-   `172.17.0.1` ([firewall.md](../../explanation/firewall.md#the-host-host-gateway)):
+   `172.17.0.1` ([how-to/firewall.md](../../how-to/firewall.md#reach-a-server-on-your-host)):
    `OLLAMA_HOST=172.17.0.1:11434`.
 2. Allow the host's port, as above: `host-gateway:11434`
-   ([firewall.md](../../explanation/firewall.md#the-host-host-gateway)).
+   ([how-to/firewall.md](../../how-to/firewall.md#reach-a-server-on-your-host)).
 3. In your `opencode.jsonc` ([below](#your-opencode-settings)), or the project's own:
 
    ```jsonc
@@ -127,15 +122,23 @@ symlinks = [
 ```
 
 Then `pandora up`. Your files become opencode's global config, the lowest of its layers: a
-project's own `opencode.jsonc` overrides it key by key. `~/.config/opencode` is the project's
-volume `pandora-<key>-opencode-config`, so what opencode adds there beside your links stays.
-The general rules (mount the folder, link single files, adding later):
-[agents.md](../../how-to/agents.md#your-agent-settings).
+project's own `opencode.jsonc` overrides it key by key. `~/.config/opencode` is a project
+volume, so what opencode adds there beside your [links](../config.md#symlinks) stays.
+opencode's `mounts` and `symlinks` are merged into the top-level keys while opencode is
+installed in the project's image.
 
+- **A folder of its own, never your host's `~/.config/opencode`.** Its config names commands
+  your host's opencode runs, such as MCP servers and plugins: through a writable mount, the
+  agent could plant its own ([`mounts`](../config.md#mounts)).
+- **Mount the folder, not each file**
+  ([why](../../how-to/agents.md#use-your-own-agent-settings)).
+- **Link files into `~/.config/opencode`, not over it.** opencode adds its own files there. A
+  link path that is a real directory is refused.
 - **Not `/etc/opencode`**: that is opencode's system config, which overrides every project's
   own config.
 - `args` in `[opencode]` adds flags before your own on every `pandora opencode`, so before a
   subcommand too: use opencode's global flags there (`args = ["--log-level", "warn"]`).
+- When a new link or mount takes effect: [config.md](../config.md#when-a-change-takes-effect).
 
 ## The background service
 
@@ -150,9 +153,9 @@ pandora opencode service stop
 
 ## Updating opencode
 
-**Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../../explanation/self-update.md). Pandora sets `OPENCODE_DISABLE_AUTOUPDATE=1`, which
-turns opencode's update check off.
+**Self-update is not supported.** Updates come by rebuilding the image
+([why](../../explanation/agents.md#why-agents-update-only-by-a-rebuild)). Pandora disables
+opencode's update check (`OPENCODE_DISABLE_AUTOUPDATE=1`).
 
 **To update opencode**, rebuild an `opencode:latest` line, or change the pinned version on it:
 
@@ -162,8 +165,5 @@ pandora build --no-cache         # for latest; a changed pin needs no --no-cache
 pandora up                       # asks to recreate the agent container
 ```
 
-`--no-cache` is needed because Docker caches the install line as written: the same line
-never reinstalls. Recreating keeps the volumes: sign-in and sessions stay. Builds run without
-the firewall, so GitHub needs no allowlist entry. The build asks GitHub's API for the
-release, which allows 60 unauthenticated requests an hour per address; past that, the build
-fails with `GitHub's API refused (HTTP 403)`: build again later.
+Builds run without the firewall, so GitHub needs no allowlist entry. `--no-cache`, what a
+rebuild keeps, and GitHub's limit on builds: [agents.md](../../how-to/agents.md#update-an-agent).

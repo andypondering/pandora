@@ -1,8 +1,9 @@
 # copilot
 
 GitHub's Copilot CLI, run by Pandora as `pandora copilot`. It needs a Copilot plan; with
-Copilot from an organization, its admin must not have turned the CLI off. What is the same
-for every agent: [agents.md](../../how-to/agents.md).
+Copilot from an organization, its admin must not have turned the CLI off. Tasks the same
+for every agent (other repos, an instruction for working in a clone):
+[how-to/agents.md](../../how-to/agents.md).
 
 ## Enabling copilot
 
@@ -19,19 +20,7 @@ RUN pandora-install copilot:latest
 | `pandora-install copilot` | the latest release |
 
 Prereleases have no channel: `copilot:prerelease` fails the build. Pin a prerelease's
-version (`copilot:1.0.126-3`) to get one.
-
-The install takes the release's tarball from GitHub, as GitHub's installer does, and checks
-it the same way: the tarball's sha256 against the release's `SHA256SUMS.txt`. It also checks
-that list's sha256 against the digest GitHub's release API gives. Copilot publishes no
-signature, so there is none to check. The binary goes to `/usr/local/bin/copilot`,
-root-owned and outside `$HOME`, so neither the agent nor a home volume can replace it. The
-install picks the glibc or musl build to match the image.
-
-The binary carries its program as a package, which it unpacks on first run. Pandora unpacks
-it at build instead, into `/usr/local/lib/copilot/pkg`, root-owned, and points copilot at it
-(`COPILOT_CLI_DIST_DIR`). The agent can't edit the code it runs, and a new container doesn't
-start by unpacking 360 MB. The cost is image size: copilot adds about 610 MB.
+version (`copilot:1.0.126-3`) to get one. Copilot adds about 610 MB to the image.
 
 ## Signing in
 
@@ -49,18 +38,26 @@ sign-in can survive. To skip the question, set `storeTokenPlaintext` in your set
 ([below](#your-copilot-settings)).
 
 You sign in once **per project**: copilot's sign-in, sessions, trusted folders and settings
-live in the project's volume `pandora-<key>-copilot-config` at `~/.copilot`, which survives
-`stop`, `down` and recreates, but not `down -v`.
+live in a project volume at `~/.copilot`, which survives `stop`, `down` and recreates, but
+not `down -v`.
 
-Other ways in, both taking a fine-grained personal access token with the "Copilot Requests"
-permission, or a token from the GitHub CLI (`gh auth token`):
+Other ways in take a token:
 
-- **The project's env**: `COPILOT_GITHUB_TOKEN` (or `GH_TOKEN`, `GITHUB_TOKEN`; the first
-  set wins). It overrides a stored sign-in.
+- **In [`env`](../config.md#env)**, in your user config or the project's local file:
+  `COPILOT_GITHUB_TOKEN` (or `GH_TOKEN`, `GITHUB_TOKEN`; the first set wins). It overrides a
+  stored sign-in.
 - **`pandora copilot login --with-token`**, which reads the token from stdin.
 
-Classic tokens (`ghp_`) are refused. Whichever token it is, the agent can read it: give it
-one you would give any code running in the container.
+The agent can read the token and use it from anywhere the firewall allows, until it expires
+or you revoke it. Beyond the sign-in above, each token hands the agent more than the one
+before:
+
+- **A fine-grained personal access token with only the "Copilot Requests" permission**:
+  Copilot, nothing else.
+- **A token from the GitHub CLI (`gh auth token`)**: your whole GitHub access. With
+  `github.com` allowed (below), the agent can push to every repository you can.
+
+Classic tokens (`ghp_`) are refused.
 
 The firewall allows copilot's runtime domains automatically, from GitHub's
 [Copilot allowlist](https://docs.github.com/en/copilot/reference/copilot-allowlist-reference):
@@ -70,9 +67,10 @@ The firewall allows copilot's runtime domains automatically, from GitHub's
   `api.business.githubcopilot.com` and `api.enterprise.githubcopilot.com`: the models and
   the built-in GitHub MCP server, by plan.
 
-A domain covers its subdomains, so `github.com` opens all of GitHub to the agent: with a
-token that can push, the agent can push to any repository the token reaches, gists
-included. Copilot's telemetry hosts `telemetry.*.githubcopilot.com` and
+A domain covers its subdomains, so `github.com` opens all of GitHub to every agent in the
+container ([security.md](../../explanation/security.md#choose-what-you-hand-the-agent)), not
+only to copilot: with a token that can push, an agent can push to any repository the token
+reaches, gists included. Copilot's telemetry hosts `telemetry.*.githubcopilot.com` and
 `copilot-telemetry.githubusercontent.com` stay blocked and show up in `pandora logs`.
 Pandora also sets `COPILOT_TELEMETRY_DISABLED=true`, which turns off its sign-in telemetry.
 One telemetry host, `collector.github.com`, is under `github.com`; to block it, in your user
@@ -91,9 +89,8 @@ rules an admin set to "ask" or "deny" still prompt or deny, and an admin can dis
 
 **Copilot still asks once per project whether to trust the folder.** Answer "Yes, and
 remember this folder for future sessions": the answer is kept in the project's volume.
-Copilot's `COPILOT_ALLOW_ALL=true` would skip the question, but it also approves every tool,
-so `skip_permissions = false` could no longer turn the prompts back on. Pandora doesn't set
-it.
+Copilot's `COPILOT_ALLOW_ALL=true` skips the question, but it also approves every tool,
+whatever `skip_permissions` says.
 
 To get the prompts back, in your user config or the project's local file:
 
@@ -126,10 +123,19 @@ symlinks = [
 ]
 ```
 
-Then `pandora up`. `~/.copilot` is the project's volume, so what copilot adds there beside
-your links stays. The general rules (mount the folder, link single files, adding later):
-[agents.md](../../how-to/agents.md#your-agent-settings).
+Then `pandora up`. `~/.copilot` is a project volume, so what copilot adds there beside
+your [links](../config.md#symlinks) stays. copilot's `mounts` and `symlinks` are merged
+into the top-level keys while copilot is installed in the project's image.
 
+- **A folder of its own, never your host's `~/.copilot`.** The mount is writable so that
+  copilot's saves work (below): the agent can write anything in that folder. Your host's
+  `~/.copilot` holds your sign-in, which a mount hands the agent even read-only, and settings
+  that name commands your host's copilot runs, such as MCP servers and plugins
+  ([`mounts`](../config.md#mounts)).
+- **Mount the folder, not each file**
+  ([why](../../how-to/agents.md#use-your-own-agent-settings)).
+- **Link files into `~/.copilot`, not over it.** copilot writes sessions there. A link path
+  that is a real directory is refused.
 - **Copilot saves its settings through the link.** `copilot config`, `/model` and
   `/settings` write `settings.json`. With the mount above, they rewrite your host file. With
   a `readonly` mount, they fail with "Permission denied". Copilot has no system settings
@@ -138,6 +144,7 @@ your links stays. The general rules (mount the folder, link single files, adding
   don't link one in.
 - `args` in `[copilot]` adds flags before your own on every `pandora copilot`, so before a
   subcommand too: use copilot's global flags there (`args = ["--no-color"]`).
+- When a new link or mount takes effect: [config.md](../config.md#when-a-change-takes-effect).
 
 ### Recommended settings
 
@@ -152,13 +159,10 @@ your links stays. The general rules (mount the folder, link single files, adding
 
 ## Updating copilot
 
-**Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../../explanation/self-update.md). Pandora sets `COPILOT_AUTO_UPDATE=false`, which turns
-off copilot's update downloads and plugin updates. It also makes copilot ignore newer
-versions left in its download cache.
-
-`copilot update` can't change the version that runs: copilot runs the package unpacked at
-build, whatever its cache holds.
+**Self-update is not supported.** Updates come by rebuilding the image
+([why](../../explanation/agents.md#why-agents-update-only-by-a-rebuild)). Pandora disables
+copilot's automatic updates (`COPILOT_AUTO_UPDATE=false`), and `copilot update` does not
+change the version that runs.
 
 **To update copilot**, rebuild a `copilot:latest` line, or change the pinned version on it:
 
@@ -168,8 +172,5 @@ pandora build --no-cache        # for latest; a changed pin needs no --no-cache
 pandora up                      # asks to recreate the agent container
 ```
 
-`--no-cache` is needed because Docker caches the install line as written: the same line
-never reinstalls. Recreating keeps the volume: sign-in and sessions stay. Builds run without
-the firewall, so GitHub needs no allowlist entry. The build asks GitHub's API for the
-release, which allows 60 unauthenticated requests an hour per address; past that, the build
-fails with `GitHub's API refused (HTTP 403)`: build again later.
+Builds run without the firewall, so GitHub needs no allowlist entry. `--no-cache`, what a
+rebuild keeps, and GitHub's limit on builds: [agents.md](../../how-to/agents.md#update-an-agent).

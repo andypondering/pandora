@@ -2,7 +2,8 @@
 
 pi, Earendil's minimal coding agent, run by Pandora as `pandora pi`. It works with many
 model providers, by API key or by signing in with a plan you pay for: you choose yours and
-allow its domains. What is the same for every agent: [agents.md](../../how-to/agents.md).
+allow its domains. Tasks the same for every agent (other repos, an instruction for working
+in a clone): [how-to/agents.md](../../how-to/agents.md).
 
 ## Enabling pi
 
@@ -18,14 +19,8 @@ RUN pandora-install pi:latest
 | `pandora-install pi:1.10.0` | that release |
 | `pandora-install pi` | the latest release |
 
-The install takes the release's tarball from GitHub and checks the tarball's sha256 against
-the release's `SHA256SUMS`, and that list's sha256 against the digest GitHub's release API
-gives. pi publishes no signature, so there is none to check. The tarball holds one binary
-that needs no Node.js, and the files it reads beside it. They go to `/usr/local/lib/pi`,
-linked from `/usr/local/bin/pi`, root-owned and outside `$HOME`, so neither the agent nor a
-home volume can replace them. pi's own installer takes the npm package instead, which needs
-Node.js. There is no build for musl, so the install fails on an Alpine-based image. pi adds
-about 130 MB to the image.
+Requires a glibc-based image (no musl build; fails on Alpine-based images). Adds about
+130 MB to the image.
 
 ## Choosing a provider
 
@@ -51,21 +46,24 @@ the project's image:
 firewall.allowlist = ["openrouter.ai"]
 ```
 
-The firewall serves the whole agent container: an entry here is open to every agent in it,
-not only to pi. pi's full provider list: its
+For GitHub Copilot, `github.com` opens all of GitHub
+([copilot.md](copilot.md#signing-in)). pi's full provider list: its
 [providers](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/providers.md)
-and [subscriptions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/subscriptions.md)
+and
+[subscriptions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/subscriptions.md)
 docs.
 
-Then `pandora firewall reload`, and sign in: `/login` in pi. A sign-in in the browser
+Then `pandora fw reload`, and sign in: `/login` in pi. A sign-in in the browser
 redirects to pi's own port, which your host's browser can't reach: when the page fails to
 load, paste the URL from the browser's address bar into pi. Other providers show a code to
-enter on their site. An API key can also come from the project's env (`ANTHROPIC_API_KEY`,
-`OPENROUTER_API_KEY`, ...); pi's providers doc lists the names.
+enter on their site. An API key can also come from [`env`](../config.md#env), in your user
+config or the project's local file (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, ...; pi's
+providers doc lists the names): the agent can use it from anywhere the firewall allows until
+you revoke it.
 
 You sign in once **per project**: pi keeps sign-ins (`auth.json`), settings and sessions in
-`~/.pi/agent`, the project's volume `pandora-<key>-pi-config`, which survives `stop`, `down`
-and recreates, but not `down -v`.
+a project volume at `~/.pi/agent`, which survives `stop`, `down` and recreates, but not
+`down -v`.
 
 The firewall always allows `pi.dev`, where pi refreshes its model list (it ships one, used
 when the refresh fails). pi sends no telemetry.
@@ -105,11 +103,20 @@ symlinks = [
 ]
 ```
 
-Then `pandora up`. `~/.pi/agent` is the project's volume, so what pi adds there beside your
-links stays. A project's own `.pi/settings.json` overrides yours key by key, once the project
-is trusted. The general rules (mount the folder, link single files, adding later):
-[agents.md](../../how-to/agents.md#your-agent-settings).
+Then `pandora up`. `~/.pi/agent` is a project volume, so what pi adds there beside your
+[links](../config.md#symlinks) stays. A project's own `.pi/settings.json` overrides yours
+key by key, once the project is trusted. pi's `mounts` and `symlinks` are merged into the
+top-level keys while pi is installed in the project's image.
 
+- **A folder of its own, never your host's `~/.pi/agent`.** The mount is writable so that pi's
+  saves work (below): the agent can write anything in that folder. Your host's `~/.pi/agent`
+  holds your sign-ins (`auth.json`), which a mount hands the agent even read-only, and a
+  `settings.json` that lists the packages and extensions your host's pi loads: through a
+  writable mount, the agent could add its own code there ([`mounts`](../config.md#mounts)).
+- **Mount the folder, not each file**
+  ([why](../../how-to/agents.md#use-your-own-agent-settings)).
+- **Link files into `~/.pi/agent`, not over it.** pi writes sessions there. A link path that
+  is a real directory is refused.
 - **pi saves its settings through the link.** `/settings`, `/model` and `pi config` write
   `settings.json`. With the mount above, they rewrite your host file. With a `readonly`
   mount, they fail.
@@ -117,13 +124,14 @@ is trusted. The general rules (mount the folder, link single files, adding later
 - `args` in `[pi]` adds flags before your own on every `pandora pi`. pi takes a subcommand
   only as its first word: with any `args`, `pandora pi install ...` sends "install ..." to
   the model as a prompt. Run subcommands as `pandora exec pi install ...` then.
+- When a new link or mount takes effect: [config.md](../config.md#when-a-change-takes-effect).
 
 ## Updating pi
 
-**Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../../explanation/self-update.md). Pandora sets `PI_SKIP_VERSION_CHECK=1`, which turns
-pi's check for a new version off. `pi update` refuses this install ("cannot self-update");
-`pi update --extensions` still updates your pi packages.
+**Self-update is not supported.** Updates come by rebuilding the image
+([why](../../explanation/agents.md#why-agents-update-only-by-a-rebuild)). Pandora turns off
+pi's new-version check (`PI_SKIP_VERSION_CHECK=1`), and `pi update` refuses this install
+(`pi update --extensions` still updates your pi packages).
 
 **To update pi**, rebuild a `pi:latest` line, or change the pinned version on it:
 
@@ -133,8 +141,5 @@ pandora build --no-cache   # for latest; a changed pin needs no --no-cache
 pandora up                 # asks to recreate the agent container
 ```
 
-`--no-cache` is needed because Docker caches the install line as written: the same line
-never reinstalls. Recreating keeps the volume: sign-in and sessions stay. Builds run without
-the firewall, so GitHub needs no allowlist entry. The build asks GitHub's API for the
-release, which allows 60 unauthenticated requests an hour per address; past that, the build
-fails with `GitHub's API refused (HTTP 403)`: build again later.
+Builds run without the firewall, so GitHub needs no allowlist entry. `--no-cache`, what a
+rebuild keeps, and GitHub's limit on builds: [agents.md](../../how-to/agents.md#update-an-agent).

@@ -1,7 +1,8 @@
 # codex
 
-OpenAI's Codex CLI, run by Pandora as `pandora codex`. What is the same for every agent:
-[agents.md](../../how-to/agents.md).
+OpenAI's Codex CLI, run by Pandora as `pandora codex`. Tasks the same for every agent
+(other repos, an instruction for working in a clone):
+[how-to/agents.md](../../how-to/agents.md).
 
 ## Enabling codex
 
@@ -17,19 +18,9 @@ RUN pandora-install codex:latest
 | `pandora-install codex:0.177.3` | that release, from 0.155.0 (the first signed one) |
 | `pandora-install codex` | the latest release |
 
-The install takes the release's package from GitHub, as OpenAI's installer does, and checks
-it the same way: the package's sha256 against the release's `codex-package_SHA256SUMS`, and
-that list's sha256 against the digest GitHub's release API gives. It skips the installer's
-per-user install: the package goes to `/usr/local/lib/codex`, linked as
-`/usr/local/bin/codex`, root-owned and outside `$HOME`, so neither the agent nor a home
-volume can replace it. The builds are static (musl), so any base image runs them.
-
-The install also checks the package's cosign signature, which OpenAI's installer doesn't: it
-must come from codex's release workflow (`.github/workflows/rust-release.yml`) for that
-release's tag. Releases before 0.155.0 carry no signature, so the build refuses them. `cosign`
-is needed only for the check: if the image has none, the install adds the distro's package
-(apt or pacman) and removes it in the same step, so the image gains nothing. On another
-distro, install `cosign` in `.pandora/Dockerfile` before the install line.
+Builds are static (musl), so any base image runs them. Releases before `0.155.0` carry no
+signature and are refused. On custom base images other than Debian or Arch, install
+`cosign` in `.pandora/Dockerfile` before the `pandora-install` line.
 
 ## Signing in
 
@@ -38,9 +29,8 @@ pandora codex
 ```
 
 The first run in a project asks you to sign in. You sign in once **per project**: codex's
-sign-in (`auth.json`), sessions and settings live in the project's volume
-`pandora-<key>-codex-config` at `~/.codex`, which survives `stop`, `down` and recreates, but
-not `down -v`.
+sign-in (`auth.json`), sessions and settings live in a project volume at `~/.codex`, which
+survives `stop`, `down` and recreates, but not `down -v`.
 
 **Choose "Sign in with Device Code"**, or run `pandora codex login --device-auth`. Device
 code sign-in is in beta: first enable it in your ChatGPT security settings (a workspace
@@ -48,12 +38,15 @@ admin enables it for a workspace). The default browser sign-in doesn't work in P
 sends your browser back to `localhost:1455`, a port inside the agent's container that your
 host's browser can't reach.
 
-Other ways in:
+Other ways in, each handing the agent more than the one before:
 
+- **An API key**: `OPENAI_API_KEY` (or `CODEX_API_KEY`) in [`env`](../config.md#env), in
+  your user config or the project's local file; or `pandora codex login --with-api-key`,
+  which reads the key from stdin. The agent can use the key from anywhere the firewall
+  allows until you revoke it: use a key made for this project.
 - **Copy a sign-in from your host**: `pandora cp ~/.codex/auth.json :/home/agent/.codex/auth.json`.
-  It holds your tokens: treat it as a password.
-- **An API key**: `OPENAI_API_KEY` (or `CODEX_API_KEY`) in the project's env, or
-  `pandora codex login --with-api-key`, which reads the key from stdin.
+  It holds your host session's tokens, refresh token included: the agent can use your
+  account as your host does, and revoking them signs your host out too.
 
 The firewall allows codex's runtime domains automatically: `chatgpt.com` (models, with a
 ChatGPT sign-in), `auth.openai.com` (sign-in and token refresh) and `api.openai.com` (an API
@@ -99,20 +92,29 @@ symlinks = [
 ]
 ```
 
-Then `pandora up`. It creates the container with the mount and makes the links: your
-`config.toml` is codex's system config, `/etc/codex/config.toml`, and `~/.codex/AGENTS.md`
-points at your `AGENTS.md`. Pandora's image leaves `/etc/codex` empty for this link. The
-general rules (mount the folder, link single files, adding later):
-[agents.md](../../how-to/agents.md#your-agent-settings).
+Then `pandora up`. It creates the container with the mount and makes the
+[links](../config.md#symlinks): your `config.toml` is codex's system config,
+`/etc/codex/config.toml`, and `~/.codex/AGENTS.md` points at your `AGENTS.md`. Pandora's
+base images leave `/etc/codex` empty for this link. codex's `mounts` and `symlinks` are
+merged into the top-level keys while codex is installed in the project's image.
 
 - **Why the system config, not a link at `~/.codex/config.toml`**: codex saves to its user
   config (`codex features`, some choices in the TUI), and saves through a link: a `readonly`
   mount makes the save fail, a writable one has codex rewrite your host file. It never
   writes its system config, so your file stays as you wrote it.
+- **A folder of its own, never your host's `~/.codex`.** That holds your host's sign-in,
+  which a mount hands the agent even read-only, and your config, which names MCP servers and
+  commands your host's codex runs: through a writable mount, the agent could plant its own
+  ([`mounts`](../config.md#mounts)).
+- **Mount the folder, not each file**
+  ([why](../../how-to/agents.md#use-your-own-agent-settings)).
+- **Link files into `~/.codex`, not over it.** codex writes sessions there. A link path that
+  is a real directory is refused.
 - **codex's saves still work**: they go to `~/.codex/config.toml` in the project's volume,
   which overrides your file key by key. Clear a key there to get yours back.
 - `args` in `[codex]` adds flags before your own on every `pandora codex`:
   `args = ["-c", "model_reasoning_effort=high"]`.
+- When a new link or mount takes effect: [config.md](../config.md#when-a-change-takes-effect).
 
 ### Recommended settings
 
@@ -133,9 +135,9 @@ enabled = false
 
 ## Updating codex
 
-**Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../../explanation/self-update.md). Turn codex's update check off (above): it can only
-announce updates.
+**Self-update is not supported.** Updates come by rebuilding the image
+([why](../../explanation/agents.md#why-agents-update-only-by-a-rebuild)). Turn codex's update
+check off (above): it can only announce updates.
 
 **To update codex**, rebuild a `codex:latest` line, or change the pinned version on it:
 
@@ -145,8 +147,5 @@ pandora build --no-cache      # for latest; a changed pin needs no --no-cache
 pandora up                    # asks to recreate the agent container
 ```
 
-`--no-cache` is needed because Docker caches the install line as written: the same line
-never reinstalls. Recreating keeps the volume: sign-in and sessions stay. Builds run without
-the firewall, so GitHub needs no allowlist entry. The build asks GitHub's API for the
-release, which allows 60 unauthenticated requests an hour per address; past that, the build
-fails with `GitHub's API refused (HTTP 403)`: build again later.
+Builds run without the firewall, so GitHub needs no allowlist entry. `--no-cache`, what a
+rebuild keeps, and GitHub's limit on builds: [agents.md](../../how-to/agents.md#update-an-agent).

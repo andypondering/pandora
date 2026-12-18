@@ -1,7 +1,8 @@
 # qwen
 
-Alibaba's Qwen Code, run by Pandora as `pandora qwen`. What is the same for every agent:
-[agents.md](../../how-to/agents.md).
+Alibaba's Qwen Code, run by Pandora as `pandora qwen`. Tasks the same for every agent
+(other repos, an instruction for working in a clone):
+[how-to/agents.md](../../how-to/agents.md).
 
 ## Enabling qwen
 
@@ -17,12 +18,7 @@ RUN pandora-install qwen:latest
 | `pandora-install qwen:0.29.10` | that release |
 | `pandora-install qwen` | the latest release |
 
-The install takes the release's standalone tarball from GitHub, which bundles its own Node,
-and checks the tarball's sha256 against the release's `SHA256SUMS`, and that list's sha256
-against the digest GitHub's release API gives. Qwen publishes no signature there, so there
-is none to check. The tarball goes to `/usr/local/lib/qwen-code`, run as
-`/usr/local/bin/qwen`, root-owned and outside `$HOME`, so neither the agent nor a home
-volume can replace it. glibc images only: qwen ships no musl build.
+Requires a glibc-based image (qwen ships no musl build).
 
 ## Signing in
 
@@ -31,15 +27,14 @@ pandora qwen
 ```
 
 The first run in a project asks how to sign in (`/auth` changes it later). You sign in once
-**per project**: qwen's sign-in, sessions and settings live in the project's volume
-`pandora-<key>-qwen-config` at `~/.qwen`, which survives `stop`, `down` and recreates, but
-not `down -v`.
+**per project**: qwen's sign-in, sessions and settings live in a project volume at
+`~/.qwen`, which survives `stop`, `down` and recreates, but not `down -v`.
 
 The firewall allows the Qwen account sign-in automatically: `auth.qwen.ai` and
-`chat.qwen.ai`, and the account's API, `api.qwen.ai`. Qwen's usage statistics and update
-check stay blocked: Pandora sets `QWEN_USAGE_STATISTICS_ENABLED=0` and
-`QWEN_CODE_MODELS_DEV_REFRESH=off` (the daily model catalog refresh; qwen uses the one it
-ships).
+`chat.qwen.ai`, and the account's API, `api.qwen.ai`. Qwen's usage statistics stay blocked,
+and Pandora sets `QWEN_USAGE_STATISTICS_ENABLED=0`; its update check is blocked by the
+firewall alone. Pandora also sets `QWEN_CODE_MODELS_DEV_REFRESH=off`, which turns off the
+daily model catalog refresh: qwen uses the catalog it ships.
 
 ### An API key or another endpoint
 
@@ -58,10 +53,11 @@ env = ["OPENAI_API_KEY", "OPENAI_BASE_URL=https://openrouter.ai/api/v1"]
 firewall.allowlist = ["openrouter.ai"]
 ```
 
-A bare name takes your shell's value ([`env`](../config.md#env)). The env is set for the
-whole agent container, so every agent in it sees it. Each plan's region has its own host:
-the plan's docs name it. `/auth` in qwen asks for a key and its region instead, saved in
-the volume.
+A bare name takes your shell's value. A key in env is readable by the agent, which can use
+it from anywhere the firewall allows until you revoke it ([`env`](../config.md#env)): use
+one made for this use.
+Each plan's region has its own host: the plan's docs name it. `/auth` in qwen asks for a key
+and its region instead, saved in the volume.
 
 ## Permission prompts
 
@@ -103,8 +99,9 @@ symlinks = [
 ]
 ```
 
-Then `pandora up`. Pandora's image leaves `/etc/qwen-code` empty for this link. The general rules (mount the folder, link single files, adding later):
-[agents.md](../../how-to/agents.md#your-agent-settings).
+Then `pandora up`. Pandora's base images leave `/etc/qwen-code` empty for this
+[link](../config.md#symlinks). qwen's `mounts` and `symlinks` are merged into the
+top-level keys while qwen is installed in the project's image.
 
 **`settings.json` goes to `/etc/qwen-code/system-defaults.json`, not `~/.qwen`.** qwen saves
 what you pick in `/auth`, `/model` and `/settings` to `~/.qwen/settings.json`, which would
@@ -112,9 +109,18 @@ write your host file through the link, or fail on a `readonly` mount. Its system
 file is the lowest of its layers and qwen never writes it: qwen's own `~/.qwen/settings.json`,
 in the project's volume, and a project's `.qwen/settings.json` override it key by key.
 
+- **A folder of its own, never your host's `~/.qwen`.** That holds your host's sign-in,
+  which a mount hands the agent even read-only, and settings that name commands your host's
+  qwen runs, such as MCP servers: through a writable mount, the agent could plant its own
+  ([`mounts`](../config.md#mounts)).
+- **Mount the folder, not each file**
+  ([why](../../how-to/agents.md#use-your-own-agent-settings)).
+- **Link files into `~/.qwen`, not over it.** qwen writes sessions and logs there. A link
+  path that is a real directory is refused.
 - **Not `/etc/qwen-code/settings.json`**: that is qwen's system settings file, which
   overrides every project's own settings.
 - `/memory` adds to `~/.qwen/QWEN.md`: with a `readonly` mount, edit it on your host.
+- When a new link or mount takes effect: [config.md](../config.md#when-a-change-takes-effect).
 
 ### Recommended settings
 
@@ -130,10 +136,9 @@ in the project's volume, and a project's `.qwen/settings.json` override it key b
 
 ## Updating qwen
 
-**Self-update is not supported.** Updates come by rebuilding the image; why:
-[self-update.md](../../explanation/self-update.md). `qwen update` fails: it needs to write the folder above
-its install, `/usr/local/lib`, which is root's (it says "Another update is already in
-progress": its lock file can't be made there).
+**Self-update is not supported.** Updates come by rebuilding the image
+([why](../../explanation/agents.md#why-agents-update-only-by-a-rebuild)). `qwen update`
+fails because the install is root-owned.
 
 **To update qwen**, rebuild a `qwen:latest` line, or change the pinned version on it:
 
@@ -143,8 +148,5 @@ pandora build --no-cache     # for latest; a changed pin needs no --no-cache
 pandora up                   # asks to recreate the agent container
 ```
 
-`--no-cache` is needed because Docker caches the install line as written: the same line
-never reinstalls. Recreating keeps the volume: sign-in and sessions stay. Builds run without
-the firewall, so GitHub needs no allowlist entry. The build asks GitHub's API for the
-release, which allows 60 unauthenticated requests an hour per address; past that, the build
-fails with `GitHub's API refused (HTTP 403)`: build again later.
+Builds run without the firewall, so GitHub needs no allowlist entry. `--no-cache`, what a
+rebuild keeps, and GitHub's limit on builds: [agents.md](../../how-to/agents.md#update-an-agent).

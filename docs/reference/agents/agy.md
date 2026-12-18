@@ -1,7 +1,8 @@
 # agy
 
-Google's Antigravity CLI, run by Pandora as `pandora agy`. What is the same for every
-agent: [agents.md](../../how-to/agents.md).
+Google's Antigravity CLI, run by Pandora as `pandora agy`. Tasks the same for every agent
+(other repos, an instruction for working in a clone):
+[how-to/agents.md](../../how-to/agents.md).
 
 ## Enabling agy
 
@@ -21,10 +22,6 @@ RUN pandora-install agy:latest
 works only while it is the latest: it fails to build once agy has released a newer one (at
 the first build not served from Docker's cache).
 
-The install does what Google's installer does (release manifest, sha512 check), without its
-shell rc edits, to `/usr/local/bin/agy`: outside `$HOME`, so neither the agent nor a home
-volume can replace it.
-
 ## Signing in
 
 ```sh
@@ -32,14 +29,14 @@ pandora agy
 ```
 
 The first run in a project asks you to sign in, as on your host. You sign in once **per
-project**: agy's settings and sessions live in the project's volume
-`pandora-<key>-agy-config` at `~/.gemini`, and its sign-in in `pandora-<key>-agy-auth` at
-`~/.config/antigravity` (where agy stores it when no keyring is available, as in the
-container). Both survive `stop`, `down` and recreates, but not `down -v`.
+project**: agy's settings and sessions live in a project volume at `~/.gemini`, and its
+sign-in in a project volume at `~/.config/antigravity` (where agy stores it when no keyring
+is available, as in the container). Both survive `stop`, `down` and recreates, but not
+`down -v`.
 
-The firewall allows agy's runtime domains automatically: `cloudcode-pa.googleapis.com` (its
-service and its telemetry; telemetry can't be blocked on its own), `oauth2.googleapis.com`
-and `www.googleapis.com` (Google sign-in).
+The firewall allows agy's runtime domains automatically: `cloudcode-pa.googleapis.com` and
+`daily-cloudcode-pa.googleapis.com` (its service and its telemetry; telemetry can't be
+blocked on its own), `oauth2.googleapis.com` and `www.googleapis.com` (Google sign-in).
 
 ## Permission prompts
 
@@ -73,12 +70,11 @@ symlinks = ["/mnt/agy/AGENTS.md:~/.gemini/AGENTS.md"]
 args = ["--settings", "/mnt/agy/settings.json"]
 ```
 
-Then `pandora up`. It creates the container with the mount and makes the link: in the
-agent container, `~/.gemini/AGENTS.md` points at `/mnt/agy/AGENTS.md`, which is your host's
-`/path/to/agy/AGENTS.md`. `symlinks` is shorthand for a short `ln -s` script `up` runs;
-[config.md](../config.md#symlinks) shows it. agy's `mounts` and `symlinks` are merged into
-the top-level keys while agy is installed in the project's image; its `args` go before your
-own on every `pandora agy`.
+Then `pandora up`. It creates the container with the mount and makes the
+[link](../config.md#symlinks): in the agent container, `~/.gemini/AGENTS.md` points at
+`/mnt/agy/AGENTS.md`, which is your host's `/path/to/agy/AGENTS.md`. agy's `mounts` and
+`symlinks` are merged into the top-level keys while agy is installed in the project's
+image; its `args` go before your own on every `pandora agy`.
 
 **`settings.json` goes through `--settings`, not a link.** agy saves its settings (`/config`
 changes, the folders you trust) to `~/.gemini/antigravity-cli/settings.json` by writing a
@@ -88,23 +84,24 @@ every run without ever writing it. Each key in your file replaces agy's whole va
 that key (a `statusLine` of yours replaces agy's, not merged). A missing file or bad JSON
 stops agy with an error. Running `agy` by hand inside the container skips your settings.
 
-- **Mount the folder, not each file.** A single-file mount keeps the file it saw at start: an
-  editor that saves by writing a new file and renaming it leaves the container on the old
-  content. Through a folder mount, edits on your host show up at once.
+- **A folder of its own, never your host's `~/.gemini`.** That holds settings that name
+  commands your host's agy runs, such as MCP servers: through a writable mount, the agent
+  could plant its own ([`mounts`](../config.md#mounts)). Your host's sign-in is in its
+  keyring, or in `~/.config/antigravity` without one: a mount of that dir hands the agent
+  your sign-in, even read-only.
+- **Mount the folder, not each file**
+  ([why](../../how-to/agents.md#use-your-own-agent-settings)).
 - **Link files into `~/.gemini`, not over it.** agy writes sessions and logs in
   `~/.gemini/antigravity-cli/`. A link path that is a real directory is refused.
 - **`readonly`**: agy can't change your host files; edit them on your host. Drop `readonly`
   and agy can write them.
-- A link added later only needs `pandora up`; a new mount needs `up` to recreate the agent
-  container (it asks).
+- When a new link or mount takes effect: [config.md](../config.md#when-a-change-takes-effect).
 
 ## Updating agy
 
-**Self-update is off, and not supported.** Pandora sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
-Setting it back to `false` changes nothing: agy's updater first checks that it can write to
-the folder its binary is in, finds `/usr/local/bin` owned by root, logs "Directory
-/usr/local/bin is not fully accessible ... skipping update" and stops. `agy update` fails
-the same way. Why updates come only by rebuilding: [self-update.md](../../explanation/self-update.md).
+**Self-update is off, and not supported.** Pandora disables automatic updates and `agy
+update` fails because the binary is root-owned
+([why](../../explanation/agents.md#why-agents-update-only-by-a-rebuild)).
 
 **To update agy**, rebuild:
 
@@ -114,7 +111,6 @@ pandora build --no-cache    # installs agy's latest release
 pandora up                  # asks to recreate the agent container
 ```
 
-`--no-cache` is needed because Docker caches the install line as written: the same line
-never reinstalls. agy can't be pinned (above), so a rebuild always gets its latest release.
-Recreating keeps the volumes: sign-in and sessions stay. Builds run without the firewall,
-so the release host and `storage.googleapis.com` need no allowlist entry.
+agy can't be pinned (above), so a rebuild always gets its latest release. Builds run
+without the firewall, so the release host and `storage.googleapis.com` need no allowlist
+entry. `--no-cache` and what a rebuild keeps: [agents.md](../../how-to/agents.md#update-an-agent).

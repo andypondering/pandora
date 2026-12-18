@@ -1,7 +1,8 @@
 # claude
 
-Anthropic's Claude Code, run by Pandora as `pandora claude`. What is the same for every
-agent: [agents.md](../../how-to/agents.md).
+Anthropic's Claude Code, run by Pandora as `pandora claude`. Tasks the same for every
+agent (other repos, an instruction for working in a clone):
+[how-to/agents.md](../../how-to/agents.md).
 
 ## Enabling claude
 
@@ -18,13 +19,8 @@ RUN pandora-install claude:latest
 | `pandora-install claude:2.1.332` | that release; older releases stay available |
 | `pandora-install claude` | the latest release |
 
-The install is the native build (no Node), as Anthropic's installer fetches it, without its
-`claude install` step, to `/usr/local/bin/claude`: outside `$HOME`, so neither the agent
-nor a home volume can replace it. Pandora checks more than Anthropic's installer does: the
-release manifest's PGP signature against Anthropic's release key (fingerprint
-`31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`, as in Claude Code's setup docs), that the
-manifest is for the version asked, then the binary's sha256 from it. The install refuses a
-musl-based image; Pandora's base images use glibc.
+Installs the standalone native build (no Node.js needed). Requires a glibc-based image
+(musl-based images are refused; Pandora's base images use glibc).
 
 ## Signing in
 
@@ -33,11 +29,9 @@ pandora claude
 ```
 
 The first run in a project asks you to sign in, as on your host. You sign in once **per
-project**: claude's sign-in, sessions and settings live in the project's volume
-`pandora-<key>-claude-config` at `~/.claude`, which survives `stop`, `down` and recreates,
-but not `down -v`. Pandora sets `CLAUDE_CONFIG_DIR=/home/agent/.claude`, so claude keeps
-`.claude.json` (your preferences, trusted folders, MCP servers) in that volume too, rather
-than in `~`, where a recreate would lose it.
+project**: claude's sign-in, sessions and settings live in a project volume at `~/.claude`
+(including `.claude.json` for preferences, trusted folders and MCP servers), which survives
+`stop`, `down` and recreates, but not `down -v`.
 
 The firewall allows claude's runtime domains automatically: `api.anthropic.com`, which also
 serves token refresh, and `platform.claude.com`, the sign-in's token exchange. Claude's
@@ -61,9 +55,10 @@ env = ["ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic", "ANTHROPIC_AUTH_
 firewall.allowlist = ["api.deepseek.com"]
 ```
 
-A bare name takes your shell's value ([`env`](../config.md#env)). The env is set for the
-whole agent container, so every agent in it sees it. A provider's docs name its model env
-vars (`ANTHROPIC_MODEL` and others), set the same way.
+A bare name takes your shell's value. A key in env is readable by the agent, which can use
+it from anywhere the firewall allows until you revoke it ([`env`](../config.md#env)): use
+one made for this use. A provider's docs name its model env vars (`ANTHROPIC_MODEL` and
+others), set the same way.
 
 ## Permission prompts
 
@@ -107,33 +102,33 @@ symlinks = [
 ]
 ```
 
-Then `pandora up`. It creates the container with the mount and makes the links: in the
-agent container, `~/.claude/CLAUDE.md` points at `/mnt/claude/CLAUDE.md`, which is your
-host's `/path/to/claude/CLAUDE.md`. `symlinks` is shorthand for a short `ln -s` script `up`
-runs; [config.md](../config.md#symlinks) shows it. claude's `mounts` and `symlinks` are
-merged into the top-level keys while claude is installed in the project's image.
+Then `pandora up`. It creates the container with the mount and makes the
+[links](../config.md#symlinks): in the agent container, `~/.claude/CLAUDE.md` points at
+`/mnt/claude/CLAUDE.md`, which is your host's `/path/to/claude/CLAUDE.md`. claude's `mounts`
+and `symlinks` are merged into the top-level keys while claude is installed in the project's
+image.
 
+- **A folder of its own, never your host's `~/.claude`.** That holds your host's sign-in,
+  which a mount hands the agent even read-only, and your hooks and plugins: through a
+  writable mount, the agent could plant commands your host's claude runs
+  ([`mounts`](../config.md#mounts)).
 - **Instructions only as `CLAUDE.md`**: claude doesn't read an `AGENTS.md` in `~/.claude`.
   To share one with other agents, link it as `~/.claude/CLAUDE.md`.
-- **Mount the folder, not each file.** A single-file mount keeps the file it saw at start: an
-  editor that saves by writing a new file and renaming it leaves the container on the old
-  content. Through a folder mount, edits on your host show up at once.
+- **Mount the folder, not each file**
+  ([why](../../how-to/agents.md#use-your-own-agent-settings)).
 - **Link files into `~/.claude`, not over it.** claude writes sessions and logs there. A
   link path that is a real directory is refused.
 - **`readonly`**: claude can't change your host files; edit them on your host. Drop
   `readonly` and claude can write them.
 - `args` in `[claude]` adds flags before your own on every `pandora claude`:
   `args = ["--model", "opus"]`.
-- A link added later only needs `pandora up`; a new mount needs `up` to recreate the agent
-  container (it asks).
+- When a new link or mount takes effect: [config.md](../config.md#when-a-change-takes-effect).
 
 ## Updating claude
 
-**Self-update is off, and not supported.** Pandora sets `DISABLE_AUTOUPDATER=1` (no
-background updates) and `DISABLE_UPDATES=1`: `claude update` prints "Updates are disabled by
-your administrator" and changes nothing. Without the second, `claude update` would install
-a copy in `~/.local` that never runs, yet report success. Why updates come only by
-rebuilding: [self-update.md](../../explanation/self-update.md).
+**Self-update is off, and not supported.** Pandora disables updates (`claude update`
+prints "Updates are disabled by your administrator"); updates come only by rebuilding
+([why](../../explanation/agents.md#why-agents-update-only-by-a-rebuild)).
 
 **To update claude**, rebuild a `claude:latest` or `claude:stable` line, or change the
 pinned version on it:
@@ -144,6 +139,5 @@ pandora build --no-cache       # for latest or stable; a changed pin needs no --
 pandora up                     # asks to recreate the agent container
 ```
 
-`--no-cache` is needed because Docker caches the install line as written: the same line
-never reinstalls. Recreating keeps the volume: sign-in and sessions stay. Builds run
-without the firewall, so `downloads.claude.ai` needs no allowlist entry.
+Builds run without the firewall, so `downloads.claude.ai` needs no allowlist entry.
+`--no-cache` and what a rebuild keeps: [agents.md](../../how-to/agents.md#update-an-agent).
