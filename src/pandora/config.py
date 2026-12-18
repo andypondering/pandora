@@ -27,6 +27,10 @@ KNOWN_AGENTS = agents.names()
 PROJECT_FILE = Path(".pandora/config.toml")  # in the main worktree
 LOCAL_FILE = Path(".pandora/config.local.toml")
 SYSTEM_DIR = Path("/etc/pandora")
+# Released with each version; the files Pandora writes name it, so editors find it
+SCHEMA_URL = (
+    "https://github.com/andypondering/pandora/releases/latest/download/config.schema.json"
+)
 
 T = TypeVar("T")
 Owned = tuple[tuple[str | None, T], ...]  # entries, each owned by an agent or None
@@ -889,7 +893,7 @@ def project_template() -> str:
 
 def _header(system: str, user: str) -> str:
     """The files' opening comment, naming the four files."""
-    return _data("user", "header.toml").format(system=system, user=user)
+    return _data("user", "header.toml").format(schema=SCHEMA_URL, system=system, user=user)
 
 
 def _data(*parts: str) -> str:

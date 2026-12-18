@@ -833,7 +833,9 @@ def test_config_format_toml_prints_toml(monkeypatch, capsys):
     monkeypatch.setattr(docker, "inspect_image", lambda image: None)
     monkeypatch.setattr(project, "resolve_repos", lambda p, repos, dest: ())
     assert main(["config", "--format", "toml"]) == 0
-    assert tomllib.loads(capsys.readouterr().out)["dest"] == PROJECT.dest
+    out = capsys.readouterr().out
+    assert out.startswith(f"#:schema {config.SCHEMA_URL}\n")
+    assert tomllib.loads(out)["dest"] == PROJECT.dest
 
 
 def _defaults(monkeypatch, capsys, *args: str) -> str:
@@ -858,7 +860,8 @@ def test_config_defaults_toml_has_every_key_with_the_documented_default(
 ):
     out = _defaults(monkeypatch, capsys, "--format", "toml")
     lines = out.splitlines()
-    assert lines[0].startswith("# Pandora's defaults.")
+    assert lines[0] == f"#:schema {config.SCHEMA_URL}"
+    assert lines[1].startswith("# Pandora's defaults.")
     assert lines[-1] == (
         "# [instances.<name>]: any key above except instance and instances; "
         "unset keys fall back to the values above"

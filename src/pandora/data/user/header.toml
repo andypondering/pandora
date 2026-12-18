@@ -1,3 +1,4 @@
+#:schema {schema}
 # Pandora configuration. Keys and examples: docs/reference/config.md in Pandora's repo
 #
 # Pandora reads four files, in this order:

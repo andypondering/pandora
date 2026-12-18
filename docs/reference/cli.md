@@ -215,7 +215,9 @@ as `IP:HOST:CONTAINER`). `git.name` and `git.email` are `null` when host git sup
 
 `--format toml` prints that `config` object as a config file spells it: top-level keys
 dotted (`firewall.allowlist = []`), then a table per agent. A key that is `null` in JSON
-is a comment naming where its value comes from: `# git.name: host git's user.name`.
+is a comment naming where its value comes from: `# git.name: host git's user.name`. TOML
+output, here and with `--defaults`, starts with a `#:schema` line
+([config.md](config.md#editor-support)).
 
 `--defaults` prints Pandora's default for every key instead, every agent's table
 included, in any directory: it reads no config file, so `-W`, `--instance` and

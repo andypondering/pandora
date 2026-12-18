@@ -1,13 +1,17 @@
 """Tests for the config files (load, validate, merge, the local file's git check) and the
 gitconfig."""
 
+import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
+import jsonschema
 import pytest
 
-from pandora import HOST_GIT, Error, agents, config
+from pandora import HOST_GIT, Error, agents, cli, config
+from pandora.project import INSTANCE_MAX_LEN
 from pandora.config import (
     LOCAL_FILE,
     PROJECT_FILE,
@@ -919,7 +923,8 @@ def test_gitconfig_empty_identity_refused(tmp_path, repo):
 def header(system: str, user: str) -> str:
     """The header `init` writes at the top of a config file, naming these system and user
     config paths."""
-    return f"""# Pandora configuration. Keys and examples: docs/reference/config.md in Pandora's repo
+    return f"""#:schema {config.SCHEMA_URL}
+# Pandora configuration. Keys and examples: docs/reference/config.md in Pandora's repo
 #
 # Pandora reads four files, in this order:
 #   {system}
@@ -1278,3 +1283,132 @@ def test_mounts_for_dedup_with_instance_override(project):
     assert inst_cfg.mounts_for(["fake"]) == (
         "type=tmpfs,target=/home/agent/.fake/",
     )
+
+
+# the JSON schema
+
+DOCS = Path(__file__).parents[1] / "docs" / "reference" / "config.md"
+SCHEMA = json.loads((Path(__file__).parents[1] / "config.schema.json").read_text())
+_SCHEMA_TYPES = {
+    "string": {"type": "string"},
+    "path": {"type": "string"},
+    "size": {"type": "string"},
+    "bool": {"type": "boolean"},
+    "int": {"type": "integer", "minimum": 1},
+    "string[]": {"type": "array", "items": {"type": "string"}},
+    "path[]": {"type": "array", "items": {"type": "string"}},
+}
+
+
+def _schema_keys() -> dict[str, dict]:
+    """Every key's schema, named as key_names() names it."""
+    keys = {}
+
+    def walk(props: dict, prefix: str) -> None:
+        for name, sub in props.items():
+            if sub.get("type") == "object" and "properties" in sub:
+                walk(sub["properties"], f"{prefix}{name}.")
+            else:
+                keys[prefix + name] = sub
+
+    agent = SCHEMA["definitions"]["agent"]
+    walk({k: v for k, v in SCHEMA["properties"].items() if k not in agents.names()}, "")
+    walk(agent["properties"], "<agent>.")
+    keys["instances.<name>.<key>"] = keys.pop("instances")
+    return keys
+
+
+def _documented_types() -> dict[str, str]:
+    table = DOCS.read_text().split("## Quick reference", 1)[1].split("\n## ", 1)[0]
+    rows = re.finditer(r"^\| `([^`]+)` \| ([^|]+) \|", table, re.MULTILINE)
+    return {m[1]: m[2].strip() for m in rows}
+
+
+def _validate(data: dict) -> list[str]:
+    return [e.message for e in jsonschema.Draft7Validator(SCHEMA).iter_errors(data)]
+
+
+def test_schema_is_valid_draft_07():
+    jsonschema.Draft7Validator.check_schema(SCHEMA)
+    assert SCHEMA["$schema"] == "http://json-schema.org/draft-07/schema#"
+    assert SCHEMA["$id"] == config.SCHEMA_URL
+
+
+def test_schema_has_every_key_and_agent():
+    assert set(_schema_keys()) == config.key_names()
+    ref = {"$ref": "#/definitions/agent"}
+    agent_tables = {k for k, v in SCHEMA["properties"].items() if v == ref}
+    assert agent_tables == set(agents.names())
+
+
+def test_schema_types_are_the_documented_types():
+    keys = _schema_keys()
+    documented = _documented_types()
+    assert documented.pop("instances.<name>.<key>") == "table"
+    for name, type_ in documented.items():
+        shape = {k: v for k, v in keys[name].items() if k in ("type", "items", "minimum")}
+        assert shape == _SCHEMA_TYPES[type_], name
+    assert keys["<agent>.auth"]["enum"] == ["project", "shared"]
+
+
+def test_schema_defaults_are_pandoras_defaults():
+    defaults = json.loads(cli.config_defaults("json"))
+    flat = dict(cli._flat({k: v for k, v in defaults.items() if k not in agents.names()}))
+    flat |= {f"<agent>.{k}": v for k, v in cli._flat(defaults["claude"])}
+    keys = _schema_keys()
+    for name, value in flat.items():
+        assert keys[name].get("default") == value, name
+
+
+def test_schema_descriptions_link_to_a_config_md_heading():
+    def slug(heading: str) -> str:  # GitHub's anchor rule
+        return re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+
+    headings = re.findall(r"^#+ (.+)$", DOCS.read_text(), re.MULTILINE)
+    anchors = {slug(h) for h in headings}
+    for name, sub in _schema_keys().items():
+        desc = sub["description"]
+        m = re.search(r"docs/reference/config\.md#([\w-]+)\)?$", desc)
+        assert m and m[1] in anchors, (name, desc)
+
+
+def test_schema_instance_names_follow_the_instance_rule():
+    (pattern,) = SCHEMA["properties"]["instances"]["patternProperties"]
+    for name in ["a", "dev-2", "x_y", "a" * INSTANCE_MAX_LEN]:
+        assert re.search(pattern, name), name
+    for name in ["", "-a", "A", "a.b", "a" * (INSTANCE_MAX_LEN + 1)]:
+        assert not re.search(pattern, name), name
+
+
+def test_schema_accepts_what_pandora_writes(monkeypatch):
+    monkeypatch.setattr(config, "state_home", lambda: Path("/home/u/.local/state/pandora"))
+    for text in [
+        config.user_template(ENV),
+        config.project_template(),
+        cli.config_defaults("toml"),
+    ]:
+        assert text.splitlines()[0] == f"#:schema {config.SCHEMA_URL}"
+        assert _validate(tomllib.loads(text)) == []
+
+
+def test_schema_accepts_instance_overrides():
+    data = {"instance": "dev", "instances": {"dev": {"dest": "d", "claude": {"args": ["-c"]}}}}
+    assert _validate(data) == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"unknown": 1},
+        {"cluade": {}},
+        {"claude": {"auth": "everyone"}},
+        {"claude": {"firewall": {"denylist": []}}},
+        {"firewall": {"allowlist": "github.com"}},
+        {"log": {"max_file": 0}},
+        {"instances": {"dev": {"instance": "x"}}},
+        {"instances": {"dev": {"instances": {}}}},
+        {"instances": {"Dev": {}}},
+    ],
+)
+def test_schema_rejects_what_pandora_rejects(data):
+    assert _validate(data) != []

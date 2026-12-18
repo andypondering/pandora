@@ -31,6 +31,7 @@ module-name = "pandora"
 
 [dependency-groups]
 dev = [
+    "jsonschema>=4.26.0",
     "pytest",
     "ruff",
     "ty",

@@ -897,7 +897,7 @@ def config_toml(
     defaults filled in; a key still unset is a comment naming where its value comes from;
     installed is None before a build."""
     names = [a.name for a in installed] if installed is not None else agents.names()
-    return "\n".join(_toml_lines(_config_keys(p, cfg, names), names))
+    return "\n".join([_SCHEMA_LINE, *_toml_lines(_config_keys(p, cfg, names), names)])
 
 
 def config_defaults(fmt: str) -> str:
@@ -911,6 +911,7 @@ def config_defaults(fmt: str) -> str:
     adds = {n: _agent_adds(agents.load(n)) for n in names}
     if fmt == "toml":
         return "\n".join([
+            _SCHEMA_LINE,
             "# Pandora's defaults. Keys and examples: docs/reference/config.md in Pandora's repo",
             "",
             *_toml_lines(keys, names, adds),
@@ -924,6 +925,8 @@ def config_defaults(fmt: str) -> str:
         lines += [f"{n} {line}" for line in adds[n]]
     return "\n".join([*lines, f"instances.<name>: {_INSTANCES}"])
 
+
+_SCHEMA_LINE = f"#:schema {config.SCHEMA_URL}"  # Taplo's and Tombi's directive
 
 _INSTANCES = (
     "any key above except instance and instances; unset keys fall back to the values above"

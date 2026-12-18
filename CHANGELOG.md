@@ -5,6 +5,10 @@ release version; see [the image versioning guide](https://github.com/andyponderi
 
 ## Unreleased
 
+- A JSON schema of the config files ships with each release; the files `pandora init`
+  writes and `pandora config --format toml` start with a `#:schema` line pointing to it, so
+  editors using Taplo or Tombi complete and check keys
+  ([config.md](docs/reference/config.md#editor-support)).
 - `pandora up` runs a base image of an older or newer Pandora release, as long as its
   contract (the image's `io.github.andypondering.pandora.base-contract` label) is one this
   release supports; a Pandora upgrade no longer requires editing `FROM` in

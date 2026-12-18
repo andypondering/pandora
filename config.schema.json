@@ -1,0 +1,303 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/andypondering/pandora/releases/latest/download/config.schema.json",
+  "title": "Pandora config",
+  "description": "A Pandora config file: system, user, project or local. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "firewall": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowlist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Domain names, IP addresses and ranges the agent may reach. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#firewallallowlist",
+          "default": []
+        },
+        "denylist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Entries taken out of the allowlist; no file can allow them again. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#firewalldenylist",
+          "default": []
+        },
+        "check_hostnames": {
+          "type": "boolean",
+          "description": "Check the TLS server name / HTTP Host of web traffic against the allowlist. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#firewallcheck_hostnames",
+          "default": true
+        },
+        "private_dns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Domains whose DNS may answer with private addresses. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#firewallprivate_dns",
+          "default": []
+        }
+      }
+    },
+    "mounts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Docker --mount strings for the agent container. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#mounts",
+      "default": []
+    },
+    "symlinks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Symlinks to make in the agent container, \"target:link\". Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#symlinks",
+      "default": []
+    },
+    "repos": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Other git repos the agent works on, \"HOST_PATH[:DEST]\". Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#repos",
+      "default": []
+    },
+    "dest": {
+      "type": "string",
+      "description": "Where this repo's clone is, under /workspaces; default the repo's dir name. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#dest"
+    },
+    "instance": {
+      "type": "string",
+      "description": "The named instance to select when neither --instance nor PANDORA_INSTANCE is set. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#instance"
+    },
+    "env": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Environment variables for the agent container, KEY=VAL or a bare KEY. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#env",
+      "default": []
+    },
+    "env_file": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Files passed to docker create --env-file. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#env_file",
+      "default": []
+    },
+    "nested_containers": {
+      "type": "boolean",
+      "description": "Let the agent run its own containers with rootless Podman. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#nested_containers",
+      "default": false
+    },
+    "ports": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Container ports to open on the host during a session, Docker -p syntax, TCP only. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#ports",
+      "default": []
+    },
+    "post_start": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Shell lines to run in the agent container after each start. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#post_start",
+      "default": []
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "build": {
+          "type": "boolean",
+          "description": "Build missing base and firewall images from Pandora's Dockerfiles instead of pulling. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#imagesbuild",
+          "default": false
+        },
+        "dockerfile": {
+          "type": "string",
+          "description": "Dockerfile for the project image; default .pandora/Dockerfile in the main worktree. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#imagesdockerfile"
+        }
+      }
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The agent's commit name; default host git's user.name. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#gitname-gitemail"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The agent's commit email; default host git's user.email. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#gitname-gitemail"
+        }
+      }
+    },
+    "log": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Where activity logs go, a dir per project; default Pandora's state dir. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#logdir-logmax_size-logmax_file"
+        },
+        "max_size": {
+          "type": "string",
+          "description": "Max size of a container log file, Docker's syntax (\"20m\"), or \"-1\" for unlimited. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#logdir-logmax_size-logmax_file",
+          "default": "20m"
+        },
+        "max_file": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Container log files kept. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#logdir-logmax_size-logmax_file",
+          "default": 5
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds a connection to the session socket gets to send its request line. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#sessionrequest_timeout-sessionmax_connections-sessiongit_push_fetch_timeout-sessionstop_grace_period",
+          "default": 10
+        },
+        "max_connections": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Connections the session socket serves at once. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#sessionrequest_timeout-sessionmax_connections-sessiongit_push_fetch_timeout-sessionstop_grace_period",
+          "default": 32
+        },
+        "git_push_fetch_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds a running fetch of the agent's push gets at session end. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#sessionrequest_timeout-sessionmax_connections-sessiongit_push_fetch_timeout-sessionstop_grace_period",
+          "default": 10
+        },
+        "stop_grace_period": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds from SIGTERM to SIGKILL at session end. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#sessionrequest_timeout-sessionmax_connections-sessiongit_push_fetch_timeout-sessionstop_grace_period",
+          "default": 2
+        }
+      }
+    },
+    "agy": {
+      "$ref": "#/definitions/agent"
+    },
+    "claude": {
+      "$ref": "#/definitions/agent"
+    },
+    "codex": {
+      "$ref": "#/definitions/agent"
+    },
+    "copilot": {
+      "$ref": "#/definitions/agent"
+    },
+    "kimi": {
+      "$ref": "#/definitions/agent"
+    },
+    "opencode": {
+      "$ref": "#/definitions/agent"
+    },
+    "pi": {
+      "$ref": "#/definitions/agent"
+    },
+    "qwen": {
+      "$ref": "#/definitions/agent"
+    },
+    "instances": {
+      "type": "object",
+      "description": "Overrides applied only when instance <name> is selected; any key except instance and instances. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#instance-overrides-instancesname",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9_-]{0,31}$": {
+          "allOf": [
+            {
+              "$ref": "#"
+            }
+          ],
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "instance",
+                "instances"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "skip_permissions": {
+          "type": "boolean",
+          "description": "Run with the agent's skip-permissions flag. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#agent-settings",
+          "default": true
+        },
+        "auth": {
+          "type": "string",
+          "enum": [
+            "project",
+            "shared"
+          ],
+          "description": "Sign-in store: \"project\" (per project) or \"shared\" (across projects, where supported). Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#agent-settings",
+          "default": "project"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Flags put before each run's own. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#agent-settings",
+          "default": []
+        },
+        "mounts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "As the top-level mounts, while this agent is installed. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#agent-settings",
+          "default": []
+        },
+        "symlinks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "As the top-level symlinks, while this agent is installed. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#agent-settings",
+          "default": []
+        },
+        "firewall": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allowlist": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "As firewall.allowlist, while this agent is installed. Docs: https://github.com/andypondering/pandora/blob/main/docs/reference/config.md#agent-settings",
+              "default": []
+            }
+          }
+        }
+      }
+    }
+  }
+}

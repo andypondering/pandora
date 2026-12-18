@@ -229,7 +229,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist/* checksums/SHA256SUMS install.sh --clobber
+            gh release upload "$RELEASE_TAG" dist/* checksums/SHA256SUMS install.sh config.schema.json --clobber
           else
-            gh release create "$RELEASE_TAG" dist/* checksums/SHA256SUMS install.sh --generate-notes --verify-tag
+            gh release create "$RELEASE_TAG" dist/* checksums/SHA256SUMS install.sh config.schema.json --generate-notes --verify-tag
           fi

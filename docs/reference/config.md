@@ -115,6 +115,21 @@ accident; whether to commit it is yours.
 Defaults for every user on the host, such as a shared denylist or an internal registry's
 allowlist entry. Any user's files override it: it is not a policy the user can't change.
 
+### Editor support
+
+Pandora's releases include a JSON schema of these files:
+`https://github.com/andypondering/pandora/releases/latest/download/config.schema.json`.
+Editors that use Taplo (VS Code's Even Better TOML) or Tombi find it through a `#:schema`
+line at the top of a file. The files `pandora init` writes and the `pandora config
+--format toml` output start with one; add it to a file you wrote yourself:
+
+```toml
+#:schema https://github.com/andypondering/pandora/releases/latest/download/config.schema.json
+```
+
+The schema checks key names and types; Pandora checks the entries' values when it reads
+the file.
+
 ## Merging
 
 A later file's setting wins; lists from every file are combined:
