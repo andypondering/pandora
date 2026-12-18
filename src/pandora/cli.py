@@ -143,9 +143,12 @@ def build_parser() -> argparse.ArgumentParser:
     )  # fmt: skip
     build.set_defaults(run=_build)
 
-    sub.add_parser("config", help="print the effective config").set_defaults(
-        run=_config
-    )
+    config_cmd = sub.add_parser("config", help="print the effective config")
+    config_cmd.add_argument(
+        "--format", choices=("text", "json"), default="text",
+        help="output format (text names each setting's file; json is for scripts)",
+    )  # fmt: skip
+    config_cmd.set_defaults(run=_config)
 
     ls = sub.add_parser("ls", help="list running projects (with -a, all of them)")
     ls.add_argument(
@@ -637,6 +640,10 @@ def _config(args: argparse.Namespace) -> None:
     config_allowlist = cfg.allowlist_for(a.name for a in agents_in)
     allowlist = firewall.compose(config_allowlist, agents_in, cfg.denylist, cfg.private_dns)
     repos = project.resolve_repos(p, cfg.repos, cfg.dest)
+    if args.format == "json":
+        out = config_json(p, layers, cfg, installed, allowlist, repos)
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return
     print(config_text(p, layers, cfg, installed, allowlist, repos))
 
 
@@ -716,6 +723,91 @@ def config_text(
                   for pt in cfg.ports)),
     ]  # fmt: skip
     return "\n".join(lines)
+
+
+def config_json(
+    p: project.Project,
+    layers: Layers,
+    cfg: config.Config,
+    installed: tuple[Agent, ...] | None,
+    allowlist: Iterable[str],
+    repos: Iterable[project.Repo],
+) -> dict:
+    """The effective config for `pandora config --format json`: the project's facts, the
+    files merged, and under "config" the merged keys as the TOML has them, defaults
+    filled in; installed is None before a build."""
+    names = [a.name for a in installed] if installed is not None else agents.names()
+    return {
+        "project": str(p.main_worktree),
+        "config_root": str(p.config_root),
+        "containers": {"agent": p.container, "firewall": p.firewall},
+        "image": p.image,
+        "volume": p.volume,
+        "clones": [{"path": f"/workspaces/{r.dest}", "host": str(r.host)} for r in repos],
+        "installed_agents": names if installed is not None else None,
+        "allowlist": [e for e in allowlist if not e.startswith(firewall.MARKS)],
+        "files": [{"layer": name, "path": str(path)} for name, path, _ in layers],
+        "config": _config_keys(p, cfg, names),
+    }
+
+
+def _config_keys(p: project.Project, cfg: config.Config, names: Iterable[str]) -> dict:
+    return {
+        "firewall": {
+            "allowlist": list(cfg.allowlist),
+            "denylist": list(cfg.denylist),
+            "check_hostnames": cfg.check_hostnames is not False,
+            "private_dns": list(cfg.private_dns),
+        },
+        "mounts": list(cfg.mounts),
+        "symlinks": [_link_entry(lk) for lk in cfg.symlinks],
+        "repos": [_repo_entry(e) for e in cfg.repos],
+        "dest": cfg.dest or p.dest,
+        "env": list(cfg.env),
+        "env_file": [str(f) for f in cfg.env_file],
+        "nested_containers": cfg.nested_containers is True,
+        "ports": [_port_entry(pt) for pt in cfg.ports],
+        "post_start": list(cfg.post_start),
+        "images": {"build": cfg.images_build is True},
+        "git": {"name": cfg.git_name, "email": cfg.git_email},
+        "log": {
+            "dir": str(cfg.log_dir or project.state_home()),
+            "max_size": cfg.log_max_size or config.LOG_MAX_SIZE,
+            "max_file": cfg.log_files(),
+        },
+        "session": {
+            "request_timeout": cfg.request_timeout(),
+            "max_connections": cfg.max_connections(),
+            "git_push_fetch_timeout": cfg.push_fetch_timeout(),
+            "stop_grace_period": cfg.stop_grace_period(),
+        },
+        **{n: _agent_keys(cfg.agent_settings(n)) for n in names},
+    }
+
+
+def _agent_keys(s: config.AgentSettings) -> dict:
+    return {
+        "skip_permissions": s.skip_permissions,
+        "auth": s.auth,
+        "args": list(s.args),
+        "mounts": list(s.mounts),
+        "symlinks": [_link_entry(lk) for lk in s.symlinks],
+        "firewall": {"allowlist": list(s.allowlist)},
+    }
+
+
+def _link_entry(link: tuple[str, str]) -> str:
+    return f"{link[0]}:{link[1]}"
+
+
+def _repo_entry(entry: project.RepoEntry) -> str:
+    return f"{entry.host}:{entry.dest}" if entry.dest else str(entry.host)
+
+
+def _port_entry(port: config.Port) -> str:
+    """As a `ports` entry: `IP:HOST:CONTAINER`, an IPv6 address in brackets."""
+    host = f"[{port.address}]" if ":" in port.address else port.address
+    return f"{host}:{port.host}:{port.container}"
 
 
 def _port_text(port: config.Port) -> str:

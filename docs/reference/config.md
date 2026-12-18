@@ -9,8 +9,8 @@ Four TOML files, read in this order ([Merging](#merging)):
 | project: `.pandora/config.toml`, committed | your team (and, through commits you merge, the agent) |
 | local: `.pandora/config.local.toml`, gitignored | you, for this project |
 
-`pandora config` prints the merged result, each setting with the file it came from
-([cli.md](cli.md#inspecting)). Applying a change, and trying one in a worktree:
+`pandora config` prints the merged result, each setting with the file it came from;
+`--format json` for scripts ([cli.md](cli.md#inspecting)). Applying a change, and trying one in a worktree:
 [how-to/config.md](../how-to/config.md).
 
 ## Quick reference

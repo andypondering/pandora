@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import subprocess
 import tomllib
 from pathlib import Path
@@ -678,6 +679,121 @@ def test_config_text_log_unlimited():
     cfg = config.Config(log_max_size="-1", log_max_file=2)
     text = cli.config_text(PROJECT, [("user", Path("/u"), cfg)], cfg, None, (), ())
     assert "log.max_size: -1, unlimited (user)" in text.splitlines()
+
+
+def test_config_json():
+    user = config.Config(
+        allowlist=("github.com",),
+        mounts=("type=bind,src=/a,dst=/a",),
+        env=("A=1", "HOST"),
+        symlinks=(("/a/rc", "/home/agent/.rc"),),
+        agents_settings={"fake": AgentSettings(
+            args=("--settings", "/a b.json"), mounts=("type=bind,src=/f,dst=/f",),
+            allowlist=("fake.example",), auth="shared",
+        )},
+    )  # fmt: skip
+    backend = RepoEntry(Path("/home/u/backend"), None, Path("/p/.pandora/config.toml"))
+    project_cfg = config.Config(
+        denylist=("x.example",), private_dns=("corp.example",), repos=(backend,)
+    )
+    local = config.Config(
+        git_name="Me", log_max_file=3, check_hostnames=False,
+        ports=(config.Port("::1", 8080, 80), config.Port("127.0.0.1", 5173, 5173)),
+    )  # fmt: skip
+    layers: list[tuple[config.Layer, Path, config.Config]] = [
+        ("user", Path("/u/config.toml"), user),
+        ("project", Path("/p/.pandora/config.toml"), project_cfg),
+        ("local", Path("/p/.pandora/config.local.toml"), local),
+    ]
+    composed = ("base.example", "github.com", "!docs.github.com", "~corp.example")
+    repos = (
+        project.Repo(PROJECT.main_worktree, PROJECT.dest, "pandora"),
+        project.Repo(Path("/home/u/backend"), "backend", "pandora-proj"),
+    )
+    cfg = config.merge(c for _, _, c in layers)
+    out = cli.config_json(PROJECT, layers, cfg, (AGENT,), composed, repos)
+    assert out == {
+        "project": str(PROJECT.main_worktree),
+        "config_root": str(PROJECT.config_root),
+        "containers": {"agent": PROJECT.container, "firewall": PROJECT.firewall},
+        "image": PROJECT.image,
+        "volume": PROJECT.volume,
+        "clones": [
+            {"path": workspace(PROJECT), "host": str(PROJECT.main_worktree)},
+            {"path": "/workspaces/backend", "host": "/home/u/backend"},
+        ],
+        "installed_agents": ["fake"],
+        "allowlist": ["base.example", "github.com"],
+        "files": [
+            {"layer": "user", "path": "/u/config.toml"},
+            {"layer": "project", "path": "/p/.pandora/config.toml"},
+            {"layer": "local", "path": "/p/.pandora/config.local.toml"},
+        ],
+        "config": {
+            "firewall": {
+                "allowlist": ["github.com"],
+                "denylist": ["x.example"],
+                "check_hostnames": False,
+                "private_dns": ["corp.example"],
+            },
+            "mounts": ["type=bind,src=/a,dst=/a"],
+            "symlinks": ["/a/rc:/home/agent/.rc"],
+            "repos": ["/home/u/backend"],
+            "dest": PROJECT.dest,
+            "env": ["A=1", "HOST"],
+            "env_file": [],
+            "nested_containers": False,
+            "ports": ["[::1]:8080:80", "127.0.0.1:5173:5173"],
+            "post_start": [],
+            "images": {"build": False},
+            "git": {"name": "Me", "email": None},
+            "log": {
+                "dir": str(project.state_home()),
+                "max_size": "20m",
+                "max_file": 3,
+            },
+            "session": {
+                "request_timeout": 10,
+                "max_connections": 32,
+                "git_push_fetch_timeout": 10,
+                "stop_grace_period": 2,
+            },
+            "fake": {
+                "skip_permissions": True,
+                "auth": "shared",
+                "args": ["--settings", "/a b.json"],
+                "mounts": ["type=bind,src=/f,dst=/f"],
+                "symlinks": [],
+                "firewall": {"allowlist": ["fake.example"]},
+            },
+        },
+    }
+
+
+def test_config_json_before_a_build():
+    out = cli.config_json(PROJECT, (), config.Config(), None, (), ())
+    assert out["installed_agents"] is None
+    assert set(agents.names()) <= set(out["config"])  # every agent's table
+
+
+def test_config_json_repos_entry_keeps_its_dest():
+    entry = RepoEntry(Path("/home/u/shared"), "libs/shared", Path("/c"))
+    cfg = config.Config(repos=(entry,))
+    out = cli.config_json(PROJECT, (), cfg, (), (), ())
+    assert out["config"]["repos"] == ["/home/u/shared:libs/shared"]
+
+
+def test_config_format_json_prints_indented_json(monkeypatch, capsys):
+    monkeypatch.setattr(project, "locate", lambda cwd, worktree=False: PROJECT)
+    monkeypatch.setattr(clone, "check_owner", lambda p: None)
+    monkeypatch.setattr(containers, "worktree_note", lambda p: None)
+    monkeypatch.setattr(config, "load_layers", lambda root, env: [])
+    monkeypatch.setattr(docker, "inspect_image", lambda image: None)
+    monkeypatch.setattr(project, "resolve_repos", lambda p, repos, dest: ())
+    assert main(["config", "--format", "json"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith('{\n  "project": ')
+    assert json.loads(out)["installed_agents"] is None
 
 
 # init

@@ -164,6 +164,7 @@ Updating an agent, and GitHub's limit on builds: [agents.md](../how-to/agents.md
 
 ```sh
 pandora config                       # project, containers, image, agents, allowlist, mounts, env
+pandora config --format json         # the same as JSON, for scripts
 pandora ps                           # docker ps of the project's containers
 pandora ps -a --format '{{.Names}} {{.Status}}'
 pandora top                          # processes in the agent container (running sessions)
@@ -183,8 +184,8 @@ allowlist the firewall gets. Each setting names the file it came from, as `git c
 names every file that lists it; one with no name comes from Pandora or an agent's
 definition. Before the first build it can't know the installed agents, so it shows every
 agent's settings, mounts, symlinks and allowlist entries, including those of agents the
-image won't install. The output is for reading, not a stable format: scripts should not
-parse it.
+image won't install. The text is for reading, not a stable format: scripts use
+`--format json`.
 
 ```
 claude: skip_permissions = true (default)
@@ -194,6 +195,14 @@ allowlist (base, agents', config's):
   api.anthropic.com
   github.com (project)
 ```
+
+`--format json` prints one indented object, without the file names: `project`,
+`config_root`, `containers` (`agent`, `firewall`), `image`, `volume`, `clones` (`path`,
+`host`), `installed_agents` (`null` before the first build), `allowlist` (the firewall's),
+`files` (the four files in merge order, `layer` and `path`; a missing one counts as
+empty), and `config`: every key as the files spell it, defaults filled in, values as
+Pandora read them (paths absolute, `ports` as `IP:HOST:CONTAINER`). `git.name` and
+`git.email` are `null` when host git supplies them.
 
 `ls` lists projects as `docker compose ls` does, by the labels on their containers:
 
