@@ -10,4 +10,7 @@ AGY_CLI_DISABLE_AUTO_UPDATE = "true"
 [volumes]
 config = "/home/agent/.gemini"  # settings, OAuth token (antigravity-cli/), sessions (brain/), customizations
 # NOTE: holds credential-user-scope and plugin-secrets.json (not the OAuth token, which lives in ~/.gemini/antigravity-cli/)
+# NOTE: credential-user-scope is a per-account scope ID (`u` + 16 hex) agy writes at startup,
+# not a credential: sharing only `config` shares the sign-in (host-verified, agy 1.5.32).
+# Keeping this volume per-project keeps plugin sign-ins (plugin-secrets.json) per-project.
 auth = "/home/agent/.config/antigravity"
