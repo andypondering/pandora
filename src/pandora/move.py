@@ -1,9 +1,8 @@
 """Carry a project's Pandora side to its repo's new path: `pandora move` and `repair`.
 
-relocate re-keys (the new path's key) and re-places (each clone at the config's dest):
-volumes copied to the new key's names, images re-tagged, state and log dirs renamed, host
-remotes pointed at the new key, and clones whose dest changed moved inside the volume.
-The agents' own files are the user's: Pandora says which clone paths changed.
+A repo's path decides its project key: a moved repo needs its volumes, images, dirs and
+remotes re-keyed, and a changed dest needs its clone moved in the volume. The agents' own
+files are the user's: Pandora only says which clone paths changed.
 """
 
 import shlex
@@ -84,8 +83,12 @@ def pending(old: Project, new: Project, cfg: Config) -> bool:
 def relocate(
     old: Project, new: Project, cfg: Config, *, say: Callable[[str], None]
 ) -> None:
-    """Carry old's Pandora side to new (new's config cfg); check comes first. A failure
-    before the old volumes are removed leaves old as it was."""
+    """Carry old's Pandora side to new (new's config cfg); call check first.
+
+    Re-keys to new's key and re-places each clone at the config's dest: volumes copied to
+    the new key's names, images re-tagged, state and log dirs renamed, host remotes pointed
+    at the new key, clones whose dest changed moved inside the volume. A failure before the
+    old volumes are removed leaves old as it was."""
     resolved = resolve_repos(new, cfg.repos, cfg.dest)  # refusals before anything
     containers.down(old, volumes=False, ask=lambda q: True, say=say)
     before = clone.load_repos(old)
@@ -242,7 +245,7 @@ def _untag_images(old: Project, new: Project) -> None:
 
 
 def _rename_dirs(old: Project, new: Project, cfg: Config) -> None:
-    """The state dir, and the log dir when log.dir puts it elsewhere."""
+    """Rename the state dir, and the log dir when log.dir puts it elsewhere."""
     if old.key == new.key:
         return
     for src, dst in {

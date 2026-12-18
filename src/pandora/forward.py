@@ -4,8 +4,6 @@ Pandora listens on each entry's host address and port; each connection runs `doc
 into the firewall, whose socat connects to the agent's port on loopback inside the shared
 network namespace (127.0.0.1, else ::1). The ruleset's input chain stays loopback and
 replies only: nothing reaches the namespace from outside.
-A host port in use (another session's, another program's) is retried every RETRY seconds,
-so a later session takes it over when the first ends.
 """
 
 import socket
@@ -51,8 +49,12 @@ def forwarding(
     argv: Argv = exec_argv,
     retry: float = RETRY,
 ) -> Generator[None]:
-    """Forward ports into firewall's namespace until the block exits; log: one line per
-    bind, bind error and failed connection."""
+    """Forward ports into firewall's namespace until the block exits; log gets one line per
+    bind, bind error and failed connection.
+
+    A host port in use (another session's, another program's) is retried every retry
+    seconds, so a later session takes it over when the first ends. max_connections caps
+    the open connections across all ports."""
     ports = tuple(ports)
     if not ports:
         yield
@@ -76,6 +78,8 @@ def forwarding(
 
 
 class _Forward:
+    """One port: its listener and the connections it accepts."""
+
     def __init__(
         self,
         port: Port,

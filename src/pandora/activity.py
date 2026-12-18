@@ -1,9 +1,10 @@
 """Pandora's activity log: what the agent and Pandora did, in <log.dir>/<key>/activity.log.
 
-Lines are `YYYY-MM-DD HH:MM:SS source: message`, in UTC like the firewall's log. Rotated as
-Docker's `local` log driver, sized by the config's [log]. `pandora logs` shows it
-merged with the firewall's, as `docker compose logs` shows services.
-firewall.log beside it, rotated the same way: the output of each firewall Pandora removed.
+Lines are `YYYY-MM-DD HH:MM:SS source: message`, in UTC like the firewall's log, with
+control characters escaped: they carry the agent's text. firewall.log beside it holds the
+output of each firewall Pandora removed. Both rotate as Docker's `local` log driver, sized
+by the config's [log]; `pandora logs` shows them merged, as `docker compose logs` shows
+services.
 """
 
 import fcntl
@@ -19,9 +20,9 @@ from pandora import config
 from pandora.project import Project
 
 LOG = "activity.log"
-FIREWALL_LOG = "firewall.log"  # the output of each firewall Pandora removed, saved first
+FIREWALL_LOG = "firewall.log"  # saved before Pandora removes a firewall
 LOCK = ".activity.lock"  # held while appending or rotating either log
-# with the separators str.splitlines() breaks a line at
+# control characters, and every other separator str.splitlines() breaks a line at
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _NAMED = {"\n": r"\n", "\r": r"\r", "\t": r"\t"}
 _STAMP = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")  # both logs' lines start so
@@ -63,8 +64,9 @@ def line(source: str, message: str, when: time.struct_time) -> str:
 
 
 def output_lines(output: str) -> list[str]:
-    """A container's output as escaped lines, split at "\\n" only: the firewall's relay
-    logs the agent's TLS server name: it must not forge a line or drive the terminal."""
+    """A container's output as escaped lines, split at "\\n" only. Escaped because the
+    firewall's relay logs the agent's TLS server name, which must not forge a line or drive
+    the terminal."""
     if not output:
         return []
     return [escape(ln) for ln in output.removesuffix("\n").split("\n")]
@@ -114,7 +116,7 @@ def _open_private(path: Path) -> TextIO:
 
 
 def _rotate(path: Path, max_file: int) -> None:
-    """activity.log.N-1 -> .N ... activity.log -> .1, keeping max_file files in all."""
+    """Shift <log>.N-1 -> .N ... <log> -> .1, keeping max_file files in all."""
     if max_file == 1:
         path.write_text("")
         return
@@ -163,7 +165,9 @@ def _timed(source: str, lines: Iterable[str]) -> Iterator[tuple[str, str]]:
 
 
 class Tail:
-    """New lines of a log that rotates, as `tail -F`: from its end at creation.
+    """New lines of a log that rotates, as `tail -F`: from its end at creation; read_new
+    returns them.
+
     WARN: a file rotated twice between two reads loses its lines (20m files: never)."""
 
     def __init__(self, path: Path):

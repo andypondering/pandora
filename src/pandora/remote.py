@@ -48,10 +48,10 @@ def main(argv: list[str] | None = None) -> int:
 
 def serve(stdin: BinaryIO, stdout: BinaryIO) -> str | None:
     """Answer git's commands until `connect <service>`; return the service, None if git ends.
-    After our blank-line reply to connect, the pack protocol follows on the same stdin/stdout."""
+    After the blank-line reply to connect, the pack protocol follows on the same stdin/stdout."""
     while line := stdin.readline():
         # WARN: readline must not read past the connect line: the pack data after it belongs
-        # to the transport program. Safe, as git waits for our reply before sending any.
+        # to the transport program. Safe, as git waits for the reply before sending any.
         cmd = line.decode().rstrip("\n")
         if not cmd:
             return None

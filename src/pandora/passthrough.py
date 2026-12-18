@@ -1,7 +1,9 @@
-"""Docker's own commands aimed at the project's containers: exec, cp, top, ps. The user's
-words go to docker untouched, but for the container Pandora fills in (exec: the CLI also
-serves origin, and adds an agent's flags). Also `pandora logs`: the firewall's log (saved
-and live) and the activity log."""
+"""Docker's own commands aimed at the project's containers: exec, cp, top, ps; and `pandora
+logs`: the firewall's log (saved and live) and the activity log.
+
+The user's words go to docker untouched, but for the container Pandora fills in (for exec
+the CLI also serves origin, and adds an agent's flags).
+"""
 
 import subprocess
 import sys
@@ -58,10 +60,12 @@ def _in_container(project: Project, path: str) -> str:
 
 
 def top_argv(project: Project, args: Iterable[str]) -> list[str]:
+    """`docker top` of the agent container, with the user's args."""
     return ["docker", "top", project.container, *args]
 
 
 def ps_argv(project: Project, args: Iterable[str]) -> list[str]:
+    """`docker ps` of the project's containers (by label), with the user's args."""
     label = f"label={docker.PROJECT_LABEL}={project.main_worktree}"
     return ["docker", "ps", "--filter", label, *args]
 

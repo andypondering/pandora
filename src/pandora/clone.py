@@ -1,11 +1,10 @@
 """Clone mode: the agent works in its own clones, in a volume; host repos are never mounted.
 
-Each repo of the project (project.Repo) has a clone at /workspaces/<dest>. The host repo
-reaches it through a git remote that goes to `git-remote-pandora`: the primary's `pandora`,
-URL `pandora::<key>`; another repo's `pandora-<primary dir>`, URL `pandora::<key>/<dest>`.
-`up` records the repos in the state dir (repos.json): the helper and the session route by it.
-
-Ref behaviour: agent cloning host machine repo ~= human cloning remote repo.
+Git moves commits both ways, and refs behave as when a person clones a remote repo. Each
+repo of the project (project.Repo) has a clone at /workspaces/<dest>, reached from the host
+repo through a git remote that goes to `git-remote-pandora`: the primary's `pandora`, URL
+`pandora::<key>`; another repo's `pandora-<primary dir>`, URL `pandora::<key>/<dest>`.
+`up` records the repos in the state dir (repos.json); the helper and the session route by it.
 """
 
 import json
@@ -35,6 +34,7 @@ REPOS_FILE = "repos.json"  # in the state dir
 
 
 def primary(project: Project) -> Repo:
+    """The project's own repo: its main worktree, cloned at project.dest, remote `pandora`."""
     return Repo(project.main_worktree, project.dest, REMOTE)
 
 
@@ -162,6 +162,7 @@ def _umbrella(key: str) -> Project | None:
 
 
 def address(project: Project, repo: Repo) -> str:
+    """The `pandora::<address>` part of repo's remote URL: `<key>`, or `<key>/<dest>`."""
     if repo.host == project.main_worktree:
         return project.key
     return f"{project.key}/{repo.dest}"
@@ -235,7 +236,7 @@ def seed(project: Project, repo: Repo) -> None:
     in_clone("config", "remote.origin.uploadpack", ORIGIN_UPLOADPACK)
     in_clone("config", "remote.origin.pushurl", outbox(repo.dest))
     in_clone("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
-    # via the helper; push refspecs fill origin/*
+    # goes through the helper; the remote's push refspecs fill origin/*
     host_git(repo.host, "push", "-q", repo.remote)
     if branch:
         in_clone(
@@ -264,15 +265,15 @@ def ensure_outbox(project: Project, dest: str) -> None:
 
 
 def exec_argv(project: Project, service: str, dest: str) -> list[str]:
-    """Run service on the clone at dest in the running agent container."""
+    """The argv that runs service on the clone at dest in the running agent container."""
     _check_service(service)
     return ["docker", "exec", "-i", "-u", docker.USER, project.container, service,
             f"{WORKSPACES}/{dest}"]  # fmt: skip
 
 
 def run_argv(project: Project, service: str, dest: str) -> list[str]:
-    """Run service on the clone at dest in a throwaway container from the run image (agent
-    stopped)."""
+    """The argv that runs service on the clone at dest in a throwaway container from the
+    run image, for when the agent container is not running."""
     _check_service(service)
     return [
         "docker", "run", "--rm", "-i",
