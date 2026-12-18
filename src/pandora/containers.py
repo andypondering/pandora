@@ -1,5 +1,9 @@
-"""The agent container's docker arguments, `up`: bring the firewall and agent up,
-`down`: remove them, and `ls`: every project on the machine, as compose lists them."""
+"""A project's two containers, the firewall and the agent: their create arguments, and
+bringing them up, starting, stopping, removing and listing them.
+
+The agent container joins the firewall's network namespace by ID: a new firewall needs a
+new agent container, and a firewall started after the agent leaves the agent only lo.
+"""
 
 import csv
 import hashlib
@@ -26,11 +30,17 @@ CONTAINERS_STORAGE = "/home/agent/.local/share/containers"
 
 
 def nested_profile() -> Path:
-    """The agent's seccomp profile with nested_containers; docker reads it client-side."""
+    """The agent's seccomp profile with nested_containers; docker reads it client-side.
+
+    Docker's default profile plus the namespace and mount calls rootless Podman needs;
+    keyctl, bpf, io_uring, perf_event_open and userfaultfd stay blocked, and clone3 gets
+    ENOSYS as in Docker's. Reread docs/explanation/docker-in-docker.md (what holds in nested
+    containers) before changing it."""
     return images.data_dir() / "seccomp" / "nested.json"
 
 
 def agent_volume(project: Project, agent: str, what: str) -> str:
+    """The name of agent's volume what (a key of its volumes) in project."""
     return f"pandora-{project.key}-{agent}-{what}"
 
 
@@ -78,6 +88,8 @@ def _security() -> list[str]:
 def _nested_security() -> list[str]:
     """Rootless Podman's needs: newuidmap's file caps (so no no-new-privileges), SETUID
     and SETGID to use them, namespace and mount calls, mounting /proc, pasta's tun."""
+    # not a privileged or rootful daemon: root could drop the firewall's rules; not sysbox:
+    # it fails in a shared netns; not rootless dockerd: no gain over Podman
     return [
         "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID",
         "--security-opt", f"seccomp={nested_profile()}",
@@ -173,11 +185,10 @@ def _env(installed: list[Agent], env: Iterable[str]) -> list[str]:
     return [*(a for e in entries for a in ("-e", e)), "-e", "COLORTERM"]
 
 
-# `up`'s plan: actions on the firewall and the agent, from what is there
-
-
 @dataclass(frozen=True)
 class Found:
+    """A container as up finds it, the input to plan."""
+
     state: str  # "missing", "stopped" or "running"
     changed: bool = False  # its config-hash label differs from what up would create
     # a running agent whose firewall started after it: only lo left
@@ -213,9 +224,6 @@ def plan(
     return actions
 
 
-# What changed: each create's argv (without its hash label) and inputs, saved in the state dir
-
-
 def split_hash(argv: list[str]) -> tuple[list[str], str]:
     """(argv without its config-hash label, the hash)."""
     prefix = f"{docker.CONFIG_HASH_LABEL}="
@@ -224,11 +232,14 @@ def split_hash(argv: list[str]) -> tuple[list[str], str]:
 
 
 def save_record(path: Path, argv: list[str], inputs: list[str]) -> None:
+    """Save a create's argv (without its hash label) and inputs to path, in the state dir,
+    for describe_change to compare against at the next up."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"argv": argv, "inputs": inputs}, indent=1) + "\n")
 
 
 def load_record(path: Path) -> dict | None:
+    """The record save_record wrote to path; None when missing or unreadable."""
     try:
         return json.loads(path.read_text())
     except (FileNotFoundError, json.JSONDecodeError):
@@ -267,9 +278,6 @@ def _entry(entry: str) -> str:
     return f"allowlist {entry}"
 
 
-# up: build, inspect, plan, ask, act; then the clone's remote and seed
-
-
 def _check_nested(cfg: Config, image: str) -> None:
     """Refuse nested_containers when image lacks the podman extension, or holds a file that
     would raise the agent to root (no no-new-privileges there)."""
@@ -280,6 +288,8 @@ def _check_nested(cfg: Config, image: str) -> None:
             "nested_containers needs the podman extension: uncomment "
             "`RUN pandora-install podman` in .pandora/Dockerfile, then run `pandora up`"
         )
+    # refused, not stripped in a last layer (silent): they have no valid use, as setuid
+    # never works in the default mode (no-new-privileges) either
     if found := images.privileged_files(image):
         raise Error(
             "nested_containers refuses setuid and setgid programs (and cap_setuid or "
@@ -374,7 +384,8 @@ def reload_firewall(
     if data is None:
         raise Error("no firewall: `pandora up` creates it")
     image = images.run_image(project)
-    if docker.inspect_image(image) is None:  # its agents' sign-in domains are allowed
+    # the installed agents, and so their allowlist entries, come from the image
+    if docker.inspect_image(image) is None:
         raise Error("the project image is not built: `pandora up` builds it")
     installed = images.installed_agents(image)
     fw_image = images.FIREWALL_TAG
@@ -578,6 +589,7 @@ done"""
 
 
 def link_argv(links: Iterable[tuple[str, str]]) -> list[str]:
+    """The argv that runs LINK_SCRIPT in the agent container for links: (target, link)."""
     return ["bash", "-c", LINK_SCRIPT, "bash", *(p for pair in links for p in pair)]
 
 
@@ -640,9 +652,6 @@ def _post_start(
             raise Error(f"post_start failed (exit {code}): {line}")
 
 
-# start and stop: the containers as they are; stop keeps them
-
-
 def start(
     project: Project, *, say: Callable[[str], None], post_start: tuple[str, ...] = ()
 ) -> None:
@@ -666,9 +675,6 @@ def stop(project: Project, *, say: Callable[[str], None]) -> None:
     for container in running:
         say(f"stop {container}")
         docker.run(["docker", "stop", container])
-
-
-# the agent command: the containers running, as they are; then the agent
 
 
 def ensure_running(
@@ -702,17 +708,14 @@ def check_installed(project: Project, name: str) -> None:
         )
 
 
-# -W: which worktree's config the containers run with, against the one a command uses
-
-
 def check_worktree(
     project: Project,
     command: str,
     ask: Callable[[str], bool],
     say: Callable[[str], None],
 ) -> bool:
-    """True to go on: the containers run with project's config_root's config (or don't
-    exist), or ask approves after the mismatch is said."""
+    """Check that the containers run with the config of the worktree command uses (-W);
+    True to go on: they do (or don't exist), or ask approves after the mismatch is said."""
     lines = worktree_mismatch(project, command)
     if not lines:
         return True
@@ -776,9 +779,6 @@ def _existing(project: Project) -> list[tuple[str, dict]]:
         for c in (project.container, project.firewall)
         if (data := _inspect_owned(project, c)) is not None
     ]
-
-
-# down: remove the agent, then the firewall; the volumes only on request
 
 
 def down(

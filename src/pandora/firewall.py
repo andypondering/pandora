@@ -1,14 +1,9 @@
-"""The firewall: its allowlist, nftables ruleset, resolver, container, and checks of what
-it loaded.
+"""The firewall container: its entries, the files it loads (nftables ruleset, dnsmasq and
+relay configs), its create, start and reload, and the checks of what it loaded.
 
-Domains never resolve on the host: dnsmasq in the firewall is the agent's only resolver,
-answers allowlisted domains (and their subdomains) only, and adds each answer to the resolved
-sets before the agent gets it, so a CDN's rotated addresses keep working.
-With the hostname check, the agent's TCP 80/443 to a resolved address goes to a relay
-(HAProxy) that reads the TLS server name or HTTP Host, refuses names not allowlisted, and
-dials the name itself through dnsmasq: a shared CDN address opens no other site.
-The entry host-gateway allows the Docker host, at the address Docker gives
-host.docker.internal in the firewall's /etc/hosts (which the agent shares).
+The agent's container joins the firewall's network namespace: everything the agent sends
+meets the ruleset made here, and domains never resolve on the host, only through the
+firewall's dnsmasq, the agent's only resolver.
 """
 
 import ipaddress
@@ -50,11 +45,13 @@ LOAD_POLLS, LOAD_POLL_SECONDS = 100, 0.05  # wait for the entrypoint to load the
 CHAINS = ("output", "input", "forward")  # each hooks the netfilter hook of its name
 REJECT = "reject with icmpx type admin-prohibited"
 # the allowlist entry for the Docker host (Docker's --add-host keyword), and the name the
-# agent dials it by; the entrypoint fills the host sets from this name's /etc/hosts lines
+# agent dials it by; the entrypoint fills the host sets from this name's line in the
+# firewall's /etc/hosts (which the agent shares), the address Docker gives it
 HOST_GATEWAY, HOST_NAME = "host-gateway", "host.docker.internal"
 
 
 def base_allowlist() -> tuple[str, ...]:
+    """The entries every firewall allows, from the package's firewall/allowlist file."""
     return parse_allowlist(
         (files("pandora") / "data" / "firewall" / "allowlist").read_text()
     )
@@ -77,7 +74,8 @@ def compose(
     entries += config_allowlist
     denied = tuple(dict.fromkeys(denylist))
     kept = [e for e in dict.fromkeys(entries) if not any(_covers(d, e) for d in denied)]
-    # never d itself; every denied address: the ruleset rejects it, whatever resolves to it
+    # a denied domain needs a carve-out only under a kept domain; a denied address or range
+    # always: the ruleset rejects it, whatever name resolves to it
     carved = [d for d in denied if is_net(d) or any(_covers(k, d) for k in kept)]
     private = (PRIVATE_DNS + d for d in dict.fromkeys(private_dns))
     return (*kept, *(CARVE_OUT + d for d in carved), *private)
@@ -119,6 +117,7 @@ def split_port(entry: str) -> tuple[str, int | None]:
 
 
 def with_port(net: str, port: int) -> str:
+    """The entry for net (an address or range) at port; split_port's inverse."""
     return f"[{net}]:{port}" if ":" in net else f"{net}:{port}"
 
 
@@ -139,7 +138,9 @@ def carve_outs(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]
 
 def private_dns(entries: Iterable[str]) -> tuple[str, ...]:
     """The domains of the firewall's private_dns entries, in order."""
-    return tuple(e.removeprefix(PRIVATE_DNS) for e in entries if e.startswith(PRIVATE_DNS))
+    return tuple(
+        e.removeprefix(PRIVATE_DNS) for e in entries if e.startswith(PRIVATE_DNS)
+    )
 
 
 def _split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -153,15 +154,17 @@ def _split(entries: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
 def dnsmasq_conf(
     domains: Iterable[str], carved: Iterable[str] = (), private: Iterable[str] = ()
 ) -> str:
-    """dnsmasq's config: add the domains' (and subdomains') answers to the allowed sets. Their
-    upstream servers come from SERVERS; any other name, and each carved name, gets NXDOMAIN.
-    An answer with a private address is dropped whole, unless its domain is under private."""
+    """dnsmasq's config: add the domains' (and subdomains') answers to the resolved sets
+    before the agent gets them, so a CDN's rotated addresses keep working. Their upstream
+    servers come from SERVERS; any other name, and each carved name, gets NXDOMAIN. An
+    answer with a private address is dropped whole, unless its domain is under private."""
     sets = f"4#inet#{TABLE}#resolved_v4,6#inet#{TABLE}#resolved_v6"
     lines = [
         "# Pandora's firewall: the agent's resolver; pandora-firewall runs it",
         f"listen-address={RESOLVER}",
         "bind-interfaces",
         "no-hosts",
+        # no default upstream (not address=/#/): unlisted names hit local=/#/
         "no-resolv",
         f"servers-file={SERVERS}",
         # stay root, in root's group: no SETUID/SETGID caps to drop with (dnsmasq would go
@@ -183,7 +186,7 @@ def dnsmasq_conf(
     ]
     for domain in domains:
         _check_domain(domain)  # the config's syntax uses / and #
-        # the entrypoint reads the domains here
+        # the entrypoint reads the domains from these lines
         lines.append(f"nftset=/{domain}/{sets}")
     for name in carved:
         _check_domain(name)
@@ -208,7 +211,11 @@ def _check_domain(name: str) -> None:
 def relay_conf(domains: Iterable[str]) -> str:
     """HAProxy's config: on 443 the TLS server name, on 80 the HTTP Host, must be an
     allowlisted domain or a subdomain of one; the relay then dials that name, resolved
-    through dnsmasq, never the address the agent chose."""
+    through dnsmasq, never the address the agent chose, so a shared CDN address opens no
+    other site. With the hostname check, the ruleset sends the agent's TCP 80/443 to a
+    resolved address here."""
+    # HAProxy: 80/443 in one daemon with DNS re-resolve (not nginx: two proxies;
+    # Squid: wants a cert and dials original dst; sniproxy: deprecated)
     domains = list(domains)
     for domain in domains:
         _check_domain(domain)  # the config's syntax uses spaces and newlines
@@ -216,7 +223,7 @@ def relay_conf(domains: Iterable[str]) -> str:
     def acls(fetch: str) -> list[str]:
         if not domains:
             return ["acl allowed always_false"]  # an acl with no pattern is refused
-        # after a dot: github.com.evil.org does not end with .github.com
+        # not -m dom: HAProxy's dom matches any dot-delimited substring (github.com in github.com.evil.example)
         matches = {"str": domains, "end": ["." + d for d in domains]}
         # HAProxy refuses a line of over 64 words; lines of one acl name OR together
         return [
@@ -269,7 +276,11 @@ def relay_conf(domains: Iterable[str]) -> str:
             "http-request set-dst var(txn.dst)",
             "default_backend http",
         ],
-        # never reuse a connection: the next request's Host may resolve elsewhere
+        # http-reuse never: server connections stay private to a client.
+        # not option http-server-close: HAProxy 3.0 reuses a server connection only when its
+        # hash matches, and the hash holds the destination address (0.0.0.0 has none of its
+        # own; backend.c connect_server), so a kept-alive client that switches Host reaches
+        # each Host's own address, with or without http-reuse never (host-tested, 3.0.11)
         "backend http": ["mode http", "http-reuse never", "server out 0.0.0.0:80"],
     }
     lines = ["# Pandora's firewall: the hostname relay; pandora-firewall runs it"]
@@ -284,7 +295,8 @@ _TCPLOG = "%ci:%cp [%t] %ft %b/%s %Tw/%Tc/%Tt %B %ts %ac/%fc/%bc/%sc/%rc %sq/%bq
 
 
 def check_resolver(resolv_conf: str) -> None:
-    """The agent's resolv.conf (the firewall's) must name only dnsmasq."""
+    """Refuse resolv_conf (the firewall's, which the agent shares) unless it names only
+    dnsmasq."""
     found = nameservers(resolv_conf)
     if found != (RESOLVER,):
         raise Error(
@@ -316,6 +328,8 @@ def ruleset(
     fills from UPSTREAM in the same transaction. check_hostnames sends the agent's TCP
     80/443 to resolved addresses through the relay and rejects QUIC to them. The host's
     sets host_v4/host_v6 are the entrypoint's to fill, as the DNS sets."""
+    # WARN: netfilter never sees AF_PACKET (raw) sockets: with NET_RAW, root in the agent's
+    # container could send around this ruleset; that container has --cap-drop ALL
     plain, ported, host_ports = [], [], []
     host_all = False
     for a in addresses:
@@ -397,7 +411,9 @@ def ruleset(
             ),
             _chain("output", output),
             _chain("input", input_),
-            _chain("forward", [_base("forward")]),  # nothing in the netns should route
+            # policy drop: nothing in the netns should route, and an output-only filter
+            # misses routed traffic
+            _chain("forward", [_base("forward")]),
             *(
                 [_chain("nat_output", _nat_output(host_all, bool(host_ports)))]
                 if check_hostnames
@@ -462,6 +478,7 @@ def create_argv(
         "--label", f"{docker.PROJECT_LABEL}={project.main_worktree}",
         *docker.worktree_label(project.config_root, project.main_worktree),
         "--label", "pandora.role=firewall",
+        # no NET_RAW: the firewall works without it (verified)
         "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_BIND_SERVICE",
         "--security-opt", "no-new-privileges", "--init",
         "--label", f"{CHECK_LABEL}={str(check_hostnames).lower()}",
@@ -494,6 +511,11 @@ def remove(project: Project) -> None:
 
 
 def save_log(project: Project) -> None:
+    """Append the firewall's output (its log) to the host's firewall.log; call it before
+    each removal. A `docker rm` outside Pandora loses what was not saved."""
+    # not a writable bind mount for the log: rootful Docker without DAC_OVERRIDE/CHOWN
+    # needs an o+w dir and leaves root-owned files, and tcpdump would get write access on
+    # the host; not the journald or syslog drivers: not on every host
     activity.save_firewall(project, docker.output(project.firewall))
 
 
@@ -516,6 +538,9 @@ def start(
     )  # fmt: skip
     docker.run(argv)
     try:
+        # copied into the container, which loads them at every start, not loaded once from
+        # outside: a stopped netns loses its rules, and a plain `docker start` of both
+        # stopped containers gives the agent eth0 and an empty ruleset (found by test)
         for dest, src in files.items():
             docker.run(["docker", "cp", str(src), f"{project.firewall}:{dest}"])
         _start_and_check(project, check_hostnames)
@@ -602,6 +627,8 @@ def start_checked(project: Project) -> None:
 
 
 def _start_and_check(project: Project, check_hostnames: bool) -> None:
+    # no behaviour probes (connections that must pass or fail) here: a failed probe has no
+    # obvious next step; the docker tests cover behaviour
     docker.run(["docker", "start", project.firewall])
     _check(project, _wait_loaded(project.firewall), check_hostnames)
 
@@ -639,6 +666,17 @@ def check_loaded(
     """listing must hold only Pandora's table: base chains that drop by default, DNS sets
     holding exactly the (upstream) nameservers, and with check_hostnames the relay's nat
     chain (it loads with its redirects, atomically)."""
+    # not save/restore of Docker's rules around Pandora's, as Claude Code's reference script
+    # (init-firewall.sh) does: the firewall is on Docker's default bridge, which adds no
+    # embedded-DNS rules, so Pandora's table must be alone; any other table could loosen it
+    # (a nat chain ahead of Pandora's skips the relay).
+    # Scope: tables, base chains' hooks and policies, DNS sets, the nat chain; not each rule
+    # or the static sets. The listing comes from the image's own nft, so a tampered image
+    # fakes it anyway; expected rules would come from the same ruleset(), so a generator bug
+    # matches itself (the docker tests' behaviour checks catch those); nft's JSON varies
+    # across versions. Enough because only the firewall has NET_ADMIN (the agent's nested
+    # user namespaces don't own this netns), nft -f loads atomically, and an extra base chain
+    # can't widen (a drop is final per hook).
     objects = _objects(listing)
     if any(_table_of(o) != ("inet", TABLE) for o in objects):
         raise Error("loading the firewall: the netns has other tables")
