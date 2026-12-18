@@ -170,11 +170,19 @@ def _agent_volumes(
     project: Project, installed: Iterable[Agent], cfg: Config
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str, str]]]:
     """(project volumes [(name, path)], shared auth volumes [(name, path, agent)])."""
+    installed = list(installed)
+    overridden = {
+        dst
+        for m in cfg.mounts_for(a.name for a in installed)
+        if (dst := config.mount_dst(m)) is not None
+    }
     proj: list[tuple[str, str]] = []
     auth: list[tuple[str, str, str]] = []
     for a in installed:
         shared = _shared_auth(a, cfg)
         for what, path in a.volumes.items():
+            if config.clean_mount_path(path) in overridden:
+                continue
             if shared and a.auth is not None and a.auth.volume == what:
                 auth.append((auth_volume(a.name), path, a.name))
             else:

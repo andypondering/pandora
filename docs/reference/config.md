@@ -25,7 +25,7 @@ only the keys you change.
 | `firewall.denylist` | string[] | `[]` | unioned; final |
 | `firewall.check_hostnames` | bool | `true` | last file wins |
 | `firewall.private_dns` | string[] | `[]` | unioned |
-| `mounts` | string[] | `[]` | appended |
+| `mounts` | string[] | `[]` | appended; a container destination's last entry wins |
 | `symlinks` | string[] | `[]` | appended; a link path's last entry wins |
 | `repos` | string[] | `[]` | appended |
 | `dest` | string | the repo's dir name | last file wins |
@@ -49,7 +49,7 @@ only the keys you change.
 | `<agent>.skip_permissions` | bool | `true` | last file wins |
 | `<agent>.auth` | string | `"project"` | last file wins |
 | `<agent>.args` | string[] | `[]` | appended |
-| `<agent>.mounts` | string[] | `[]` | appended, after the same file's `mounts` |
+| `<agent>.mounts` | string[] | `[]` | appended, after the same file's `mounts`; last destination wins |
 | `<agent>.symlinks` | string[] | `[]` | appended, after the same file's `symlinks` |
 | `<agent>.firewall.allowlist` | string[] | `[]` | unioned with `firewall.allowlist` |
 | `instances.<name>.<key>` | table | `{}` | merged after base layers for instance `<name>` |
@@ -123,8 +123,10 @@ A later file's setting wins; lists from every file are combined:
   entry out of the result, an agent's own domains included. Nothing allows a denied entry
   again: remove it from the file that denies it.
 - **`mounts`, `env`, `env_file`** are passed to Docker in file order (system, user,
-  project, local). For env, Docker keeps a name's last value, so local wins. A mount target
-  given twice is Docker's error.
+  project, local). For `mounts`, if two entries name the same normalized container
+  destination (`dst`, `destination`, or `target`), the last entry wins across files,
+  `<agent>.mounts`, and `[instances.<name>]` overrides. For `env`, Docker keeps a name's
+  last value, so local wins.
 - **`symlinks`** are made in file order: for a link path given twice, the last one wins.
 - **`repos`** from every file apply, in file order; two entries for one clone are refused.
 - **`git.*`, `log.*`, `session.*`, `images.build`, `images.dockerfile`, `instance`, `firewall.check_hostnames`,
@@ -278,12 +280,26 @@ A token in an env file is handed over as one in `env` is: see [`env`](#env).
 
 ### `mounts`
 
-`string[]`, default `[]`; appended across files.
+`string[]`, default `[]`; appended across files, a container destination's last entry wins.
 
 Docker `--mount` strings (`type=bind,src=...,dst=...`, not `-v`'s `src:dst`), passed as
 written. For a bind mount, Pandora expands `~` and
 `$VAR` in the source and resolves a relative source as a [path](#quick-reference); Docker
 checks the rest. A missing source is Docker's error (`--mount` never creates it).
+
+- **Deduplication by destination:** If two entries name the same normalized container
+  destination (`dst`, `destination`, or `target`), the last entry wins across files,
+  `<agent>.mounts`, and `[instances.<name>]` overrides, so `.pandora/config.local.toml` or
+  `[instances.<name>]` can override a mount set in user config.
+- **Overriding an agent's default volume:** A mount targeting an agent's default config or
+  data path (such as `/home/agent/.gemini` or `/home/agent/.claude`) replaces Pandora's
+  per-project volume at that path. Write the container destination in full (`/home/agent/...`;
+  `~` is not expanded in `dst`). Pandora's own mounts (`/workspaces`,
+  `/home/agent/.gitconfig`, `/run/pandora`, `/home/agent/.local/share/containers`, and
+  `/home/agent/.pandora-auth/<agent>`) cannot be overridden.
+- **Volume lifecycle:** `pandora down -v` and `pandora move` leave user-named Docker
+  volumes intact (manage them with plain Docker volume commands). Switching to or from an
+  override leaves the old project volume untouched without migrating data.
 
 ```toml
 mounts = [
@@ -305,6 +321,15 @@ over more:
   there; read-write, it also changes the settings and hooks your agent runs with on your
   host. Mount a folder of its own instead
   ([how-to/agents.md](../how-to/agents.md#use-your-own-agent-settings)).
+- **A shared named volume at an agent's config dir**: keeps your host's agent dir separate,
+  but merges participating projects into one trust boundary (hooks, MCP servers, plugins,
+  extensions, instructions, sessions, trusted folders, and writable sign-ins). Concurrent
+  containers can race on token refresh or config and database writes depending on the agent
+  CLI. Two projects with the same directory name — or two named instances of the same repo —
+  both clone under `/workspaces/<dest>` and collide on per-path sessions and folder trust
+  unless each sets a distinct [`dest`](#dest); conflicting per-project
+  [`symlinks`](#symlinks) inside the mounted directory also overwrite or dangle across
+  projects.
 - **The host's Docker socket**: root on the host; the sandbox is gone
   ([docker-in-docker.md](../explanation/docker-in-docker.md#the-hosts-docker-socket)).
 - **A separate daemon's socket**: whatever that daemon can do, and its containers run
@@ -642,7 +667,8 @@ args = ["--model", "o3"]
 For an active instance, Pandora merges the four base layers first (`system`, `user`,
 `project`, `local`), then each file's `[instances.<name>]` table in the same file order.
 Scalar settings win over base layers regardless of which file set the base layer; lists
-append and allowlists union, while `firewall.denylist` across all layers remains final.
+append (`mounts` deduplicates by normalized container destination, last entry wins) and
+allowlists union, while `firewall.denylist` across all layers remains final.
 
 ## When a change takes effect
 

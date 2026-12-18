@@ -1189,3 +1189,92 @@ def test_load_layers_merges_instance_overrides_after_all_base_layers(project):
     assert base.git_name == "Project Base"
     assert base.env == ("FROM=proj-base",)
     assert base.allowlist == ("user.example",)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("/home/agent/.gemini", "/home/agent/.gemini"),
+        ("/home/agent/.gemini/", "/home/agent/.gemini"),
+        ("//home/agent/.gemini/", "/home/agent/.gemini"),
+        ("/home/agent/./.gemini/../.gemini/", "/home/agent/.gemini"),
+        ("//", "/"),
+        ("/", "/"),
+    ],
+)
+def test_clean_mount_path(raw, expected):
+    assert config.clean_mount_path(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("spec", "expected"),
+    [
+        ("type=volume,src=v,dst=/home/agent/.gemini", "/home/agent/.gemini"),
+        ("type=volume,src=v,destination=/home/agent/.gemini/", "/home/agent/.gemini"),
+        ("type=bind,src=/h,target=//home/agent/./.gemini/", "/home/agent/.gemini"),
+        ("type=tmpfs,DST=/home/agent/.gemini/", "/home/agent/.gemini"),
+        ("type=tmpfs,Target=/home/agent/.claude/", "/home/agent/.claude"),
+        ('type=bind,"src=/a,b","dst=/opt/a,b/"', "/opt/a,b"),
+        ("type=volume,src=v,dst=~/.gemini", "~/.gemini"),
+        ("type=volume,src=v,dst=/a,dst=/b/", "/b"),
+        ("type=volume,src=v", None),
+        ("type=volume,src=v,dst=", None),
+        ("", None),
+        ("type=volume,src=v,dst=a\nb", None),
+    ],
+)
+def test_mount_dst(spec, expected):
+    assert config.mount_dst(spec) == expected
+
+
+def test_mounts_for_dedup_last_wins_across_layers_and_agents():
+    user = Config(
+        mounts=(
+            "type=volume,src=u-top,dst=/home/agent/.gemini/",
+            "u-malformed",
+        ),
+        agents_settings={
+            "fake": AgentSettings(mounts=("type=volume,src=u-fake,target=/home/agent/.gemini",)),
+            "other": AgentSettings(mounts=("type=volume,src=other,destination=/home/agent/.gemini",)),
+        },
+    )
+    local = Config(
+        mounts=("type=bind,src=/h/g,destination=/home/agent/.gemini",),
+    )
+    merged = merge([user, local])
+    # Installed ["fake"]: local's destination=/home/agent/.gemini overrides earlier ones;
+    # malformed entry without dst stays untouched in order.
+    assert merged.mounts_for(["fake"]) == (
+        "u-malformed",
+        "type=bind,src=/h/g,destination=/home/agent/.gemini",
+    )
+    # Without local, within user, fake's agent mount overrides user's top-level mount.
+    assert user.mounts_for(["fake"]) == (
+        "u-malformed",
+        "type=volume,src=u-fake,target=/home/agent/.gemini",
+    )
+    # Uninstalled agent ("other") must not clobber top-level mount.
+    assert user.mounts_for([]) == (
+        "type=volume,src=u-top,dst=/home/agent/.gemini/",
+        "u-malformed",
+    )
+
+
+def test_mounts_for_dedup_with_instance_override(project):
+    main, env = project
+    user = Path(env["PANDORA_CONFIG_DIR"])
+    (user / "config.toml").write_text(
+        'mounts = ["type=volume,src=shared-fake,dst=/home/agent/.fake"]\n'
+    )
+    (main / LOCAL_FILE).write_text(
+        '[instances.isolated]\n'
+        'mounts = ["type=tmpfs,target=/home/agent/.fake/"]\n'
+    )
+    base_cfg = load(main, env)
+    assert base_cfg.mounts_for(["fake"]) == (
+        "type=volume,src=shared-fake,dst=/home/agent/.fake",
+    )
+    inst_cfg = load(main, env, instance="isolated")
+    assert inst_cfg.mounts_for(["fake"]) == (
+        "type=tmpfs,target=/home/agent/.fake/",
+    )

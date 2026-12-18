@@ -1445,3 +1445,21 @@ def test_move_and_repair_across_multiple_instances(monkeypatch, capsys, logged):
     monkeypatch.setattr(clone, "moved_from", lambda p: old_codex)
     assert main(["--instance", "codex", "repair", "--force"]) == 0
     assert events == [("check", "codex", True), ("relocate", "codex", old_codex.key)]
+
+
+def test_config_text_shows_only_winning_mount_and_layer():
+    inst = project.Project(
+        Path("/p"), Path("/p"), "p-codex-1", Path("/s"), instance="codex"
+    )
+    user_mount = "type=volume,src=shared-codex,dst=/home/agent/.codex/"
+    inst_mount = "type=tmpfs,target=/home/agent/.codex"
+    layers = [
+        ("user", Path("/u/config.toml"), Config(mounts=(user_mount,))),
+        ("local [instances.codex]", Path("/p/.pandora/config.local.toml"), Config(mounts=(inst_mount,))),
+    ]
+    cfg = config.merge(c for _, _, c in layers)
+    repos = (project.Repo(inst.main_worktree, inst.dest, inst.primary_remote),)
+    text = cli.config_text(inst, layers, cfg, (AGENT,), (), repos)
+    lines = text.splitlines()
+    assert f"  {inst_mount} (local [instances.codex])" in lines
+    assert not any(user_mount in line for line in lines)

@@ -574,3 +574,103 @@ def test_nested_profile_adds_the_nested_rule():
 )  # fmt: skip
 def test_nested_profile_keeps_blocking(name):
     assert name not in _unconditional_allows()
+
+
+@pytest.mark.parametrize(
+    "mount",
+    [
+        "type=volume,src=my-gemini,dst=/home/agent/.gemini",
+        "type=bind,src=/host/gemini,destination=/home/agent/.gemini/",
+        "type=tmpfs,target=//home/agent/./.gemini/",
+    ],
+)
+def test_agent_create_argv_mount_override_skips_default_agent_volume(mount):
+    p = project()
+    base = containers.agent_create_argv(p, "img", "sha256:1", [AGENT], Config())
+    cfg = Config(mounts=(mount,))
+    argv = containers.agent_create_argv(p, "img", "sha256:1", [AGENT], cfg)
+    mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "--mount"]
+    assert mount in mounts
+    assert not any(f"pandora-{p.key}-agy-config" in m for m in mounts)
+    assert hash_of(argv) != hash_of(base)
+
+
+def test_agent_create_argv_mount_override_named_instance():
+    p = Project(
+        main_worktree=Path("/home/u/code/proj"),
+        here=Path("/home/u/code/proj"),
+        key=project_key(Path("/home/u/code/proj"), "review"),
+        state_dir=Path("/s/review"),
+        instance="review",
+    )
+    cfg = Config(mounts=("type=volume,src=shared-gemini,dst=/home/agent/.gemini",))
+    argv = containers.agent_create_argv(p, "img", "sha256:1", [AGENT], cfg)
+    mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "--mount"]
+    assert "type=volume,src=shared-gemini,dst=/home/agent/.gemini" in mounts
+    assert not any(f"pandora-{p.key}-agy-config" in m for m in mounts)
+
+
+def test_agent_create_argv_mount_override_skips_auth_volume_swap():
+    agy = Agent(
+        name="agy", command="agy", skip_permissions=(), env={},
+        volumes={"config": "/home/agent/.gemini", "auth": "/home/agent/.config/antigravity"},
+        allowlist=(), auth=AuthSpec(volume="auth"),
+    )  # fmt: skip
+    p = project()
+    cfg = Config(
+        mounts=("type=volume,src=my-agy-auth,dst=/home/agent/.config/antigravity/",),
+        agents_settings={"agy": AgentSettings(auth="shared")},
+    )
+    argv = containers.agent_create_argv(p, "img", "sha256:1", [agy], cfg)
+    mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "--mount"]
+    assert "type=volume,src=my-agy-auth,dst=/home/agent/.config/antigravity/" in mounts
+    assert not any("pandora-auth-agy" in m for m in mounts)
+    assert not any(f"pandora-{p.key}-agy-auth" in m for m in mounts)
+    assert f"type=volume,src=pandora-{p.key}-agy-config,dst=/home/agent/.gemini" in mounts
+
+
+def test_agent_create_argv_mount_override_keeps_file_auth_mount():
+    codex = Agent(
+        name="codex", command="codex", skip_permissions=(), env={},
+        volumes={"config": "/home/agent/.codex"}, allowlist=(),
+        auth=AuthSpec(files=("/home/agent/.codex/auth.json",)),
+    )  # fmt: skip
+    p = project()
+    cfg = Config(
+        mounts=("type=volume,src=my-codex,dst=/home/agent/.codex",),
+        agents_settings={"codex": AgentSettings(auth="shared")},
+    )
+    argv = containers.agent_create_argv(p, "img", "sha256:1", [codex], cfg)
+    mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "--mount"]
+    assert "type=volume,src=my-codex,dst=/home/agent/.codex" in mounts
+    assert not any(f"pandora-{p.key}-codex-config" in m for m in mounts)
+    assert "type=volume,src=pandora-auth-codex,dst=/home/agent/.pandora-auth/codex" in mounts
+
+
+def test_agent_create_argv_mount_override_does_not_suppress_infra_or_tilde():
+    codex = Agent(
+        name="codex", command="codex", skip_permissions=(), env={},
+        volumes={"config": "/home/agent/.codex"}, allowlist=(),
+        auth=AuthSpec(files=("/home/agent/.codex/auth.json",)),
+    )  # fmt: skip
+    p = project()
+    cfg = Config(
+        nested_containers=True,
+        mounts=(
+            "type=volume,src=x1,dst=/workspaces",
+            "type=volume,src=x2,dst=/home/agent/.gitconfig",
+            "type=volume,src=x3,dst=/run/pandora",
+            "type=volume,src=x4,dst=/home/agent/.local/share/containers",
+            "type=volume,src=x5,dst=/home/agent/.pandora-auth/codex",
+            "type=volume,src=x6,dst=~/.codex",
+        ),
+        agents_settings={"codex": AgentSettings(auth="shared")},
+    )
+    argv = containers.agent_create_argv(p, "img", "sha256:1", [codex], cfg)
+    mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "--mount"]
+    assert f"type=volume,src={p.volume},dst=/workspaces" in mounts
+    assert f"type=bind,src={p.state_dir / 'gitconfig'},dst=/home/agent/.gitconfig,readonly" in mounts
+    assert any(m.endswith(",dst=/run/pandora,readonly") for m in mounts)
+    assert f"type=volume,src=pandora-{p.key}-containers,dst=/home/agent/.local/share/containers" in mounts
+    assert "type=volume,src=pandora-auth-codex,dst=/home/agent/.pandora-auth/codex" in mounts
+    assert f"type=volume,src=pandora-{p.key}-codex-config,dst=/home/agent/.codex" in mounts

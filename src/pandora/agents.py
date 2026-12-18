@@ -27,8 +27,10 @@ class AuthSpec:
     """Separable sign-in store for `<agent>.auth = "shared"`: either a dedicated volume
     key from `[volumes]`, or credential files/dirs linked into `pandora-auth-<agent>`.
 
-    Whole config dirs are never shared here: they couple hooks, plugins, MCP servers and
-    project-scoped sessions across projects (docs/explanation/agents.md, security.md)."""
+    `<agent>.auth = "shared"` never shares whole config dirs because they couple hooks,
+    plugins, MCP servers and project-scoped sessions across projects; sharing a whole
+    config dir is an explicit `mounts` override instead (docs/explanation/agents.md,
+    security.md)."""
 
     volume: str | None = None
     files: tuple[str, ...] = ()

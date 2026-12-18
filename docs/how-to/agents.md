@@ -72,9 +72,11 @@ automatically; a provider or API-key endpoint you pick is yours to allow, as its
 [qwen](../reference/agents/qwen.md#an-api-key-or-another-endpoint)). You
 sign in once **per project** ([why](../explanation/agents.md#why-you-sign-in-once-per-project)).
 
-To sign in once across projects instead, use an env token (where the agent supports one) or
+To sign in once across projects instead, use an env token (where the agent supports one),
 set `auth = "shared"` in the agent's table (`[codex]`, in `~/.config/pandora/config.toml`)
-for agents with a separable sign-in store. Each agent's page lists what it supports.
+for agents with a separable sign-in store, or override an agent's config directory with a
+shared named volume via [`mounts`](../reference/config.md#mounts). Each agent's page lists
+what it supports and any CLI-specific caveats.
 
 Where an agent offers several ways in, they hand the agent more, in this order:
 
@@ -83,7 +85,36 @@ Where an agent offers several ways in, they hand the agent more, in this order:
 | a sign-in in the project (the default) | a sign-in of its own, in the project's volume |
 | an API key or token in [`env`](../reference/config.md#env), scoped to the agent's use | a key it can use from anywhere the firewall allows, until it expires or you revoke it |
 | `<agent>.auth = "shared"` (where supported) | one shared store across projects: any project with it enabled can overwrite or delete the sign-in for the rest |
+| a shared named volume at an agent's config dir ([`mounts`](../reference/config.md#mounts)) | one shared trust boundary across participating projects: sign-ins, sessions, trusted folders, hooks, MCP servers and plugins (keeps your host's agent dir separate) |
 | a copy of your host's sign-in (such as copilot's `gh auth token`) | your host's session or your whole GitHub access; revoking it signs your host out too, and copies of rotating sign-ins break on refresh |
+
+To share an agent's config directory across projects without mounting your host's folder,
+override the agent's default path in `~/.config/pandora/config.toml` (written in full as
+`/home/agent/...`, without `~`; each agent's page names its path and caveats). Use distinct
+volume names to separate trust tiers (such as `work-agy` and `personal-agy`):
+
+```toml
+# ~/.config/pandora/config.toml
+[agy]
+mounts = ["type=volume,src=shared-agy,dst=/home/agent/.gemini"]
+```
+
+To opt a single project or named instance back out, override the same `dst` in
+`.pandora/config.local.toml` (or `[instances.<name>]`):
+
+```toml
+# .pandora/config.local.toml
+[agy]
+mounts = ["type=tmpfs,dst=/home/agent/.gemini"]
+```
+
+- Set distinct [`dest`](../reference/config.md#dest) values for projects with the same
+  directory name (or named instances of the same repo) so `/workspaces/<dest>` session and
+  folder-trust paths do not collide.
+- Keep per-project [`symlinks`](../reference/config.md#symlinks) into the shared directory
+  consistent across projects sharing that volume, or conflicting targets overwrite or dangle.
+- `pandora down -v` and `pandora move` leave user-named volumes intact; manage them with
+  plain Docker volume commands.
 
 Keep keys out of git: put them in your user config or the project's local file, not in the
 project's `.pandora/config.toml`.

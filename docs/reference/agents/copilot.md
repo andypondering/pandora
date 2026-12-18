@@ -51,8 +51,12 @@ Other ways in take a token:
 
 `[copilot] auth = "shared"` is not supported: copilot stores its plain-text sign-in in
 `~/.copilot/config.json` alongside trusted folders and plugins, so credentials cannot be
-separated from settings without sharing `~/.copilot`
-([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
+separated from settings without sharing `~/.copilot`. To share `/login` across projects,
+override `/home/agent/.copilot` with a shared named volume in `[copilot] mounts`
+([how-to/agents.md](../../how-to/agents.md#sign-in-to-an-agent)). This merges
+participating projects into one trust boundary; copilot periodically rewrites `config.json`
+from in-memory snapshots alongside `trustedFolders` and plugins, and clones sharing
+`/workspaces/<dest>` collide on folder trust and sessions ([`mounts`](../config.md#mounts)).
 
 The agent can read the token and use it from anywhere the firewall allows, until it expires
 or you revoke it. Beyond the sign-in above, each token hands the agent more than the one

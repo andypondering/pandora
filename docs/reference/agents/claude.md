@@ -58,9 +58,17 @@ or you revoke it ([`env`](../config.md#env)).
 
 `[claude] auth = "shared"` is not supported: claude stores `.credentials.json` at the root
 of `~/.claude` and replaces the file on token refresh (breaking a symlink), while
-`CLAUDE_CONFIG_DIR` moves settings, hooks, plugins and sessions together, and Pandora does
-not share whole config directories across projects
-([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
+`CLAUDE_CONFIG_DIR` moves settings, hooks, plugins and sessions together.
+
+To share a `/login` sign-in across projects (including Remote Control and `claude.ai`
+connectors, which `setup-token` omits), mount a shared named volume over
+`/home/agent/.claude` in `[claude] mounts`
+([how-to/agents.md](../../how-to/agents.md#sign-in-to-an-agent)). This merges
+participating projects into one trust boundary (`hooks`, MCP servers, plugins, `.claude.json`
+and writable sign-in); claude's single-use OAuth refresh tokens can still race under
+concurrent containers, `.claude.json` rewrites can contend, and identically named clones
+under `/workspaces/<dest>` collide on `projects/` and folder trust
+([`mounts`](../config.md#mounts)).
 
 ### An API key or another endpoint
 

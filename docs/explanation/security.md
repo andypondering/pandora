@@ -171,7 +171,8 @@ Whatever the agent can read can leave through an allowed domain. It reads:
   [`env`](../reference/config.md#env) and [`env_file`](../reference/config.md#env_file);
 - the sign-ins of every agent installed in the project: agents in one project share its
   container, including any shared sign-in store enabled with
-  [`<agent>.auth = "shared"`](../reference/config.md#agent-settings).
+  [`<agent>.auth = "shared"`](../reference/config.md#agent-settings) or any agent config
+  volume shared across projects via [`mounts`](../reference/config.md#mounts).
 
 Use dev-only, scoped credentials.
 
@@ -201,6 +202,7 @@ Each ships off; the warning is at its key.
 | a mount of a separate daemon's socket | that daemon, whose containers run without the firewall |
 | a token in [`env`](../reference/config.md#env) or [`env_file`](../reference/config.md#env_file) | whatever the token allows, from anywhere the firewall allows |
 | [`<agent>.auth = "shared"`](../reference/config.md#agent-settings) | another project's agent (or another agent in that container) can replace the shared sign-in with an attacker's account to receive other projects' prompts, or delete it |
+| a shared named volume overriding an agent's config dir in [`mounts`](../reference/config.md#mounts) | merges participating projects into one trust boundary: any project mounting it can plant hooks, MCP servers, plugins or instructions that run in the others, read their sessions, and replace or delete the shared sign-in |
 | a signing key, or your SSH agent's or gpg-agent's socket, in a mount | signing as you; through your SSH agent, logging in as you |
 | [`firewall.check_hostnames = false`](../reference/config.md#firewallcheck_hostnames) | the other sites on an allowed domain's shared addresses |
 

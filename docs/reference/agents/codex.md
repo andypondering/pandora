@@ -63,7 +63,10 @@ Other ways in, each handing the agent more than the one before:
   Because `auth.json` is writable, any project with `[codex] auth = "shared"` (and any
   other agent in that container) can overwrite or delete it; concurrent containers sharing
   one `auth.json` rely on Codex's own lock and can still race on token refresh
-  ([config.md](../config.md#agent-settings)).
+  ([config.md](../config.md#agent-settings)). To share settings, skills or sessions too,
+  override `/home/agent/.codex` with a shared named volume in `[codex] mounts` instead
+  ([how-to/agents.md](../../how-to/agents.md#sign-in-to-an-agent)), noting the
+  cross-project trust-boundary and `/workspaces/<dest>` caveats.
 
 Avoid copying `~/.codex/auth.json` across projects or from your host: OpenAI rotates refresh
 tokens, so a refresh in one copy invalidates the other copies.

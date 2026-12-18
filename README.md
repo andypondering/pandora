@@ -222,7 +222,8 @@ is yours ([security.md](https://github.com/andypondering/pandora/blob/main/docs/
 - **Choose what you hand the agent.** Anything it can read can leave through an allowed
   domain: give it dev-only, scoped credentials.
 - **Loosen only on purpose.** A read-write mount, `nested_containers`, `ports`, a Docker
-  socket, a token in `env` or `env_file`, `<agent>.auth = "shared"`, a signing key or agent
+  socket, a token in `env` or `env_file`, `<agent>.auth = "shared"`, a shared agent config
+  volume, a signing key or agent
   socket, and `firewall.check_hostnames = false` each give the agent something it can use by
   itself. Each ships off, with its warning at its key
   ([security.md](https://github.com/andypondering/pandora/blob/main/docs/explanation/security.md#loosenings)).

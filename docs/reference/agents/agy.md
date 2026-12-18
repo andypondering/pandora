@@ -37,9 +37,21 @@ volume at `~/.config/antigravity`. Both survive `stop`, `down` and recreates, bu
 
 `[agy] auth = "shared"` is not supported: without a keyring, agy writes its Google OAuth
 token to `~/.gemini/antigravity-cli/` (next to settings and sessions) via temp-file rename
-(replacing symlinks) and offers no option to relocate only the token file; Pandora does
-not share whole config directories across projects
-([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
+(replacing symlinks) and offers no option to relocate only the token file.
+
+To share a Google sign-in across projects, mount a shared named volume over
+`/home/agent/.gemini` in `~/.config/pandora/config.toml`
+([how-to/agents.md](../../how-to/agents.md#sign-in-to-an-agent)):
+
+```toml
+[agy]
+mounts = ["type=volume,src=shared-agy,dst=/home/agent/.gemini"]
+```
+
+Sharing `/home/agent/.gemini` alone shares the Google sign-in while keeping each project's
+`/home/agent/.config/antigravity` separate; Google caps each account at 100 active refresh
+tokens. This merges participating projects into one trust boundary and shares
+`/workspaces/<dest>` session paths ([`mounts`](../config.md#mounts)).
 
 The firewall allows agy's runtime domains automatically: `cloudcode-pa.googleapis.com` and
 `daily-cloudcode-pa.googleapis.com` (its service and its telemetry; telemetry can't be

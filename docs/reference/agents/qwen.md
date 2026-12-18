@@ -32,11 +32,15 @@ The first run in a project asks how to sign in (`/auth` changes it later). You s
 
 Neither an env subscription token nor `[qwen] auth = "shared"` is supported: qwen opens
 `~/.qwen/subscription_credentials.json` without following symlinks (`O_NOFOLLOW`) at the
-root of `~/.qwen` and writes provider state into `~/.qwen/settings.json`, and Pandora does
-not share whole config directories across projects
-([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
+root of `~/.qwen` and writes provider state into `~/.qwen/settings.json`.
 For multi-project or unattended container use, pass an API key in
-[`env`](../config.md#env) ([below](#an-api-key-or-another-endpoint)).
+[`env`](../config.md#env) ([below](#an-api-key-or-another-endpoint)), or override
+`/home/agent/.qwen` with a shared named volume in `[qwen] mounts`
+([how-to/agents.md](../../how-to/agents.md#sign-in-to-an-agent)). That keeps
+`subscription_credentials.json`, its lock file and `settings.json` together; a crash
+mid-refresh can delete `subscription_credentials.json` for every container sharing the
+volume, `QWEN_RUNTIME_DIR` can separate sessions and logs if desired, and cross-project
+trust-boundary and `/workspaces/<dest>` caveats apply ([`mounts`](../config.md#mounts)).
 
 The firewall allows the Qwen account sign-in automatically: `auth.qwen.ai` and
 `chat.qwen.ai`, and the account's API, `api.qwen.ai`. Qwen's usage statistics stay blocked,

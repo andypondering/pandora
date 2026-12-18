@@ -15,20 +15,24 @@ agent's download hosts never need to be on the allowlist.
 ## Why you sign in once per project
 
 Each agent's sign-in, settings and sessions live in volumes of the project. Agents keep
-session data by directory, and per-project volumes keep one project's sessions, and its
-sign-ins, out of another project's container.
+session data by directory, and per-project volumes keep one project's sessions, hooks,
+plugins, MCP servers and sign-ins out of another project's container.
 
-Whole config directories are never shared across projects: they hold hooks, plugins, MCP
-servers and instruction files (where a write in one project runs code in every other
-project's container), and every project clones under `/workspaces/<dest>`, so similarly named
-projects would collide on session paths.
+To sign in once across projects, Pandora offers three opt-in options (all off by default,
+[security.md](security.md#loosenings)):
 
-To sign in once across projects, Pandora offers two opt-in mechanisms depending on the
-agent: passing a token via [`env`](../reference/config.md#env), or setting
-[`<agent>.auth = "shared"`](../reference/config.md#agent-settings) where the agent keeps its
-sign-in apart from its settings and sessions (such as codex's `auth.json`). Sharing a
-writable store lets any project using it overwrite or delete the shared sign-in, so it ships
-off by default ([security.md](security.md#loosenings)).
+1. Passing a token via [`env`](../reference/config.md#env).
+2. Setting [`<agent>.auth = "shared"`](../reference/config.md#agent-settings) where the
+   agent keeps its sign-in apart from its settings and sessions (such as codex's
+   `auth.json` or pi's `auth.json`). Sharing a writable store lets any project using it
+   overwrite or delete the shared sign-in.
+3. Mounting a container-only shared named volume over an agent's config directory via
+   [`mounts`](../reference/config.md#mounts) for agents without a separable sign-in store,
+   or when sharing settings and sessions across trusted projects is wanted. Your host's
+   agent directory stays separate, while participating projects merge into one trust
+   boundary (cross-project hooks, MCP servers, plugins and sessions), concurrent runs can
+   race on writes depending on the agent CLI, and repos sharing a directory name collide
+   under `/workspaces/<dest>` unless `dest` differs.
 
 ## Why agents run without permission prompts
 

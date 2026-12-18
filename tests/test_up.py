@@ -1236,3 +1236,70 @@ def test_worktree_note(fake, p, tmp_path):
     assert containers.worktree_note(p) is None
     fake.has(p.container, worktree=tmp_path)
     assert f"worktree {tmp_path}" in (containers.worktree_note(p) or "")
+
+
+# mount overrides for agent [volumes]
+
+
+def test_up_mount_override_skips_overridden_volume_only(fake, p, monkeypatch):
+    agy = Agent(
+        name="agy", command="agy", skip_permissions=("--yolo",), env={},
+        volumes={"config": "/home/agent/.gemini", "auth": "/home/agent/.config/antigravity"},
+        allowlist=("agy.example.com",),
+    )  # fmt: skip
+    monkeypatch.setattr(images, "installed_agents", lambda i: (agy,))
+    cfg = Config(
+        allowlist=("github.com",),
+        mounts=("type=volume,src=shared-gemini,dst=/home/agent/.gemini",),
+    )
+    up(p, cfg=cfg)
+    assert volume_create(p, p.volume) in fake.events
+    assert volume_create(p, containers.agent_volume(p, "agy", "auth")) in fake.events
+    assert not any(containers.agent_volume(p, "agy", "config") in e for e in fake.events)
+
+
+@pytest.mark.parametrize("instance", [None, "review"])
+def test_down_volumes_leaves_user_named_override_volume_untouched(fake, tmp_path, instance):
+    path = Path("/home/u/code/proj")
+    key = project_key(path, instance)
+    p = Project(
+        main_worktree=path, here=path, key=key, state_dir=tmp_path / key, instance=instance
+    )
+    fake.p = p
+    fake.has(p.firewall)
+    fake.has(p.container)
+    if instance:
+        for c in (p.firewall, p.container):
+            fake.containers[c]["Config"]["Labels"][docker.INSTANCE_LABEL] = instance
+    fake.volumes = {
+        p.volume: {
+            docker.PROJECT_LABEL: str(p.main_worktree),
+            **({docker.INSTANCE_LABEL: instance} if instance else {}),
+        },
+        "shared-gemini": {},
+    }
+    asked = down(p, volumes=True)
+    assert len(asked) == 1
+    assert "shared-gemini" not in asked[0]
+    assert f"docker volume rm {p.volume}" in fake.events
+    assert not any("shared-gemini" in e for e in fake.events)
+
+
+def test_up_switch_to_mount_override_recreates_and_keeps_old_volume(fake, p):
+    fake.has(p.firewall)
+    fake.has(p.container)
+    old_vol = containers.agent_volume(p, "agy", "config")
+    containers.save_record(
+        p.state_dir / "agent.json",
+        containers.split_hash(agent_argv(p, CONFIG))[0],
+        [RUN_ID],
+    )
+    fake.volumes = {p.volume: str(p.main_worktree), old_vol: str(p.main_worktree)}
+    override = "type=volume,src=shared-gemini,dst=/home/agent/.gemini"
+    cfg = Config(allowlist=("github.com",), mounts=(override,))
+    asked, said = up(p, cfg=cfg)
+    assert asked == ["Recreate the changed containers?"]
+    assert any(f"- type=volume,src={old_vol},dst=/home/agent/.gemini" in line for line in said)
+    assert any(f"+ {override}" in line for line in said)
+    assert old_vol in fake.volumes
+    assert not any("volume rm" in e for e in fake.events)

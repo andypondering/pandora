@@ -9,6 +9,7 @@ import io
 import ipaddress
 import json
 import os
+import posixpath
 import re
 import subprocess
 import tomllib
@@ -183,8 +184,16 @@ class Config:
         )
 
     def mounts_for(self, installed: Iterable[str]) -> tuple[str, ...]:
-        """In file order, each file's top-level mounts, then its installed agents'."""
-        return _owned_by(self.ordered_mounts(), installed)
+        """In file order, each file's top-level mounts, then its installed agents'; for a
+        destination given twice, the last entry wins."""
+        entries = _owned_by(self.ordered_mounts(), installed)
+        dsts = [mount_dst(m) for m in entries]
+        last = {d: i for i, d in enumerate(dsts) if d is not None}
+        return tuple(
+            m
+            for i, (m, d) in enumerate(zip(entries, dsts, strict=True))
+            if d is None or last[d] == i
+        )
 
     def ordered_mounts(self) -> Owned[str]:
         """Every mount, top-level and agents', in file order, each with its owner."""
@@ -221,6 +230,30 @@ def _owned_by(entries: Owned[T], installed: Iterable[str]) -> tuple[T, ...]:
     """The top-level entries and those of an installed agent, in order."""
     agents = set(installed)
     return tuple(e for owner, e in entries if owner is None or owner in agents)
+
+
+_MOUNT_DST_KEYS = ("dst", "destination", "target")
+
+
+def clean_mount_path(path: str) -> str:
+    """Normalize a container mount destination, collapsing a leading `//` to `/`."""
+    norm = posixpath.normpath(path)
+    return "/" + norm.lstrip("/") if norm.startswith("//") else norm
+
+
+def mount_dst(spec: str) -> str | None:
+    """Normalized container destination (`dst`/`destination`/`target`) of a Docker
+    `--mount` spec, without expanding `~`; None if absent, empty or malformed."""
+    try:
+        fields = next(csv.reader([spec]), ())
+    except csv.Error:
+        return None
+    dst: str | None = None
+    for field in fields:
+        k, sep, v = field.partition("=")
+        if sep and k.lower() in _MOUNT_DST_KEYS:
+            dst = v
+    return clean_mount_path(dst) if dst else None
 
 
 def config_dir(env: Mapping[str, str]) -> Path:

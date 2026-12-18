@@ -64,8 +64,18 @@ overrides env; after changing env, stop [the background service](#the-background
 `[opencode] auth = "shared"` is not supported: opencode stores sign-ins and every project's
 sessions together in `~/.local/share/opencode/opencode.db` (with its refresh lock in
 `~/.local/state/opencode/locks`), so credentials cannot be shared without sharing sessions
-across projects
-([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
+across projects.
+
+To share a saved `/connect` sign-in (such as ChatGPT) across projects, override **only**
+`/home/agent/.local/share/opencode` (`opencode.db`) with a shared named volume in
+`[opencode] mounts` ([how-to/agents.md](../../how-to/agents.md#sign-in-to-an-agent)). Do
+**not** share `/home/agent/.local/state/opencode`: it holds `service.json` (the background
+server's PID and loopback port), so sharing it across containers breaks another container's
+connection to its own service. Sharing `data` alone drops the cross-container refresh lock
+in `~/.local/state/opencode/locks` (opencode detects concurrent database updates, though a
+losing container can fail that request) and can hit SQLite `SQLITE_BUSY` under concurrent
+containers, alongside the `/workspaces/<dest>` and trust-boundary caveats
+([`mounts`](../config.md#mounts)).
 
 The firewall always allows `models.opencode.ai`, where opencode refreshes its model list
 (it ships one, used when the refresh fails). opencode sends no telemetry unless you

@@ -40,11 +40,14 @@ check is blocked by the firewall alone.
 
 `[kimi] auth = "shared"` is not supported: kimi keeps its OAuth credentials in
 `~/.kimi-code/credentials/`, keeps its refresh lock separately in `~/.kimi-code/oauth/`,
-and writes `[providers."managed:kimi-code"]` into `~/.kimi-code/config.toml`; Pandora does
-not share whole config directories across projects
-([explanation/agents.md](../../explanation/agents.md#why-you-sign-in-once-per-project)).
+and writes `[providers."managed:kimi-code"]` into `~/.kimi-code/config.toml`.
 To authenticate across projects without signing in per project, pass an API key via
-`KIMI_MODEL_*` in [`env`](../config.md#env) ([below](#an-api-key-or-another-endpoint)).
+`KIMI_MODEL_*` in [`env`](../config.md#env) ([below](#an-api-key-or-another-endpoint)), or
+override `/home/agent/.kimi-code` with a shared named volume in `[kimi] mounts`
+([how-to/agents.md](../../how-to/agents.md#sign-in-to-an-agent)). That keeps
+`credentials/`, the `oauth/` lock and `config.toml` together; avoid running concurrent
+writers on one session directory, and review the cross-project trust-boundary and
+`/workspaces/<dest>` caveats ([`mounts`](../config.md#mounts)).
 
 ### An API key or another endpoint
 

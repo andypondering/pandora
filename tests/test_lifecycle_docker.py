@@ -499,3 +499,69 @@ def test_shared_auth_volume_and_symlink_lifecycle(project, monkeypatch):
         assert docker.inspect_volume(auth_vol) is not None
     finally:
         sh("docker", "volume", "rm", "-f", auth_vol, check=False)
+
+
+def test_mount_override_agent_volume_lifecycle(project, tmp_path):
+    p = project
+    dockerfile = (
+        images.project_dockerfile(images.DEFAULT_TAG, [])
+        + "\nUSER root\n"
+        + "RUN install -d -o agent -g agent /home/agent/.codex "
+        + "&& echo codex >> /etc/pandora/agents\n"
+        + "USER agent\n"
+    )
+    (p.main_worktree / ".pandora" / "Dockerfile").write_text(dockerfile)
+
+    host2 = tmp_path / "proj2"
+    (host2 / ".pandora").mkdir(parents=True)
+    (host2 / ".pandora" / "Dockerfile").write_text(dockerfile)
+    git(host2, "init", "-q", "-b", "main")
+    git(host2, "commit", "-q", "--allow-empty", "-m", "one")
+    p2 = locate(host2)
+
+    shared_vol = f"pandora-test-override-{p.key}-codex"
+    override_cfg = dataclasses.replace(
+        CONFIG, mounts=(f"type=volume,src={shared_vol},dst=/home/agent/.codex",)
+    )
+    try:
+        up(p, cfg=override_cfg)
+        assert docker.inspect_volume(containers.agent_volume(p, "codex", "config")) is None
+        info = docker.inspect_volume(shared_vol)
+        assert info is not None
+        assert docker.PROJECT_LABEL not in (info.get("Labels") or {})
+        assert (
+            sh(
+                "docker", "exec", "-u", "agent", p.container, "stat", "-c", "%U:%G",
+                "/home/agent/.codex",
+            )
+            == "agent:agent"
+        )
+        sh(
+            "docker", "exec", "-u", "agent", p.container, "bash", "-c",
+            "echo shared-ok > /home/agent/.codex/marker",
+        )
+
+        up(p2, cfg=override_cfg)
+        assert (
+            sh("docker", "exec", "-u", "agent", p2.container, "cat", "/home/agent/.codex/marker")
+            == "shared-ok"
+        )
+
+        down(p, volumes=True)
+        assert docker.inspect_volume(p.volume) is None
+        assert docker.inspect_volume(shared_vol) is not None
+        assert (
+            sh("docker", "exec", "-u", "agent", p2.container, "cat", "/home/agent/.codex/marker")
+            == "shared-ok"
+        )
+    finally:
+        docker.remove(p2.container)
+        docker.remove(p2.firewall)
+        names = sh(
+            "docker", "volume", "ls", "-q", "--filter",
+            f"label={docker.PROJECT_LABEL}={p2.main_worktree}",
+        ).split()
+        if names:
+            sh("docker", "volume", "rm", *names, check=False)
+        sh("docker", "rmi", p2.uid_image, p2.image, check=False)
+        sh("docker", "volume", "rm", "-f", shared_vol, check=False)

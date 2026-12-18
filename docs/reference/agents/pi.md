@@ -90,7 +90,11 @@ a project volume at `~/.pi/agent`, which survives `stop`, `down` and recreates, 
   migrating credentials. Because `auth.json` is writable, any project with
   `[pi] auth = "shared"` (and any other agent in that container) can overwrite or delete it;
   concurrent containers sharing one `auth.json` rely on pi's own lock and can still race
-  on token refresh ([config.md](../config.md#agent-settings)).
+  on token refresh ([config.md](../config.md#agent-settings)). To share extensions,
+  sessions or trust too, override `/home/agent/.pi/agent` with a shared named volume in
+  `[pi] mounts` instead ([how-to/agents.md](../../how-to/agents.md#sign-in-to-an-agent)),
+  noting `trust.json` is keyed by `/workspaces/<dest>` and `PI_CODING_AGENT_SESSION_DIR`
+  can separate sessions.
 
 The firewall always allows `pi.dev`, where pi refreshes its model list (it ships one, used
 when the refresh fails). pi sends no telemetry.
