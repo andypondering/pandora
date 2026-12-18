@@ -8,7 +8,7 @@ skip_permissions = ["--auto"]
 run = ["--auto"]
 
 [env]
-# Updates come by rebuilding (docs/explanation/self-update.md)
+# Updates come by rebuilding (docs/explanation/agents.md)
 OPENCODE_DISABLE_AUTOUPDATE = "1"
 
 # Per-project volumes `pandora-<key>-opencode-<name>`; install.sh creates the mount points.
