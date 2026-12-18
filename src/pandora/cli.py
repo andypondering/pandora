@@ -60,6 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-W", "--worktree", action="store_true",
         help="use this worktree's .pandora/ instead of the main worktree's",
     )  # fmt: skip
+    # not --name: names one container in docker (`exec --name` would read as docker's);
+    # not -p: docker's publish
     parser.add_argument(
         "--instance", metavar="NAME", default=None,
         help="target named instance (env: PANDORA_INSTANCE; config: instance)",
@@ -953,7 +955,9 @@ def _readable(name: str, value: object) -> str:
     return str(value)
 
 
-# What a key with no fixed default falls back to: config.md's Default column, in words
+# What a key with no fixed default falls back to: config.md's Default column, in words.
+# images.dockerfile is not `.pandora/Dockerfile`: pasted into the user or system file,
+# a relative path resolves from that file's dir.
 _UNSET = {
     "dest": "the repo's dir name",
     "instance": "none (default instance)",
@@ -964,6 +968,7 @@ _UNSET = {
 }
 
 
+# not tomli_w: no new dependency for this flat shape
 def _toml_lines(
     keys: dict, names: Iterable[str], notes: Mapping[str, list[str]] | None = None
 ) -> list[str]:

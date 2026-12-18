@@ -19,6 +19,7 @@ from pandora import HOST_GIT, Error
 
 REMOTE = "pandora"  # the primary's remote in its host repo, and the helper's URL scheme
 INSTANCE_MAX_LEN = 32
+# no `.`: it separates the instance in remote names (`pandora.<name>`)
 _INSTANCE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
@@ -52,6 +53,8 @@ class Project:
     @property
     def primary_remote(self) -> str:
         """The host repo's remote name for the primary clone."""
+        # not `-`: clashes with other repos' `pandora-<primary dir>`; not `/`: reads as
+        # one of the `pandora` remote's branches
         return f"{REMOTE}.{self.instance}" if self.instance else REMOTE
 
     @property
@@ -188,6 +191,9 @@ def project_key(main_worktree: Path, instance: str | None = None) -> str:
     # project label decides, so a collision (48 bits) is refused (clone.check_owner,
     # docker.check_owner). Not 8 hex: needlessly short. Not Claude Code's path encoding:
     # lossy, keeps case, invalid for image names. Not parent+basename.
+    # Names are computed, never parsed: repo `a-b` and repo `a` instance `b` look alike,
+    # only the hex differs. Not the instance after the hex: it would collide with the
+    # `-fw`, `-repo`, ... suffixes.
     if instance is None:
         raw = str(main_worktree)
         digest = hashlib.sha256(raw.encode()).hexdigest()[:12]

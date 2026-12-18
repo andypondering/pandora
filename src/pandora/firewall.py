@@ -385,7 +385,8 @@ def ruleset(
             for rule in _allow(match)
         ),
         *(
-            [  # QUIC: its server name can't be checked; clients fall back to TCP
+            [  # QUIC: its server name can't be checked; clients fall back to TCP.
+                # Unlogged: the fallback makes it routine noise.
                 f"ip daddr @resolved_v4 udp dport 443 {REJECT}",
                 f"ip6 daddr @resolved_v6 udp dport 443 {REJECT}",
             ]

@@ -253,6 +253,8 @@ ruleset "$rules" | nft -f - || fail "loading $rules failed"
 # saves it to the host before it removes the firewall.
 # -Z root: Debian's tcpdump drops to its own user by default, which needs SETUID/SETGID.
 # -e: tcpdump ignores NFLOG prefix TLVs, so packet-log maps -e's resource ID to the verdict.
+# Native -q output, no sed/awk reformatting on the live packet path: the host parses the
+# lines when it reads them (logs --summary, --format json).
 tcpdump -Z root -i nflog:1,2,3 -n -l -q -e -tttt > >(pandora-firewall packet-log) &
 log_pid=$!
 while :; do
