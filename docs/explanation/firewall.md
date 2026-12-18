@@ -214,6 +214,10 @@ allowed domains, shared content, domain fronting, build steps without the firewa
   only 80 and 443 are checked by name: on any other port, a domain on a shared address opens
   the other sites there, as on every port with the hostname check off. An address or range
   you list is open on every port too, unless its entry names a port.
+- **Resolved addresses stay open**: an address an allowed domain resolved to stays open
+  until the firewall reloads or restarts, even after the domain moves to another address.
+  On shared hosting, a new tenant of that address is then reachable on the same terms as
+  the domain.
 - **The denylist removes entries, not addresses**: on ports other than 80 and 443, or with
   the hostname check off, a denied domain stays reachable through any address it shares
   with an allowed domain (a shared CDN), such as a denied subdomain served from its allowed
