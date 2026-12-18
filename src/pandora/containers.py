@@ -28,6 +28,8 @@ SESSIONS = "/run/pandora"
 # overlayfs root (the extension makes the dir agent's, so a new volume takes that owner)
 CONTAINERS_STORAGE = "/home/agent/.local/share/containers"
 # Shared file-based auth volumes mount per agent here so installed agents don't collide.
+# Credential files are symlinked into the mount, not bind-mounted one by one: an agent's
+# temp-then-rename onto a bind-mounted file fails with EBUSY.
 AUTH_MOUNT_ROOT = "/home/agent/.pandora-auth"
 
 
