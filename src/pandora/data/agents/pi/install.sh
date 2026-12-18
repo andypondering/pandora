@@ -77,5 +77,6 @@ chmod -R a+rX,go-w "$LIB"
 chown -R root:root "$LIB"
 ln -sfn "$LIB/pi" /usr/local/bin/pi
 
-# agent.toml's volume mount point, agent-owned with its parent
-install -d -o agent -g agent /home/agent/.pi /home/agent/.pi/agent
+# agent.toml's volume mount point, agent-owned with its parent, and
+# /home/agent/.pandora-auth/pi for `[pi] auth = "shared"`
+install -d -o agent -g agent /home/agent/.pi /home/agent/.pi/agent /home/agent/.pandora-auth /home/agent/.pandora-auth/pi

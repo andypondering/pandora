@@ -12,3 +12,8 @@ PI_SKIP_VERSION_CHECK = "1"
 # Per-project volume `pandora-<key>-pi-config`; install.sh creates the mount point.
 [volumes]
 config = "/home/agent/.pi/agent" # settings, sign-ins, trusted folders, sessions
+
+# Shared auth store for `[pi] auth = "shared"`: pi writes auth.json in place (keeping
+# the symlink) and locks on the resolved path.
+[auth]
+files = ["/home/agent/.pi/agent/auth.json"]

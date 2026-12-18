@@ -902,6 +902,7 @@ def test_pi_installed(with_pi):
     assert writable == ""
     assert out(with_pi, "cat", "/etc/pandora/agents") == "pi"
     assert out(with_pi, "stat", "-c", "%U", "/home/agent/.pi/agent") == "agent"
+    assert out(with_pi, "stat", "-c", "%U", "/home/agent/.pandora-auth/pi") == "agent"
     # the build's smoke run kept its state out of the image
     assert run(with_pi, "ls", "/root/.pi").returncode != 0
 

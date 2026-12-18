@@ -8,16 +8,31 @@ import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pandora import Error
 
 _KEYS = {
     "command", "skip_permissions", "skip_permissions_after", "skip_permissions_unless",
-    "env", "volumes",
+    "env", "volumes", "auth",
 }  # fmt: skip
+_AUTH_KEYS = {"volume", "files", "dirs"}
+_AGENT_HOME = "/home/agent/"
 _DIR = Path(str(files("pandora") / "data" / "agents"))
+
+
+@dataclass(frozen=True)
+class AuthSpec:
+    """Separable sign-in store for `<agent>.auth = "shared"`: either a dedicated volume
+    key from `[volumes]`, or credential files/dirs linked into `pandora-auth-<agent>`.
+
+    Whole config dirs are never shared here: they couple hooks, plugins, MCP servers and
+    project-scoped sessions across projects (docs/explanation/agents.md, security.md)."""
+
+    volume: str | None = None
+    files: tuple[str, ...] = ()
+    dirs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -31,6 +46,7 @@ class Agent:
     # <what> -> container path; volume pandora-<key>-<name>-<what>
     volumes: Mapping[str, str]
     allowlist: tuple[str, ...]  # runtime domains, read on the host for the firewall
+    auth: AuthSpec | None = None
     # subcommand -> its own skip args; when set, even empty, skip_permissions is the bare
     # command's only; None (no table): skip_permissions go before any args
     skip_permissions_after: Mapping[str, tuple[str, ...]] | None = None
@@ -61,6 +77,7 @@ def load(name: str) -> Agent:
         raise Error(f"unknown agent {name!r} (known: {', '.join(names())})")
     data = tomllib.loads((d / "agent.toml").read_text())
     _check_keys(data)
+    volumes = data.get("volumes", {})
     return Agent(
         name=name,
         command=data["command"],
@@ -68,7 +85,8 @@ def load(name: str) -> Agent:
         skip_permissions_after=_skip_after(data.get("skip_permissions_after")),
         skip_permissions_unless=_flags(data.get("skip_permissions_unless", [])),
         env=data.get("env", {}),
-        volumes=data.get("volumes", {}),
+        volumes=volumes,
+        auth=_auth(data.get("auth"), volumes),
         allowlist=parse_allowlist((d / "allowlist").read_text()),
     )
 
@@ -116,6 +134,37 @@ def _check_keys(data: dict[str, Any]) -> None:
     for key in data:
         if key not in _KEYS:
             raise Error(f"agent.toml: unknown key {key}")
+
+
+def _auth(value: Any, volumes: Mapping[str, str]) -> AuthSpec | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not value:
+        raise Error("agent.toml: auth must be a non-empty table")
+    for key in value:
+        if key not in _AUTH_KEYS:
+            raise Error(f"agent.toml: unknown key auth.{key}")
+    if "volume" in value and ("files" in value or "dirs" in value):
+        raise Error("agent.toml: auth.volume cannot be combined with files or dirs")
+    if "volume" in value:
+        vol = value["volume"]
+        if not isinstance(vol, str) or vol not in volumes:
+            raise Error(f"agent.toml: auth.volume {vol!r} is not in [volumes]")
+        return AuthSpec(volume=vol)
+    auth_files = _auth_paths(value["files"], "files") if "files" in value else ()
+    auth_dirs = _auth_paths(value["dirs"], "dirs") if "dirs" in value else ()
+    if len({PurePosixPath(p).name for p in auth_files}) != len(auth_files):
+        raise Error("agent.toml: auth.files basenames must be unique")
+    return AuthSpec(files=auth_files, dirs=auth_dirs)
+
+
+def _auth_paths(value: Any, key: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value or not all(isinstance(p, str) for p in value):
+        raise Error(f"agent.toml: auth.{key} must be a non-empty list of strings")
+    for p in value:
+        if not p.startswith(_AGENT_HOME) or len(p) <= len(_AGENT_HOME) or ".." in PurePosixPath(p).parts:
+            raise Error(f"agent.toml: auth.{key} path {p!r} must be under {_AGENT_HOME}")
+    return tuple(value)
 
 
 def parse_allowlist(text: str) -> tuple[str, ...]:

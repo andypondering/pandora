@@ -8,3 +8,8 @@ skip_permissions = ["--dangerously-bypass-approvals-and-sandbox"]
 # recommend turning both off in the user's config.toml, linked at /etc/codex.
 [volumes]
 config = "/home/agent/.codex" # config.toml, auth.json, sessions, AGENTS.md
+
+# Shared auth store for `[codex] auth = "shared"`: codex follows the symlink on write
+# and locks beside the resolved target.
+[auth]
+files = ["/home/agent/.codex/auth.json"]

@@ -25,6 +25,7 @@ def test_agy():
         "config": "/home/agent/.gemini",
         "auth": "/home/agent/.config/antigravity",
     }
+    assert a.auth is None
     assert a.allowlist == (
         "cloudcode-pa.googleapis.com",
         "daily-cloudcode-pa.googleapis.com",
@@ -44,6 +45,7 @@ def test_claude():
         "DISABLE_UPDATES": "1",
     }
     assert a.volumes == {"config": "/home/agent/.claude"}
+    assert a.auth is None
     assert a.allowlist == ("api.anthropic.com", "platform.claude.com")
 
 
@@ -54,6 +56,7 @@ def test_codex():
     assert a.skip_permissions == ("--dangerously-bypass-approvals-and-sandbox",)
     assert a.env == {}  # no env switches: the docs recommend config.toml keys
     assert a.volumes == {"config": "/home/agent/.codex"}
+    assert a.auth == agents.AuthSpec(files=("/home/agent/.codex/auth.json",))
     assert a.allowlist == ("chatgpt.com", "auth.openai.com", "api.openai.com")
 
 
@@ -68,6 +71,7 @@ def test_copilot():
         "COPILOT_TELEMETRY_DISABLED": "true",
     }
     assert a.volumes == {"config": "/home/agent/.copilot"}
+    assert a.auth is None
     # telemetry.*.githubcopilot.com and copilot-telemetry.githubusercontent.com stay out
     assert a.allowlist == (
         "github.com",
@@ -87,6 +91,7 @@ def test_kimi():
     assert a.skip_args(["-p", "hi"]) == ((), ())
     assert a.env == {"KIMI_DISABLE_TELEMETRY": "1"}
     assert a.volumes == {"config": "/home/agent/.kimi-code"}
+    assert a.auth is None
     assert a.allowlist == ("auth.kimi.com", "auth.kimi.ai", "api.kimi.com", "api.kimi.ai")
 
 
@@ -102,6 +107,7 @@ def test_opencode():
         "state": "/home/agent/.local/state/opencode",
         "config": "/home/agent/.config/opencode",
     }
+    assert a.auth is None
     assert a.allowlist == ("models.opencode.ai",)  # providers are the user's to allow
 
 
@@ -112,6 +118,7 @@ def test_pi():
     assert a.skip_permissions == ()
     assert a.env == {"PI_SKIP_VERSION_CHECK": "1"}
     assert a.volumes == {"config": "/home/agent/.pi/agent"}
+    assert a.auth == agents.AuthSpec(files=("/home/agent/.pi/agent/auth.json",))
     assert a.allowlist == ("pi.dev",)  # providers are the user's to allow
 
 
@@ -127,6 +134,7 @@ def test_qwen():
         "QWEN_CODE_SUPPRESS_YOLO_WARNING": "1",
     }
     assert a.volumes == {"config": "/home/agent/.qwen"}
+    assert a.auth is None
     assert a.allowlist == ("auth.qwen.ai", "chat.qwen.ai", "api.qwen.ai")
 
 
@@ -265,3 +273,74 @@ def test_allowlist_skips_comments_and_blanks(tmp_path, monkeypatch):
     (d / "allowlist").write_text("# c\n\na.example.com  # trailing\nB.example.com\n")
     monkeypatch.setattr(agents, "_DIR", tmp_path)
     assert agents.load("x").allowlist == ("a.example.com", "b.example.com")
+
+
+def _load_toml(tmp_path, monkeypatch, body: str) -> agents.Agent:
+    d = tmp_path / "x"
+    d.mkdir()
+    (d / "agent.toml").write_text(f'command = "x"\nskip_permissions = []\n{body}')
+    (d / "allowlist").write_text("")
+    monkeypatch.setattr(agents, "_DIR", tmp_path)
+    return agents.load("x")
+
+
+def test_auth_loads_volume_files_or_dirs(tmp_path, monkeypatch):
+    a = _load_toml(
+        tmp_path,
+        monkeypatch,
+        '[volumes]\nauth = "/home/agent/.auth"\n[auth]\nvolume = "auth"\n',
+    )
+    assert a.auth == agents.AuthSpec(volume="auth")
+
+    d2 = tmp_path / "f"
+    d2.mkdir()
+    (d2 / "agent.toml").write_text(
+        'command = "f"\nskip_permissions = []\n'
+        '[auth]\nfiles = ["/home/agent/.f/auth.json"]\n'
+    )
+    (d2 / "allowlist").write_text("")
+    assert agents.load("f").auth == agents.AuthSpec(
+        files=("/home/agent/.f/auth.json",)
+    )
+
+    d3 = tmp_path / "d"
+    d3.mkdir()
+    (d3 / "agent.toml").write_text(
+        'command = "d"\nskip_permissions = []\n'
+        '[auth]\ndirs = ["/home/agent/.d/credentials", "/home/agent/.d/oauth"]\n'
+    )
+    (d3 / "allowlist").write_text("")
+    assert agents.load("d").auth == agents.AuthSpec(
+        dirs=("/home/agent/.d/credentials", "/home/agent/.d/oauth")
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "match"),
+    [
+        ("auth = 1\n", "auth must be a non-empty table"),
+        ("[auth]\n", "auth must be a non-empty table"),
+        ("[auth]\nbogus = 1\n", "unknown key auth.bogus"),
+        (
+            '[volumes]\nauth = "/home/agent/.a"\n[auth]\nvolume = "auth"\nfiles = ["/home/agent/.a/b"]\n',
+            "cannot be combined",
+        ),
+        ('[auth]\nvolume = "auth"\n', "not in \\[volumes\\]"),
+        ("[auth]\nvolume = 1\n", "not in \\[volumes\\]"),
+        ("[auth]\nfiles = []\n", "non-empty list"),
+        ('[auth]\nfiles = "/home/agent/.x/a"\n', "non-empty list"),
+        ("[auth]\nfiles = [1]\n", "non-empty list"),
+        ('[auth]\nfiles = ["/etc/auth.json"]\n', "/home/agent/"),
+        ('[auth]\nfiles = ["relative/auth.json"]\n', "/home/agent/"),
+        ('[auth]\nfiles = ["/home/agent"]\n', "/home/agent/"),
+        ('[auth]\nfiles = ["/home/agent/../etc/passwd"]\n', "/home/agent/"),
+        ('[auth]\ndirs = ["/var/lib/auth"]\n', "/home/agent/"),
+        (
+            '[auth]\nfiles = ["/home/agent/.a/auth.json", "/home/agent/.b/auth.json"]\n',
+            "basenames must be unique",
+        ),
+    ],
+)
+def test_auth_refuses_invalid_specs(tmp_path, monkeypatch, body, match):
+    with pytest.raises(Error, match=match):
+        _load_toml(tmp_path, monkeypatch, body)

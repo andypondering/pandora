@@ -116,7 +116,8 @@ mv "$tmp/pkg" "$DEST"
 chmod 755 "$DEST"
 ln -sfn ../lib/codex/bin/codex /usr/local/bin/codex # codex finds its package by its real path
 
-# agent.toml's volume mount point, and /etc/codex (codex's system config), empty, for the
-# user's link to their config.toml (docs/reference/agents/codex.md).
+# agent.toml's volume mount points, /home/agent/.pandora-auth/codex for `[codex] auth = "shared"`,
+# and /etc/codex (codex's system config), empty, for the user's link to their config.toml
+# (docs/reference/agents/codex.md).
 # NOTE: /etc/codex agent-owned is no loss: agent's own ~/.codex/config.toml overrides it anyway.
-install -d -o agent -g agent /home/agent/.codex /etc/codex
+install -d -o agent -g agent /home/agent/.codex /home/agent/.pandora-auth /home/agent/.pandora-auth/codex /etc/codex
