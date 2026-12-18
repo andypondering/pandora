@@ -1,6 +1,7 @@
-"""Agent definitions: package data in `data/agents/<name>/`.
+"""Agent definitions, loaded from package data in `data/agents/<name>/`.
 
-Each holds `agent.toml`, its runtime `allowlist` and its `install.sh`.
+Each definition is a dir of three files: `agent.toml` (how to run the agent), its runtime
+`allowlist` and its `install.sh`.
 """
 
 import tomllib
@@ -21,6 +22,8 @@ _DIR = Path(str(files("pandora") / "data" / "agents"))
 
 @dataclass(frozen=True)
 class Agent:
+    """An agent definition, as load returns it: how to run the agent, and what it needs."""
+
     name: str
     command: str
     skip_permissions: tuple[str, ...]  # the args that skip its approval prompts
@@ -47,10 +50,12 @@ class Agent:
 
 
 def names() -> tuple[str, ...]:
+    """The shipped agents' names, sorted."""
     return tuple(sorted(d.name for d in _DIR.iterdir() if (d / "agent.toml").is_file()))
 
 
 def load(name: str) -> Agent:
+    """The named agent's definition; refuses an unknown agent or an invalid agent.toml."""
     d = _DIR / name
     if not (d / "agent.toml").is_file():
         raise Error(f"unknown agent {name!r} (known: {', '.join(names())})")
@@ -69,8 +74,8 @@ def load(name: str) -> Agent:
 
 
 def install_script(name: str) -> Path:
-    """Run as root at image build by `pandora-install`, with the line's version
-    (empty for a bare name)."""
+    """The agent's install.sh, which `pandora-install` runs as root at image build with the
+    line's version (empty for a bare name)."""
     return _DIR / name / "install.sh"
 
 

@@ -28,6 +28,8 @@ WORKTREE_LABEL = "pandora.worktree"
 def config_hash(argv: list[str], *inputs: str) -> str:
     """sha256 of a create argv (without this label) and what else decides the container, such
     as its image ID; `up` recreates a container whose label differs."""
+    # Change detection is Docker's: `up` builds each time and the build cache decides whether
+    # the image changed, so its ID plus the run arguments cover the container's config.
     return hashlib.sha256(json.dumps([argv, *inputs]).encode()).hexdigest()
 
 
@@ -240,6 +242,7 @@ def pull(image: str) -> None:
 
 
 def tag(source: str, target: str) -> None:
+    """`docker tag` source as target."""
     run(["docker", "tag", source, target])
 
 

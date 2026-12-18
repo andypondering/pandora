@@ -22,6 +22,9 @@ REMOTE = "pandora"  # the primary's remote in its host repo, and the helper's UR
 
 @dataclass(frozen=True)
 class Project:
+    """A located project (see locate): its worktrees, key and state dir, and the Docker
+    object names derived from the key."""
+
     main_worktree: Path
     here: Path  # the worktree Pandora was run in: the main one or a linked one
     key: str
@@ -35,14 +38,17 @@ class Project:
 
     @property
     def container(self) -> str:
+        """The agent container's name."""
         return f"pandora-{self.key}"
 
     @property
     def firewall(self) -> str:
+        """The firewall container's name."""
         return f"pandora-{self.key}-fw"
 
     @property
     def image(self) -> str:
+        """The project image's name, built from `.pandora/`."""
         return f"pandora-{self.key}"
 
     @property
@@ -58,6 +64,10 @@ class Project:
     @property
     def dest(self) -> str:
         """The clone's default path relative to /workspaces (config's `dest` overrides)."""
+        # /workspaces/<basename>, as dev containers place a tool's own copy. Not the host
+        # path: clone mode has no host mount, it would leak the host path, and sibling
+        # worktrees would need the volume on the host's parent dir. Not ~/workspace (sbx's
+        # default): upward config searches would pass through the agent's home.
         return self.main_worktree.name
 
 
@@ -139,8 +149,10 @@ def locate(cwd: Path, *, worktree: bool = False) -> Project:
 def project_key(main_worktree: Path) -> str:
     """`<dir>-<12 hex>`: the dir name sanitized to a valid Docker image name, plus a hash of
     the path (the dir is only a hint for humans; the hash identifies the project)."""
-    # ref: devcontainer vsc-<basename dir>-<hash>
-    # NOTE: 48 bits; a collision is refused (clone.check_owner, docker.check_owner)
+    # After dev containers' vsc-<basename dir>-<hash>. Names are for convenience: the
+    # project label decides, so a collision (48 bits) is refused (clone.check_owner,
+    # docker.check_owner). Not 8 hex: needlessly short. Not Claude Code's path encoding:
+    # lossy, keeps case, invalid for image names. Not parent+basename.
     digest = hashlib.sha256(str(main_worktree).encode()).hexdigest()[:12]
     return f"{_key_name(main_worktree)}-{digest}"
 

@@ -1,16 +1,11 @@
-"""Pandora's images: the base images, the project Dockerfile, the `-uid` and firewall images.
+"""Pandora's images: getting the base and firewall images, building the project images.
 
-Base and firewall images: pulled from the registry by this release's exact version, at the
-digest the release pinned in `data/images/digests.json`; built from `data/` instead under
-`images.build` (Pandora's developers). Another release's base runs when its contract label
-is one this release supports.
-
-Downstream project `.pandora/Dockerfile` seeded at project init, with commented out
-ARG/RUN pair per known agent. Version ARG passthrough to agent installer -> Docker cache.
-
-Project image `pandora-<key>` builds from `.pandora/`.
-
-`-uid` image caches user `agent` at host's UID/GID.
+Three layers: a base image; the project image `pandora-<key>`, built from the project's
+`.pandora/Dockerfile` with no build args; and, on top, the `-uid` image with user `agent` at
+the host's UID/GID. Base and firewall images are pulled by this release's exact version at
+the digest it pinned in `data/images/digests.json`, or built from `data/` under
+`images.build` (Pandora's developers); a FROM of another release's base runs when its
+contract label is one this release supports.
 """
 
 import json
@@ -33,23 +28,31 @@ def compatible_version(release: str) -> str:
     return f"0.{minor}" if major == "0" else major
 
 
-# NOTE: every release tags its images, changed or not, so an upgrade never runs a stale
-# local image; users write the compatible tag, moved to each release's image.
+# NOTE: tags follow Pandora's version: every release tags its images, changed or not, so an
+# upgrade never runs a stale local image; users write the compatible tag, moved to each
+# release's image. Not an image version of its own (`:1`): that takes a "did it change"
+# judgement per release, and leaves stale local images.
 COMPATIBLE = compatible_version(__version__)
 VARIANTS = ("debian", "arch")
 DEFAULT_VARIANT = "debian"
 REGISTRY = "ghcr.io/andypondering"  # release.yml pushes here, and to Docker Hub
 BASE_REPO = f"{REGISTRY}/pandora"
-BASE_TAGS = {v: f"{BASE_REPO}:{__version__}-{v}" for v in VARIANTS}  # this release's own
+# this release's own, by variant
+BASE_TAGS = {v: f"{BASE_REPO}:{__version__}-{v}" for v in VARIANTS}
 DEFAULT_TAG = f"{BASE_REPO}:{COMPATIBLE}"  # `init` writes FROM it
 FIREWALL_TAG = f"{REGISTRY}/pandora-fw:{__version__}"
-# What Pandora needs from a base (agent 1000:1000, its dirs, pandora-origin's protocol,
-# pandora-install and /etc/pandora/*): bump the label in data/images/*/Dockerfile on an
-# incompatible change, and the range when this release drops or adds one.
+# The base contract: what Pandora needs from a base (agent 1000:1000, its dirs,
+# pandora-origin's protocol, pandora-install and /etc/pandora/*). A FROM of another
+# release's base runs when its contract is in BASE_CONTRACTS. Not refusing other releases'
+# tags: in 0.x, where a breaking change bumps the minor, each minor would make every project
+# edit its Dockerfile, though 0.1.0's base ran unchanged under 0.2.0. Bump the label in
+# data/images/*/Dockerfile on an incompatible change, and the range when this release drops
+# or adds one.
 CONTRACT_LABEL = "io.github.andypondering.pandora.base-contract"
 BASE_CONTRACTS = range(1, 2)
 UNLABELLED_CONTRACT = "1"  # 0.1.0 and 0.2.0's images carry no label
-# bare `pandora:` too: so up names the tag to write for a Dockerfile from before the registry
+# bare `pandora:<version>` too, from Dockerfiles that predate the registry: so up refuses it
+# naming the tag to write
 _VERSION_TAG = re.compile(rf"(?:{re.escape(BASE_REPO)}|pandora):\d+(\.\d+)*(-[a-z]+)?")
 # WARN: keep --provenance=false while building with BuildKit. On the containerd image store
 # its default provenance attestation holds the build time, so every rebuild gets a new image
@@ -136,8 +139,10 @@ def pull_base(variant: str) -> None:
 def ensure_base(project: Project, *, build: bool = False) -> None:
     """Get this release's base the project Dockerfile names, when missing or (unless build)
     not at the pinned digest: pulled, or built (no `--pull`) when build. Another release's
-    base: pulled when missing, refused unless its contract is supported."""
-    # else docker build would use an older release's compatible tag, or pull it
+    base: pulled when missing, refused unless its contract is supported.
+
+    Call it before building the project image: else docker build would use an older
+    release's compatible tag, or pull it."""
     image = _from_image(project)
     variant = _VARIANT_OF.get(image)
     if variant is None:
@@ -216,7 +221,10 @@ def installed_extensions(image: str) -> tuple[str, ...]:
     return tuple(out.split())
 
 
-# setuid/setgid files, then every file cap; GNU find (both base images)
+# Lists setuid/setgid files, then every file cap; GNU find (both base images).
+# nested_containers (no no-new-privileges) refuses an image with any: they have no valid use,
+# as setuid never works in the default mode either. Not stripping them in a last layer: that
+# would be silent.
 PRIVILEGED_SCRIPT = (
     "find / -xdev -type f -perm /6000 -printf 'mode %p\\n'"
     " && find / -xdev -type f -exec getcap {} +"
@@ -250,10 +258,12 @@ def _privileged(line: str) -> str | None:
 
 
 def project_dockerfile(base_image: str, enabled: Iterable[str]) -> str:
-    """The project Dockerfile `init` writes: FROM base_image, the enabled agents uncommented."""
+    """The project Dockerfile `init` writes: FROM base_image, a `RUN pandora-install
+    <name>:latest` line per known agent (commented unless enabled) and a commented line per
+    extension. Refuses an unknown enabled agent."""
     enabled = set(enabled)
     for name in enabled:
-        agents.load(name)  # refuses an unknown agent
+        agents.load(name)
     template = (data_dir() / "project" / "Dockerfile").read_text()
     blocks = "".join(_agent_block(n, n in enabled) for n in agents.names())
     extensions = "".join(f"# RUN pandora-install {n}\n" for n in extension_names())
@@ -299,6 +309,7 @@ def firewall_build_argv(*, pull: bool = True) -> list[str]:
 
 
 def build_firewall(*, pull: bool = True) -> str:
+    """Build the firewall image; return its tag."""
     docker.build(f"firewall image {FIREWALL_TAG}", firewall_build_argv(pull=pull))
     return FIREWALL_TAG
 
@@ -316,6 +327,7 @@ def ensure_firewall(*, build: bool = False) -> str:
 
 
 def host_ids() -> tuple[int, int]:
+    """The host user's (UID, GID)."""
     return os.getuid(), os.getgid()
 
 
@@ -326,6 +338,9 @@ def run_image(project: Project, ids: tuple[int, int] | None = None) -> str:
 
 def uid_build_argv(project: Project, ids: tuple[int, int]) -> list[str] | None:
     """`docker build` of the `-uid` image (Dockerfile on stdin), or None when not needed."""
+    # Not build args in the project image: its committed Dockerfile holds nothing
+    # machine-specific; the `-uid` image is built on each machine (as dev containers'
+    # updateRemoteUserUID).
     if not _needs_uid_image(ids):
         return None
     uid, gid = ids
@@ -351,4 +366,5 @@ def _needs_uid_image(ids: tuple[int, int]) -> bool:
 
 
 def uid_dockerfile() -> str:
+    """The `-uid` image's Dockerfile, for uid_build_argv's stdin."""
     return (data_dir() / "images" / "uid.Dockerfile").read_text()
