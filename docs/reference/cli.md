@@ -11,11 +11,12 @@ any of its worktrees.
 
 Global options, before the command:
 
-- `-W`, `--worktree`: read `.pandora/` from the current worktree instead of the main one
-  ([config.md](config.md#try-a-config-change-in-a-worktree)). Commands that read no
-  config ignore it.
-- `--force` (or `--yes`, `-y`): answer yes to Pandora's questions (below). For `up` and
-  `down` it is the same as their own `--force`, which also takes `-f`.
+- `-W`, `--worktree`: read `.pandora/` from the current worktree instead of the main one.
+  It applies config not yet merged: review that `.pandora/` first, as before a merge
+  ([how-to/config.md](../how-to/config.md#try-a-config-change-in-a-worktree)). Commands
+  that read no config ignore it.
+- `--force` (or `--yes`, `-y`): answer yes to Pandora's questions (below). For `up`,
+  `down`, `move` and `repair` it is the same as their own `--force`.
 
 | Command | Does |
 |---|---|
@@ -56,9 +57,9 @@ the containers run, without rebuilding or checking for config changes:
 Then it runs `pandora exec AGENT [ARGS...]` ([below](#exec)): it `docker exec`s the agent as
 user `agent` in the clone, with its skip-permissions
 flag unless you turned that off ([agents.md](../how-to/agents.md)), then its `args` from your config
-([config.md](config.md#agent-settings)), then yours. Several sessions can run side by
-side. The agent's exit code is Pandora's; 125 when Pandora itself fails before or around
-it ([Output and errors](#output-and-errors)).
+([config.md](config.md#agent-settings)), then yours (placement per agent: its page).
+Several sessions can run side by side. The agent's exit code is Pandora's; 125 when Pandora
+itself fails before or around it ([Output and errors](#output-and-errors)).
 
 While the agent runs, Pandora stays in the foreground as its parent and serves the agent's
 `origin`: the agent can `git fetch`, `git pull` and `git push` as in any clone
@@ -77,17 +78,9 @@ wins over an agent of the same name; `pandora exec` still runs that agent.
 ## Lifecycle
 
 `up` and `down` create and remove; `start`, `stop` and `restart` keep the containers.
-Everything worth keeping lives in volumes, which `down` keeps unless given `-v`.
-Pandora's Docker objects and its state dir are named by the project's key,
-`<dir>-<12 hex>`: your repo's dir name, plus a hash of its path. If two repos' keys ever
-collide, Pandora refuses the second, naming the first; moving either repo changes its key.
-
-
-| Volume | Holds |
-|---|---|
-| `pandora-<key>-repo` | the clone, at `/workspaces/<name>` |
-| `pandora-<key>-<agent>-<what>` | an agent's sign-in, settings and sessions |
-| `pandora-<key>-containers` | with `nested_containers`: the agent's own images and containers |
+The clone, agent sign-ins and sessions, and `nested_containers` storage live in volumes,
+which `down` keeps unless given `-v`. Config changes apply at `up`: `start` and the agent
+command never build or recreate.
 
 `down` (without `-v`) loses what `stop` keeps: tools you installed by hand in the agent
 container, its caches, and the addresses the firewall's resolver allowed.
@@ -103,9 +96,8 @@ container, its caches, and the addresses the firewall's resolver allowed.
    old config.
 3. Creates what is missing, starts what is stopped, recreates what you approved. A new
    firewall means a new agent container too: it joins the firewall's namespace by ID.
-4. Adds the `pandora` remote to your repo (and each repo's remote, for `repos`), makes the
-   agent's outboxes if missing, and seeds each new clone, parents before the clones inside
-   them ([git.md](../explanation/git.md)).
+4. Adds the `pandora` remote to your repo (and each repo's remote, for `repos`) and seeds
+   each new clone, parents before the clones inside them ([git.md](../explanation/git.md)).
 
 On failure, `up` removes the containers it created in that run; volumes always stay.
 
@@ -130,44 +122,12 @@ lists them and asks first: they hold the clone's unfetched commits and the agent
   agent, it runs `post_start` ([config.md](config.md#post_start)), as `up` and the agent
   command do when they start it.
 - `stop` stops the agent, then the firewall. Missing or stopped containers are fine.
-- `restart` is `stop`, then `start`. Like compose's `restart`, it ignores config changes and
-  keeps the addresses the firewall's resolver allowed: use `up` or `up --recreate`.
+- `restart` is `stop`, then `start`. It ignores config changes and keeps the addresses the
+  firewall's resolver allowed: use `up` or `up --recreate`.
 
 ### Moving or renaming the repo
 
-Pandora names a project's containers, volumes, images and state after its repo's path.
-As git has `git worktree move` and `git worktree repair`, Pandora has two ways:
-
-```sh
-pandora move ~/src/store              # moves the repo and its Pandora project
-mv ~/code/shop ~/src/store            # or move it yourself,
-cd ~/src/store && pandora repair      # then carry the project over
-```
-
-Until `repair`, `up` in the moved repo refuses, naming it.
-
-`move NEW` moves the repo's main worktree to `NEW`, then runs `git worktree repair` for its
-linked worktrees. It refuses an existing `NEW`, a parent dir that doesn't exist, and a move
-to another filesystem (a rename, as git's). If carrying the project fails after the repo
-moved, run `pandora repair` in the new place.
-
-`repair` copies the volumes to the new path's names, then removes the old ones. It also
-re-tags the images (or builds them, as `up` does, when the old ones are gone), moves the state and log dirs, and points the `pandora` remotes of this
-repo and of its `repos` at the new path. It finds the old path from this repo's `pandora`
-remote; give it as `pandora repair OLD` if that remote is gone. After your own `mv`, linked
-worktrees are git's: `git worktree repair`.
-
-Both need the containers gone first: `pandora down` before the move, or `--force` removes
-them (the volumes stay). A failure before the old volumes are removed leaves the old project as it was.
-
-A renamed repo's clone moves to `/workspaces/<new name>`. Agents keep their sessions by the
-path they ran in, so they don't find the ones they kept at the old path. Move those files
-your own way, or keep the old path: set [`dest`](config.md#dest) to the old name and run
-`pandora repair` again. `repair` also moves the clone after any change to `dest`; both print where the clone moved.
-
-Another project that lists this repo in its `repos` still names the old path: fix its
-config. Linked worktrees the agent made inside a moved clone still point at the old path:
-`pandora exec git worktree repair <their paths>`.
+`pandora move NEW`, or `mv` then `pandora repair`: [how-to/git.md](../how-to/git.md#move-or-rename-the-repo).
 
 ### `firewall reload`
 
@@ -176,9 +136,6 @@ config. Linked worktrees the agent made inside a moved clone still point at the 
 agent container and its sessions keep running. It says what changed, or that nothing did.
 A stopped or missing firewall, or one made from an older firewall image, is refused: run
 `pandora up`. Details: [firewall.md](../explanation/firewall.md#reloading).
-
-After a reboot the containers are stopped (no restart policy): `start`, `up` or the agent
-command brings them back.
 
 ### Questions and `--force`
 
@@ -190,9 +147,8 @@ terminal. Without a terminal, Pandora refuses and names the fix, `--force`: befo
 command for those two (`pandora --force claude`), since words after an agent's name are
 the agent's.
 
-Like `docker stop` and `compose down`, Pandora doesn't ask before it stops the agent
-container: running agent sessions end with it. Agents keep their session history in their
-volumes ([agents.md](../how-to/agents.md)).
+Stopping or removing the agent container ends its running agent sessions; agents keep
+their session history in their volumes ([agents.md](../how-to/agents.md)).
 
 ## Building
 
@@ -201,6 +157,8 @@ pandora build                        # the project image (and its -uid image)
 pandora build --no-cache             # every layer again: how a new agent version arrives
 pandora up                           # then apply it: up sees the new image and asks
 ```
+
+Updating an agent, and GitHub's limit on builds: [agents.md](../how-to/agents.md#update-an-agent).
 
 ## Inspecting
 
@@ -254,15 +212,16 @@ old                  volumes(3)          /home/me/code/old
 - `--format json` prints one JSON array of `Name`, `Status`, `Directory`, `Worktree` (the
   `-W` worktree, or empty).
 - A moved repo shows its old path until `pandora repair` ([Moving or renaming the
-  repo](#moving-or-renaming-the-repo)). A deleted one's objects carry the label
-  `pandora.project=<path>` for `docker ... --filter label=...`.
+  repo](../how-to/git.md#move-or-rename-the-repo)). A deleted repo's leftover Docker objects
+  carry the label `pandora.project=<path>`.
 
 ### The activity log
 
 `pandora logs` shows the firewall's log and the activity log merged by time, as `docker
 compose logs` shows services: each line starts `firewall |` or `pandora  |`. With `-f`, lines
 come as they are written. With the firewall stopped or gone, it shows the firewall's log so
-far (saved to the host when Pandora removed it: [firewall.md](../explanation/firewall.md)).
+far (saved to the host when Pandora removed it:
+[firewall.md](../explanation/firewall.md#the-firewalls-log)).
 
 Pandora records what the agent and Pandora did in `activity.log`, by default in the
 project's state dir (`~/.local/state/pandora/<project-key>/`), one line each, times in UTC:
@@ -291,19 +250,19 @@ project's state dir (`~/.local/state/pandora/<project-key>/`), one line each, ti
 - `cp`: the command line as given, at its start; docker prints the outcome.
 - Control characters (in ref names, git's errors) are escaped as `\n`, `\x1b`, ...; the
   firewall's lines too (its relay logs the server name the agent sent).
-- No container mounts the state dir: the agent can't write the log. It rotates as
-  Docker's `local` log driver; [config.md](config.md#logdir-logmax_size-logmax_file) moves
-  and sizes it.
+- No container mounts the log: the agent can't write it. It rotates according to
+  `log.max_size` and `log.max_file` ([config.md](config.md#logdir-logmax_size-logmax_file)).
 
 ## Docker's commands
 
-`exec`, `cp`, `top` and `ps` are Docker's commands with the project's container filled in.
-Every other word goes to Docker as-is, and Docker's exit code is Pandora's; 125 when
-Pandora itself fails first. `exec` does more than pass through, on purpose: see below.
+`exec`, `cp`, `top` and `ps` target the project's agent container. Every other option passes
+through to Docker as-is, and Docker's exit code is Pandora's (125 when Pandora itself fails
+first). For any other Docker command (`docker logs`, `inspect`, `stats`), use `docker`
+with the container name shown by `pandora ps`.
 
 ```sh
 pandora exec bash                    # a shell in the clone, as agent
-pandora exec -w /tmp bash            # your options come after Pandora's: docker keeps yours
+pandora exec -w /tmp bash            # your options override Pandora's defaults
 pandora exec git log --oneline
 pandora exec -e DEBUG=1 claude       # an agent's command: its flags and config args too
 pandora cp ./notes.md :notes.md     # copy in, to /workspaces/myproject/notes.md
@@ -313,16 +272,17 @@ pandora cp :/tmp/out.log .           # an absolute path, anywhere in the contain
 
 ### `exec`
 
-`pandora exec` is `docker exec`, with Docker's options and meaning (the container must be
-running), and three additions, so that `pandora AGENT` is only a shortcut for it:
+Runs a command inside the running agent container with `docker exec`:
 
-- it adds `-i`, `-t` (when stdin is a terminal), `-u agent` and `-w <clone>`, before your
-  options, so Docker keeps yours. For a root shell, see
-  [dev-env.md](../how-to/dev-env.md#system-packages-and-root);
+- defaults to `-i`, `-t` (when stdin is a terminal), `-u agent` and the primary clone as
+  working directory; your own `docker exec` options override them. `--privileged -u root`
+  gives a root shell with every capability, which can change the firewall's rules since
+  the agent shares the firewall's network namespace
+  ([dev-env.md](../how-to/dev-env.md#one-off-a-privileged-root-shell));
 - Pandora stays in the foreground and serves the clone's `origin` while the command runs,
-  as for an agent: `git pull` in a `pandora exec bash` shell works ([git.md](../explanation/git.md)), and
-  opens `ports` ([dev-server.md](../explanation/dev-server.md)).
-  It forwards `SIGINT`, `SIGTERM` and `SIGHUP` to the `docker exec`;
+  so `git pull` in `pandora exec bash` works ([git.md](../explanation/git.md)) and
+  [`ports`](config.md#ports) open ([dev-server.md](../explanation/dev-server.md)).
+  `SIGINT`, `SIGTERM` and `SIGHUP` forward to `docker exec`;
 - when COMMAND is an installed agent's command, the agent's skip-permissions flag and
   `args` from your config go before your ARGS, as with `pandora AGENT`. An agent not
   installed in the image runs as any command would.
@@ -333,9 +293,8 @@ missing, and refusing an agent the project image lacks.
 ### `cp`, `top`, `ps`
 
 - `cp`: `:PATH` names a path in the agent container; a relative one is in the clone, where
-  `exec` starts (Docker's own would be from `/`). A copy in adds `-a`, so the files keep your
-  ownership, which is `agent`'s ([images.md](images.md#the--uid-image)); without it they would
-  be root's and the agent could not edit them.
+  `exec` starts (Docker's own starts from `/`). Files copied in keep ownership as `agent`
+  so the agent can edit them ([images.md](images.md#the--uid-image)).
 - `ps` filters by the project's label; Docker's flags (`-a`, `--format`) work as usual.
 - For anything else (`docker logs`, `inspect`, `stats`, ...), use `docker` with the container name
   `pandora ps` shows.
