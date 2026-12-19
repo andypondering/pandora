@@ -51,9 +51,23 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "compatible=$compatible" >> "$GITHUB_OUTPUT"
 
+  test-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # --agents, not --full: Arch is amd64-only
+      - run: uv run pytest --agents
+
   # before the package: it pins the digests pushed here (data/images/digests.json)
   images:
-    needs: test
+    needs: [test, test-arm64]
     runs-on: ubuntu-latest
     # NOTE: two approvals per release, on purpose: this job and `publish` each ask for the pypi
     # environment, whose secrets include Docker Hub's. First gate: the images go public (check
@@ -74,6 +88,7 @@ jobs:
       firewall: ${{ steps.firewall.outputs.digest }}
     steps:
       - uses: actions/checkout@v6
+      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -90,6 +105,7 @@ jobs:
         with:
           context: src/pandora/data
           file: src/pandora/data/images/debian/Dockerfile
+          platforms: linux/amd64,linux/arm64
           push: true
           provenance: false
           labels: org.opencontainers.image.version=${{ needs.test.outputs.version }}
@@ -108,6 +124,7 @@ jobs:
         with:
           context: src/pandora/data
           file: src/pandora/data/images/arch/Dockerfile
+          platforms: linux/amd64  # archlinux:base has no official arm64 image
           push: true
           provenance: false
           labels: org.opencontainers.image.version=${{ needs.test.outputs.version }}
@@ -122,6 +139,7 @@ jobs:
         with:
           context: src/pandora/data/images/firewall
           file: src/pandora/data/images/firewall/Dockerfile
+          platforms: linux/amd64,linux/arm64
           push: true
           provenance: false
           labels: org.opencontainers.image.version=${{ needs.test.outputs.version }}

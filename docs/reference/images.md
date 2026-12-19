@@ -15,16 +15,20 @@ The tags above are Pandora 0.2.0's: see [Versions](#versions). The same images a
 `andypondering/pandora-fw`; Pandora pulls from GHCR, which has no anonymous pull limit
 (Docker Hub's is per IP address).
 
+The Debian base image and `pandora-fw` are published for `linux/amd64` and `linux/arm64`;
+the Arch base image is `linux/amd64` only.
+
 Tasks with these images: [how-to/images.md](../how-to/images.md).
 
 ## Base images
 
 One Dockerfile per variant, chosen by tag:
 
-- **`ghcr.io/andypondering/pandora:0.2`**: Debian 13 (slim), the default. Also tagged
-  `:0.2-debian`.
-- **`ghcr.io/andypondering/pandora:0.2-arch`**: Arch Linux, with the packages current when
-  the release was built.
+- **`ghcr.io/andypondering/pandora:0.2`**: Debian 13 (slim), the default (`linux/amd64`,
+  `linux/arm64`). Also tagged `:0.2-debian`.
+- **`ghcr.io/andypondering/pandora:0.2-arch`**: Arch Linux (`linux/amd64` only;
+  `archlinux:base` has no official `arm64` image), with the packages current when the
+  release was built.
 
 Each holds common tools (bash, git, curl, jq, less, vim, nano, man pages, dnsutils/bind,
 iproute2, unzip, gnupg, openssh-client, poppler for PDFs, socat), user `agent` (UID/GID
