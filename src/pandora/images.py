@@ -33,6 +33,9 @@ def compatible_version(release: str) -> str:
 # release's image. Not an image version of its own (`:1`): that takes a "did it change"
 # judgement per release, and leaves stale local images.
 COMPATIBLE = compatible_version(__version__)
+# OS bases only, not language variants (node, python, ...): a language x version x distro x
+# arch matrix adds upkeep, polyglot repos still add runtimes, and .pandora/Dockerfile owns
+# toolchains.
 VARIANTS = ("debian", "arch")
 DEFAULT_VARIANT = "debian"
 REGISTRY = "ghcr.io/andypondering"  # release.yml pushes here, and to Docker Hub
@@ -48,6 +51,10 @@ FIREWALL_TAG = f"{REGISTRY}/pandora-fw:{__version__}"
 # edit its Dockerfile, though 0.1.0's base ran unchanged under 0.2.0. Bump the label in
 # data/images/*/Dockerfile on an incompatible change, and the range when this release drops
 # or adds one.
+# Not injecting the contract in -uid to accept arbitrary FROM: pandora-install and agent
+# install.sh run earlier in .pandora/Dockerfile and assume agent, glibc, and
+# apt-get/pacman; existing project images can run under nested_containers or beside the
+# sandbox on Docker.
 CONTRACT_LABEL = "io.github.andypondering.pandora.base-contract"
 BASE_CONTRACTS = range(1, 2)
 UNLABELLED_CONTRACT = "1"  # 0.1.0 and 0.2.0's images carry no label
